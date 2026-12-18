@@ -1,0 +1,6 @@
+seed: 42
+gpus: 0
+
+runtime:
+  dry_run: false
+  output_dir: outputs/default

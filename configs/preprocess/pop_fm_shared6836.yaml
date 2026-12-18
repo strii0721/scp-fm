@@ -1,0 +1,22 @@
+_base_: ../base/runtime.yaml
+
+preprocess:
+  output_root: /sketch/chenjiahe26/dataset_processed
+  shared_dir_name: pop_fm_shared_6836
+  gene_id_col: gene_id
+  gene_name_col: gene_name
+  condition_col: gene
+  control_label: non-targeting
+  target_min_cells: 700
+  target_split_ratios: [0.30, 0.35, 0.35]
+  other_train_ratio: 0.90
+  cp10k_target_sum: 10000.0
+  chunk_size: 16384
+  top_k_degs: 200
+  datasets:
+    - name: Replogle_22_RPE1
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Replogle_22/rpe1_raw_singlecell_01.h5ad
+    - name: Nadig_24_Jurkat
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Nadig_24/GSE264667_jurkat_raw_singlecell_01.h5ad
+    - name: Replogle_22_K562_essential
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Replogle_22/K562_essential_raw_singlecell_01.h5ad
