@@ -1,0 +1,53 @@
+_base_:
+  - ../base/runtime.yaml
+  - ../base/pop_fm_model.yaml
+
+runtime:
+  output_dir: /sketch/chenjiahe26/outputs/scp-fm/exp_001_pop_fm_val
+
+data:
+  processed_root: /sketch/chenjiahe26/dataset_processed
+  datasets:
+    - Replogle_22_RPE1
+    - Nadig_24_Jurkat
+    - Replogle_22_K562_essential
+
+train:
+  epochs: 40
+  steps_per_epoch: 250
+  batch_size: 16
+  sample_n_min: 32
+  sample_n_max: 256
+  lr: 3.0e-4
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  lambda_orth: 0.05
+  lambda_cons: 0.5
+  symmetric_cross_decode: true
+  use_bf16: true
+
+single_cell_baseline:
+  enabled: true
+  batch_size: 512
+  max_steps: 5000
+  lr: 3.0e-4
+  num_workers: 2
+
+eval:
+  exp1:
+    sample_sizes: [32, 64, 128, 256, 512]
+    num_draws: 200
+    encode_batch_size: 32
+    targets:
+      - { dataset: Replogle_22_RPE1, condition: non-targeting }
+      - { dataset: Replogle_22_RPE1, condition: TFAM }
+      - { dataset: Nadig_24_Jurkat, condition: non-targeting }
+      - { dataset: Nadig_24_Jurkat, condition: TFAM }
+      - { dataset: Replogle_22_K562_essential, condition: non-targeting }
+      - { dataset: Replogle_22_K562_essential, condition: RPL3 }
+  exp2:
+    ode_steps: 30
+    ode_method: heun
+    clamp_nonneg: true
+    eval_max_cells: 2000
+    decode_cell_chunk: 512
