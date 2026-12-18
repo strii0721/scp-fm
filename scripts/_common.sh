@@ -6,6 +6,9 @@ cd "$REPO_ROOT"
 
 export PATH="$HOME/.local/bin:$PATH"
 export PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-4}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
 trap '' HUP
 
 # NixOS CUDA shared-library resolution for PyTorch wheels on compute hosts.
