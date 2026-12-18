@@ -13,11 +13,8 @@ if [[ -d "/run/opengl-driver/lib" ]]; then
   export LD_LIBRARY_PATH="/run/opengl-driver/lib:${NIX_LD_LIBRARY_PATH:-/run/current-system/sw/share/nix-ld/lib}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
-# Always use project-local .venv; only keep wheel cache on NVMe /sketch when available.
-unset UV_PROJECT_ENVIRONMENT
-if [[ -d "/sketch/chenjiahe26" && -w "/sketch/chenjiahe26" ]]; then
-  export UV_CACHE_DIR="${UV_CACHE_DIR:-/sketch/chenjiahe26/.cache/uv}"
-fi
+# Follow default uv paths (.venv inside repo root and ~/.cache/uv).
+unset UV_PROJECT_ENVIRONMENT UV_CACHE_DIR
 export UV_DEFAULT_INDEX="${UV_DEFAULT_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
 
 run_py() {
