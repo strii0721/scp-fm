@@ -1,0 +1,42 @@
+_base_:
+  - ../base/runtime.yaml
+  - ../base/pop_fm_model.yaml
+  - ../base/sc_fm_model.yaml
+
+runtime:
+  exp_name: scp_fm_stage2_draft
+
+model:
+  normalize_keys: true
+  dec_param_mode: x1
+
+data:
+  vocab_path: resources/cellgemma_hgnc_vocab.json
+  processed_root: /sketch/chenjiahe26/dataset_processed/scp_fm_formal_19881
+  datasets:
+    - VCC_25_H1
+    - Kolf_26_Strong
+    - Norman_19_CRISPRa
+    - Frangieh_21_KO
+
+train:
+  epochs: 40
+  steps_per_epoch: 250
+  b_cond: 4
+  k_pop: 4
+  sample_n_min: 32
+  sample_n_max: 128
+  lr: 2.0e-4
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  lambda_sec: 1.0
+  gamma_cal: 0.5
+  cal_warmup_steps: 1000
+  use_bf16: true
+
+eval:
+  secant_steps: 1
+  decode_ode_steps: 30
+  decode_method: heun
+  clamp_nonneg: true
+  eval_max_cells: 500

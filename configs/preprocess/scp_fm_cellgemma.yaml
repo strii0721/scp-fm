@@ -1,0 +1,47 @@
+_base_: ../base/runtime.yaml
+
+preprocess:
+  vocab_path: resources/cellgemma_hgnc_vocab.json
+  output_root: /sketch/chenjiahe26/dataset_processed/scp_fm_formal_19881
+  datasets:
+    - name: VCC_25_H1
+      format: vcc_h1_h5ad_csr
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/VCC_25/H1
+      condition_col: target_gene
+      control_label: non-targeting
+      dose_mode: knockdown
+      context: H1
+      cp10k_target_sum: 10000.0
+      chunk_size: 16384
+    - name: Kolf_26_Strong
+      format: kolf_h5ad_dense
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Kolf_26/KOLF_Strong_Perturbations.h5ad
+      condition_col: gene_target
+      control_label: non-targeting
+      dose_mode: knockdown
+      context: KOLF2.1J
+      cp10k_target_sum: 10000.0
+      chunk_size: 8192
+    - name: Norman_19_CRISPRa
+      format: norman_10x_mtx
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Norman_19
+      control_label: NegCtrl
+      dose_mode: overexpression
+      context: K562
+      cp10k_target_sum: 10000.0
+      chunk_size: 8192
+    - name: Frangieh_21_KO
+      format: frangieh_citeseq_csv
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Frangieh_21/SCP1064
+      control_label: Control_KO
+      dose_mode: knockout
+      cp10k_target_sum: 10000.0
+    - name: XAtlas_25_HCT116
+      format: xatlas_parquet
+      raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/XAtlas_25
+      file_glob: "HCT116_Batch*.parquet"
+      condition_col: gene_target
+      control_label: Non-Targeting
+      dose_mode: knockdown
+      context: HCT116
+      cp10k_target_sum: 10000.0

@@ -1,0 +1,12 @@
+sc_fm:
+  stage1_pop_ae_checkpoint: outputs/pop_fm_formal/checkpoints/pop_autoencoder_best.pt
+  model_dim: 512
+  num_layers: 4
+  num_heads: 8
+  mlp_ratio: 2.0
+  dropout: 0.0
+  num_dose_modes: 4
+  ema_decay: 0.995
+  max_dyadic_m: 5
+  cal_mmd_scales: [0.5, 1.0, 2.0, 4.0]
+  cal_cov_weight: 0.25
