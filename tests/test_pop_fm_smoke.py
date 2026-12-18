@@ -1,0 +1,145 @@
+"""Smoke tests covering config loading, preprocessing transforms, Pop-FM modules, and metrics."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from src.data.pop_dataset import PopulationSetSampler, SingleCellDataset, load_dataset_handles
+from src.evaluation.metrics import (
+    compute_center_redundancy,
+    compute_subsampling_invariance,
+    evaluate_population_pair,
+)
+from src.nn.baselines import SingleCellAutoencoder
+from src.nn.pop_autoencoder import PopAutoencoder
+from src.preprocess.transforms import cp10k_log1p
+from src.utils.config import load_config
+
+
+def test_config_inheritance_and_overrides(tmp_path: Path) -> None:
+    base_cfg = tmp_path / "base.yaml"
+    child_cfg = tmp_path / "child.yaml"
+    base_cfg.write_text("seed: 1\nmodel:\n  num_centers: 32\n  latent_dim: 512\n", encoding="utf-8")
+    child_cfg.write_text("_base_: base.yaml\nseed: 7\n", encoding="utf-8")
+
+    cfg = load_config(child_cfg, overrides=["--model.num_centers=16", "--dry-run"])
+    assert cfg["seed"] == 7
+    assert cfg["model"]["num_centers"] == 16
+    assert cfg["model"]["latent_dim"] == 512
+    assert cfg["runtime"]["dry_run"] is True
+
+
+def test_cp10k_log1p_handles_zero_rows() -> None:
+    raw = np.array([[0.0, 0.0, 0.0], [100.0, 300.0, 600.0]], dtype=np.float32)
+    out = cp10k_log1p(raw)
+    assert out.dtype == np.float32
+    assert np.all(out[0] == 0.0)
+    expected_row1 = np.log1p(np.array([1000.0, 3000.0, 6000.0], dtype=np.float32))
+    np.testing.assert_allclose(out[1], expected_row1, rtol=1e-5)
+
+
+def test_population_encoder_permutation_invariance_and_decoder_cell_independence() -> None:
+    torch.manual_seed(0)
+    model = PopAutoencoder(
+        gene_dim=32,
+        model_cfg={
+            "num_centers": 6,
+            "latent_dim": 16,
+            "enc_hidden_dim": 32,
+            "dec_model_dim": 16,
+            "dec_layers": 2,
+            "dec_heads": 4,
+        },
+    )
+    model.eval()
+
+    x = torch.randn(2, 10, 32)
+    perm = torch.randperm(10)
+    p1 = model.encode(x)
+    p2 = model.encode(x[:, perm, :])
+    assert p1.shape == (2, 7, 16)
+    torch.testing.assert_close(p1, p2, rtol=1e-5, atol=1e-5)
+
+    # Modifying cells 1..3 must have zero effect on cell 0's predicted velocity.
+    x_u_a = torch.randn(2, 4, 32)
+    x_u_b = x_u_a.clone()
+    x_u_b[:, 1:, :] = torch.randn(2, 3, 32)
+    u = torch.full((2,), 0.4)
+    v_a = model.decoder(x_u_a, u, p1)
+    v_b = model.decoder(x_u_b, u, p1)
+    torch.testing.assert_close(v_a[:, 0, :], v_b[:, 0, :], rtol=1e-5, atol=1e-5)
+
+
+def test_training_losses_and_backward_pass() -> None:
+    torch.manual_seed(1)
+    model = PopAutoencoder(
+        gene_dim=24,
+        model_cfg={
+            "num_centers": 4,
+            "latent_dim": 16,
+            "enc_hidden_dim": 32,
+            "dec_model_dim": 16,
+            "dec_layers": 1,
+            "dec_heads": 4,
+        },
+    )
+    x_a = torch.rand(3, 8, 24)
+    x_b = torch.rand(3, 8, 24)
+    losses = model.compute_training_losses(x_a, x_b)
+    losses["loss"].backward()
+    assert torch.isfinite(losses["loss"])
+    assert model.encoder.centers.grad is not None
+
+    sc_ae = SingleCellAutoencoder(gene_dim=24, latent_dim=16, hidden_dim=32)
+    sc_loss = sc_ae.compute_loss(x_a[0])
+    sc_loss.backward()
+    assert torch.isfinite(sc_loss)
+
+
+def test_synthetic_memmap_sampler_and_metrics(tmp_path: Path) -> None:
+    ds_dir = tmp_path / "syn_ds"
+    ds_dir.mkdir()
+    x = np.random.default_rng(0).uniform(0.0, 3.0, size=(80, 20)).astype(np.float32)
+    np.save(ds_dir / "X_log1p.npy", x)
+    meta = {
+        "dataset_name": "syn_ds",
+        "x_file": "X_log1p.npy",
+        "control_label": "non-targeting",
+        "target_conditions": ["non-targeting"],
+        "splits": {
+            "train": {"non-targeting": {"start": 0, "end": 40, "count": 40}},
+            "pool": {"non-targeting": {"start": 40, "end": 60, "count": 20}},
+            "eval": {"non-targeting": {"start": 60, "end": 80, "count": 20}},
+            "val": {},
+        },
+    }
+    stats = {"condition_top_degs": {"non-targeting": list(range(10))}}
+    (ds_dir / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    (ds_dir / "condition_stats.json").write_text(json.dumps(stats), encoding="utf-8")
+
+    handles = load_dataset_handles(tmp_path, ["syn_ds"])
+    sampler = PopulationSetSampler(handles, split="train", n_min=4, n_max=8, batch_size=2, steps_per_epoch=2)
+    x_a, x_b, tags = sampler.sample_batch(n_cells=6)
+    assert x_a.shape == (2, 6, 20)
+    assert x_b.shape == (2, 6, 20)
+    assert len(tags) == 2
+
+    sc_ds = SingleCellDataset(handles, split="train")
+    assert len(sc_ds) == 40
+    assert sc_ds[0].shape == (20,)
+
+    metrics = evaluate_population_pair(x[40:60], x[60:80], marker_idx=list(range(10)))
+    assert all(k in metrics for k in ("r_mean_all", "e_corr_rmse", "mmd2_pca", "w2_pca", "r_q05_deg", "d_tail"))
+
+    p_ref = np.ones((5, 8), dtype=np.float32)
+    p_draws = np.ones((4, 5, 8), dtype=np.float32) + 0.01
+    sub_m = compute_subsampling_invariance(p_draws, p_ref)
+    assert sub_m["bias_frob"] > 0
+
+    w = np.random.default_rng(2).uniform(0.0, 1.0, size=(30, 6))
+    red_m = compute_center_redundancy(w)
+    assert 0.0 <= red_m["rho_kappa"] <= 1.0
