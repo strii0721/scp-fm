@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.cli.train_pop_ae import train_models
+from src.cli.train_pop_ae import train_models, train_single_cell_baseline
 from src.data.pop_dataset import PopulationSetSampler, SingleCellDataset, load_dataset_handles
 from src.evaluation.metrics import (
     compute_center_redundancy,
@@ -200,21 +200,48 @@ def test_exp_dirs_and_checkpoint_resume(tmp_path: Path) -> None:
 
     handles = load_dataset_handles(tmp_path / "data", ["syn_ds"])
     logger = setup_logger("scp_fm.test_resume", log_file=log_dir / "run.log")
-    train_models(cfg, handles, output_dir=out_dir, device=torch.device("cpu"), logger=logger, log_dir=log_dir)
+    train_models(
+        cfg,
+        handles,
+        output_dir=out_dir,
+        device=torch.device("cpu"),
+        logger=logger,
+        log_dir=log_dir,
+        run_sc_baseline=False,
+    )
 
     ckpt_dir = out_dir / "checkpoints"
     assert (ckpt_dir / "pop_trainer_state.pt").exists()
     assert (ckpt_dir / "pop_encoder_best.pt").exists()
     assert (ckpt_dir / "flow_decoder_best.pt").exists()
     assert (ckpt_dir / "pop_autoencoder_ep001.pt").exists()
-    assert (ckpt_dir / "single_cell_ae.pt").exists()
+    assert not (ckpt_dir / "single_cell_ae.pt").exists()
 
-    # Resume with epochs=2 and ensure epoch 1 is preserved and epoch 2 appends.
+    # Resume PopAutoencoder with epochs=2 and ensure epoch 1 is preserved and epoch 2 appends.
     cfg["train"]["epochs"] = 2
-    train_models(cfg, handles, output_dir=out_dir, device=torch.device("cpu"), logger=logger, log_dir=log_dir)
+    train_models(
+        cfg,
+        handles,
+        output_dir=out_dir,
+        device=torch.device("cpu"),
+        logger=logger,
+        log_dir=log_dir,
+        run_sc_baseline=False,
+    )
     history = json.loads((out_dir / "train_history.json").read_text(encoding="utf-8"))
     assert [int(r["epoch"]) for r in history] == [1, 2]
     assert (ckpt_dir / "pop_autoencoder_ep002.pt").exists()
+
+    # Separately train SingleCellAutoencoder baseline (decoupled EXP_002 stage).
+    train_single_cell_baseline(
+        cfg,
+        handles,
+        output_dir=out_dir,
+        device=torch.device("cpu"),
+        logger=logger,
+        log_dir=log_dir,
+    )
+    assert (ckpt_dir / "single_cell_ae.pt").exists()
     lines = (log_dir / "metrics.jsonl").read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) >= 3
 

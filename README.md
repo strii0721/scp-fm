@@ -8,8 +8,9 @@ Codebase for **Secant Calibrated Population Flow Matching (SCP-FM)** and **Pop-F
 - `src/data/`: Memory-mapped disjoint population-set and single-cell datasets.
 - `src/nn/`: `PopulationEncoder`, `ConditionalFlowDecoder`, `PopAutoencoder`, and baselines.
 - `src/evaluation/`: Label-free population fidelity metrics and Experiment 1/2 runners.
-- `src/cli/`: Modular CLI entrypoints (`preprocess`, `train_pop_ae`, `eval_pop_fm`, `run_exp_001`).
-- `tasks/`: Reproducible bash entrypoints with flag overrides (e.g., `--gpus=6`, `--train.lr=1e-4`, `--dry-run`, `--daemon`).
+- `src/cli/`: Modular CLI entrypoints (`preprocess`, `train_pop_ae`, `eval_pop_fm`, `run_pop_fm_val`).
+- `scripts/`: Shared runtime helper (`_common.sh`), preprocessing launcher (`preprocess_pop_fm.sh`), and server sync (`sync_to_server.sh`).
+- `tasks/`: Experiment-ID entrypoints (`exp_001.sh`, `exp_002.sh`) supporting `--gpus`, `--dry-run`, and `--daemon`.
 - `outputs/<exp_name>/` & `logs/<exp_name>/`: Per-experiment checkpoints, metrics, and flushed logs (lowercased `runtime.exp_name`, ignored by Git).
 
 ## Usage on Compute Node (`sichuan-host`)
@@ -18,9 +19,10 @@ Codebase for **Secant Calibrated Population Flow Matching (SCP-FM)** and **Pop-F
 uv sync
 
 # 2. Preprocess RPE1, Jurkat, and K562_essential onto local NVMe /sketch
-bash tasks/preprocess_pop_fm.sh
+bash scripts/preprocess_pop_fm.sh
 
-# 3. Smoke test (dry-run) or run EXP_001 in background (--daemon survives SSH disconnect; auto-resumes by default)
-bash tasks/exp_001_pop_fm_val.sh --gpus=6 --dry-run
-bash tasks/exp_001_pop_fm_val.sh --gpus=6 --daemon
+# 3. Smoke test (--dry-run) or launch decoupled EXP_001 -> EXP_002 in background
+bash tasks/exp_001.sh --gpus=6 --dry-run
+bash tasks/exp_001.sh --gpus=6 --daemon
+bash tasks/exp_002.sh --gpus=6 --daemon
 ```
