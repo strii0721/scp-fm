@@ -177,6 +177,8 @@ def train_models(
     grad_clip = float(train_cfg.get("grad_clip", 1.0))
     lambda_orth = float(train_cfg.get("lambda_orth", 0.05))
     lambda_cons = float(train_cfg.get("lambda_cons", 0.5))
+    lambda_anchor = float(train_cfg.get("lambda_anchor", 0.0))
+    cons_mode = str(train_cfg.get("cons_mode", "mse"))
     symmetric_cross = bool(train_cfg.get("symmetric_cross_decode", True))
     use_bf16 = bool(train_cfg.get("use_bf16", True)) and device.type == "cuda"
 
@@ -238,6 +240,7 @@ def train_models(
         ep_dec = 0.0
         ep_orth = 0.0
         ep_cons = 0.0
+        ep_anchor = 0.0
         for _ in range(steps_per_epoch):
             x_a, x_b, _ = sampler.sample_batch()
             x_a = x_a.to(device, non_blocking=True)
@@ -250,6 +253,8 @@ def train_models(
                     x_b,
                     lambda_orth=lambda_orth,
                     lambda_cons=lambda_cons,
+                    lambda_anchor=lambda_anchor,
+                    cons_mode=cons_mode,
                     symmetric_cross_decode=symmetric_cross,
                 )
             losses["loss"].backward()
@@ -262,6 +267,7 @@ def train_models(
             ep_dec += float(losses["loss_dec"].item())
             ep_orth += float(losses["loss_orth"].item())
             ep_cons += float(losses["loss_cons"].item())
+            ep_anchor += float(losses["loss_anchor"].item())
 
         row = {
             "epoch": float(ep),
@@ -269,17 +275,19 @@ def train_models(
             "loss_dec": ep_dec / steps_per_epoch,
             "loss_orth": ep_orth / steps_per_epoch,
             "loss_cons": ep_cons / steps_per_epoch,
+            "loss_anchor": ep_anchor / steps_per_epoch,
             "lr": float(scheduler.get_last_lr()[0]),
         }
         history.append(row)
         logger.info(
-            "Epoch %d/%d | loss=%.5f (dec=%.5f orth=%.5f cons=%.5f) lr=%.2e",
+            "Epoch %d/%d | loss=%.5f (dec=%.5f orth=%.5f cons=%.5f anchor=%.5f) lr=%.2e",
             ep,
             epochs,
             row["loss"],
             row["loss_dec"],
             row["loss_orth"],
             row["loss_cons"],
+            row["loss_anchor"],
             row["lr"],
         )
 

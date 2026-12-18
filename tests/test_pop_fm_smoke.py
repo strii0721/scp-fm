@@ -245,3 +245,44 @@ def test_exp_dirs_and_checkpoint_resume(tmp_path: Path) -> None:
     lines = (log_dir / "metrics.jsonl").read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) >= 3
 
+
+def test_spherical_manifold_encoder_and_x1_fullrank_decoder() -> None:
+    torch.manual_seed(7)
+    model = PopAutoencoder(
+        gene_dim=32,
+        model_cfg={
+            "num_centers": 6,
+            "latent_dim": 16,
+            "enc_hidden_dim": 32,
+            "normalize_keys": True,
+            "dec_model_dim": 16,
+            "dec_layers": 2,
+            "dec_heads": 4,
+            "dec_param_mode": "x1",
+        },
+    )
+    model.eval()
+    x = torch.rand(2, 12, 32)
+    perm = torch.randperm(12)
+    p1 = model.encode(x)
+    p2 = model.encode(x[:, perm, :])
+    torch.testing.assert_close(p1, p2, rtol=1e-5, atol=1e-5)
+
+    # Cell 0 prediction must remain invariant when cells 1..3 change in x1 mode.
+    x_u_a = torch.randn(2, 4, 32)
+    x_u_b = x_u_a.clone()
+    x_u_b[:, 1:, :] = torch.randn(2, 3, 32)
+    u = torch.full((2,), 0.5)
+    torch.testing.assert_close(model.decoder(x_u_a, u, p1)[:, 0, :], model.decoder(x_u_b, u, p1)[:, 0, :], rtol=1e-5, atol=1e-5)
+
+    samples = model.decoder.sample(p1, num_cells=5, num_steps=4, method="heun", clamp_nonneg=True)
+    assert samples.shape == (2, 5, 32)
+    assert torch.all(samples >= 0.0)
+
+    model.train()
+    losses = model.compute_training_losses(x, torch.rand(2, 12, 32), lambda_orth=0.1, lambda_cons=0.05, lambda_anchor=0.1, cons_mode="cosine")
+    losses["loss"].backward()
+    assert torch.isfinite(losses["loss"])
+    assert losses["loss_anchor"] >= 0.0
+    assert model.encoder.centers.grad is not None
+

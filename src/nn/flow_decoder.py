@@ -53,7 +53,14 @@ class _CrossAttentionFlowBlock(nn.Module):
 
 
 class ConditionalFlowDecoder(nn.Module):
-    """Single-cell conditional velocity field ``v_psi(x_u, u; P)`` with strictly no cell-cell attention."""
+    """Single-cell conditional velocity field ``v_psi(x_u, u; P)`` with strictly no cell-cell attention.
+
+    Supports two parameterizations:
+    - ``param_mode="v"``: directly predicts velocity ``v`` via linear output projection.
+    - ``param_mode="x1"``: predicts clean endpoint ``x_1_hat = x1_lowrank + diag_gate * x_u`` with
+      a full-rank elementwise transport gate so ``6,836+``-D Gaussian noise can be cleanly removed,
+      deriving the conditional velocity as ``(x_1_hat - x_u) / max(1 - u, 1e-3)``.
+    """
 
     def __init__(
         self,
@@ -64,11 +71,15 @@ class ConditionalFlowDecoder(nn.Module):
         num_layers: int = 3,
         num_heads: int = 8,
         mlp_ratio: float = 2.0,
+        param_mode: str = "v",
     ) -> None:
         super().__init__()
+        if param_mode not in ("v", "x1"):
+            raise ValueError(f"Unsupported param_mode: {param_mode!r}")
         self.gene_dim = int(gene_dim)
         self.num_slots = int(num_centers) + 1
         self.model_dim = int(model_dim)
+        self.param_mode = param_mode
 
         self.x_norm = nn.LayerNorm(self.gene_dim)
         self.x_in = nn.Sequential(
@@ -84,7 +95,6 @@ class ConditionalFlowDecoder(nn.Module):
         self.pop_proj = (
             nn.Identity() if latent_dim == self.model_dim else nn.Linear(latent_dim, self.model_dim)
         )
-        # Slot position embedding differentiates row 0 (mean) from rows 1..S (kernel centers).
         self.slot_pos = nn.Parameter(torch.randn(1, self.num_slots, self.model_dim) * 0.02)
 
         self.blocks = nn.ModuleList(
@@ -100,33 +110,70 @@ class ConditionalFlowDecoder(nn.Module):
         self.out_norm = nn.LayerNorm(self.model_dim)
         self.out_proj = nn.Linear(self.model_dim, self.gene_dim)
 
-    def forward(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
-        """Predict single-cell velocity field of shape ``(B, M, G)``.
+        if self.param_mode == "x1":
+            # Preserve per-cell raw magnitude alongside LayerNorm(x_u) and add full-rank skip transport.
+            self.stats_in = nn.Linear(2, self.model_dim)
+            self.p0_gate_proj = nn.Linear(latent_dim, self.model_dim)
+            self.diag_mlp = nn.Sequential(
+                nn.SiLU(),
+                nn.Linear(self.model_dim, self.gene_dim),
+            )
 
-        Args:
-            x_u: Interpolated noisy states ``(B, M, G)``.
-            u: Flow time in ``[0, 1]`` with shape ``(B,)`` or ``(B, M)``.
-            pop_emb: Population representation ``(B, S+1, d)``.
-        """
+    def _raw_head(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         if u.ndim == 1:
             u = u[:, None].expand(x_u.shape[0], x_u.shape[1])
         t_emb = self.time_mlp(sinusoidal_time_embedding(u, self.model_dim))
         h = self.x_in(self.x_norm(x_u)) + t_emb
+        if self.param_mode == "x1":
+            mu_u = x_u.mean(dim=-1, keepdim=True)
+            std_u = x_u.std(dim=-1, keepdim=True)
+            h = h + self.stats_in(torch.cat([mu_u, std_u], dim=-1))
+
         pop_kv = self.pop_proj(pop_emb) + self.slot_pos
         for blk in self.blocks:
             h = blk(h, pop_kv)
-        return self.out_proj(self.out_norm(h))
+        out = self.out_proj(self.out_norm(h))
+        return out, t_emb
+
+    def predict_x1(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
+        """Predict clean terminal expression ``x_1`` given ``(x_u, u, P)``."""
+        out, t_emb = self._raw_head(x_u, u, pop_emb)
+        if self.param_mode == "v":
+            u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
+            return x_u + (1.0 - u_view) * out
+        u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
+        gate_ctx = t_emb + self.p0_gate_proj(pop_emb[:, 0:1, :])
+        diag_gate = u_view * torch.sigmoid(self.diag_mlp(gate_ctx))
+        return out + diag_gate * x_u
+
+    def forward(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
+        """Predict single-cell conditional velocity field ``v_psi(x_u, u; P)`` of shape ``(B, M, G)``."""
+        if self.param_mode == "v":
+            out, _ = self._raw_head(x_u, u, pop_emb)
+            return out
+        x1_hat = self.predict_x1(x_u, u, pop_emb)
+        u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
+        denom = (1.0 - u_view).clamp_min(1e-2)
+        return (x1_hat - x_u) / denom
 
     def compute_flow_loss(self, x_target: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
-        """Compute linear interpolation flow matching MSE loss on target cells ``x_target``."""
+        """Compute linear interpolation flow matching loss on target cells ``x_target``."""
         bsz, n_cells, n_genes = x_target.shape
         x_0 = torch.randn((bsz, n_cells, n_genes), device=x_target.device, dtype=x_target.dtype)
         u = torch.rand((bsz, n_cells), device=x_target.device, dtype=x_target.dtype)
         u_view = u.unsqueeze(-1)
         x_u = (1.0 - u_view) * x_0 + u_view * x_target
-        v_target = x_target - x_0
-        v_pred = self.forward(x_u, u, pop_emb)
-        return F.mse_loss(v_pred, v_target)
+
+        if self.param_mode == "v":
+            v_target = x_target - x_0
+            v_pred = self.forward(x_u, u, pop_emb)
+            return F.mse_loss(v_pred, v_target)
+
+        x1_pred = self.predict_x1(x_u, u, pop_emb)
+        # Balanced weighting preserves early/mid trajectory capacity while sharpening endpoint denoising.
+        weight = 1.0 + u_view
+        per_cell_mse = (x1_pred - x_target).pow(2)
+        return (weight * per_cell_mse).mean()
 
     @torch.no_grad()
     def sample(
@@ -144,24 +191,23 @@ class ConditionalFlowDecoder(nn.Module):
             device=pop_emb.device,
             dtype=pop_emb.dtype,
         )
-        dt = 1.0 / float(num_steps)
-        for step in range(num_steps):
+        n_steps = max(1, int(num_steps))
+        dt = 1.0 / float(n_steps)
+        for step in range(n_steps):
             u0 = torch.full((bsz, num_cells), step * dt, device=pop_emb.device, dtype=pop_emb.dtype)
+            if self.param_mode == "x1" and step == n_steps - 1:
+                # Exact endpoint projection on final step prevents 1/(1-u) discretization overshoot.
+                x = self.predict_x1(x, u0, pop_emb)
+                break
             v0 = self.forward(x, u0, pop_emb)
-            if method == "heun" and step < num_steps:
+            if method == "heun":
                 x_euler = x + dt * v0
-                u1 = torch.full(
-                    (bsz, num_cells),
-                    (step + 1) * dt,
-                    device=pop_emb.device,
-                    dtype=pop_emb.dtype,
-                )
+                u1_val = min(1.0 - 1e-3, (step + 1) * dt) if self.param_mode == "x1" else (step + 1) * dt
+                u1 = torch.full((bsz, num_cells), u1_val, device=pop_emb.device, dtype=pop_emb.dtype)
                 v1 = self.forward(x_euler, u1, pop_emb)
                 x = x + 0.5 * dt * (v0 + v1)
-            elif method == "euler":
-                x = x + dt * v0
             else:
-                x = x + 0.5 * dt * (v0 + v0)
+                x = x + dt * v0
         if clamp_nonneg:
             x = F.relu(x)
         return x

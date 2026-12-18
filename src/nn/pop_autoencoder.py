@@ -28,6 +28,7 @@ class PopAutoencoder(nn.Module):
             use_fourier_features=bool(model_cfg.get("use_fourier_features", False)),
             fourier_dim=int(model_cfg.get("fourier_dim", 256)),
             fourier_sigma=float(model_cfg.get("fourier_sigma", 1.0)),
+            normalize_keys=bool(model_cfg.get("normalize_keys", False)),
         )
         self.decoder = ConditionalFlowDecoder(
             gene_dim=gene_dim,
@@ -37,6 +38,7 @@ class PopAutoencoder(nn.Module):
             num_layers=int(model_cfg.get("dec_layers", 3)),
             num_heads=int(model_cfg.get("dec_heads", 8)),
             mlp_ratio=float(model_cfg.get("dec_mlp_ratio", 2.0)),
+            param_mode=str(model_cfg.get("dec_param_mode", "v")),
         )
 
     def encode(
@@ -71,11 +73,13 @@ class PopAutoencoder(nn.Module):
         x_b: torch.Tensor,
         lambda_orth: float = 0.05,
         lambda_cons: float = 0.5,
+        lambda_anchor: float = 0.0,
+        cons_mode: str = "mse",
         symmetric_cross_decode: bool = True,
     ) -> dict[str, torch.Tensor]:
-        """Compute joint decoder FM, key orthogonality, and disjoint consistency losses."""
-        pop_a = self.encoder(x_a)
-        pop_b = self.encoder(x_b)
+        """Compute joint decoder FM, key orthogonality, anchor, and consistency losses."""
+        pop_a, keys_a = self.encoder(x_a, return_keys=True)
+        pop_b, keys_b = self.encoder(x_b, return_keys=True)
 
         if symmetric_cross_decode:
             # Cross-subset decoding forces P to capture distribution geometry rather than exact cells.
@@ -87,11 +91,35 @@ class PopAutoencoder(nn.Module):
             loss_dec = self.decoder.compute_flow_loss(x_a, pop_a)
 
         loss_orth = self.encoder.orthogonality_loss()
-        loss_cons = F.mse_loss(pop_a, pop_b)
-        total = loss_dec + float(lambda_orth) * loss_orth + float(lambda_cons) * loss_cons
+        if cons_mode == "cosine":
+            # Scale-invariant cosine consistency avoids shrinking ||P|| toward zero.
+            loss_cons = (
+                1.0
+                - F.cosine_similarity(
+                    pop_a.float().flatten(1),
+                    pop_b.float().flatten(1),
+                    dim=-1,
+                    eps=1e-8,
+                )
+            ).mean()
+        else:
+            loss_cons = F.mse_loss(pop_a, pop_b)
+
+        if float(lambda_anchor) > 0.0:
+            loss_anchor = self.encoder.manifold_anchor_loss(torch.cat([keys_a, keys_b], dim=1))
+        else:
+            loss_anchor = loss_dec.new_zeros(())
+
+        total = (
+            loss_dec
+            + float(lambda_orth) * loss_orth
+            + float(lambda_cons) * loss_cons
+            + float(lambda_anchor) * loss_anchor
+        )
         return {
             "loss": total,
             "loss_dec": loss_dec,
             "loss_orth": loss_orth,
             "loss_cons": loss_cons,
+            "loss_anchor": loss_anchor,
         }

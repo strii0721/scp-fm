@@ -47,13 +47,15 @@ def evaluate_saved_models(
             ckpt_path = best_ckpt if best_ckpt.exists() else (ckpt_dir / "pop_autoencoder_last.pt")
         pop_model = load_pop_autoencoder_checkpoint(ckpt_path, gene_dim=gene_dim, model_cfg=cfg["model"], device=device)
 
-    if do_exp2 and sc_model is None and (ckpt_dir / "single_cell_ae.pt").exists():
+    sc_ckpt_override = pipe_cfg.get("sc_ae_checkpoint")
+    sc_ckpt_path = Path(sc_ckpt_override) if sc_ckpt_override else (ckpt_dir / "single_cell_ae.pt")
+    if do_exp2 and sc_model is None and sc_ckpt_path.exists():
         sc_model = SingleCellAutoencoder(
             gene_dim=gene_dim,
             latent_dim=int(cfg["model"].get("latent_dim", 512)),
             hidden_dim=int(cfg["model"].get("enc_hidden_dim", 768)),
         ).to(device)
-        sc_model.load_state_dict(torch.load(ckpt_dir / "single_cell_ae.pt", map_location=device, weights_only=True))
+        sc_model.load_state_dict(torch.load(sc_ckpt_path, map_location=device, weights_only=True))
 
     eval_cfg = cfg.get("eval", {})
     exp1_res: dict[str, Any] | None = None
