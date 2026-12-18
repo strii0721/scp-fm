@@ -110,3 +110,17 @@ def save_effective_config(cfg: dict[str, Any], output_path: str | Path) -> Path:
     with target.open("w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
     return target
+
+
+def resolve_exp_dirs(cfg: dict[str, Any]) -> tuple[str, Path, Path]:
+    """Resolve and create ``outputs/<exp_name>`` and ``logs/<exp_name>`` directories."""
+    rt = cfg.get("runtime", {})
+    exp_name = str(rt.get("exp_name", "default")).strip().lower()
+    if not exp_name:
+        raise ValueError("runtime.exp_name must not be empty")
+
+    output_dir = Path(rt["output_dir"]) if rt.get("output_dir") else Path(rt.get("output_root", "outputs")) / exp_name
+    log_dir = Path(rt["log_dir"]) if rt.get("log_dir") else Path(rt.get("log_root", "logs")) / exp_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    return exp_name, output_dir, log_dir

@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from src.cli.train_pop_ae import train_models
 from src.data.pop_dataset import PopulationSetSampler, SingleCellDataset, load_dataset_handles
 from src.evaluation.metrics import (
     compute_center_redundancy,
@@ -17,7 +18,8 @@ from src.evaluation.metrics import (
 from src.nn.baselines import SingleCellAutoencoder
 from src.nn.pop_autoencoder import PopAutoencoder
 from src.preprocess.transforms import cp10k_log1p
-from src.utils.config import load_config
+from src.utils.config import load_config, resolve_exp_dirs
+from src.utils.logging import setup_logger
 
 
 def test_config_inheritance_and_overrides(tmp_path: Path) -> None:
@@ -143,3 +145,76 @@ def test_synthetic_memmap_sampler_and_metrics(tmp_path: Path) -> None:
     w = np.random.default_rng(2).uniform(0.0, 1.0, size=(30, 6))
     red_m = compute_center_redundancy(w)
     assert 0.0 <= red_m["rho_kappa"] <= 1.0
+
+
+def test_exp_dirs_and_checkpoint_resume(tmp_path: Path) -> None:
+    ds_dir = tmp_path / "data" / "syn_ds"
+    ds_dir.mkdir(parents=True)
+    x = np.random.default_rng(3).uniform(0.0, 2.0, size=(60, 16)).astype(np.float32)
+    np.save(ds_dir / "X_log1p.npy", x)
+    meta = {
+        "dataset_name": "syn_ds",
+        "x_file": "X_log1p.npy",
+        "control_label": "non-targeting",
+        "target_conditions": ["non-targeting"],
+        "splits": {"train": {"non-targeting": {"start": 0, "end": 60, "count": 60}}, "pool": {}, "eval": {}, "val": {}},
+    }
+    stats = {"condition_top_degs": {"non-targeting": list(range(8))}}
+    (ds_dir / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    (ds_dir / "condition_stats.json").write_text(json.dumps(stats), encoding="utf-8")
+
+    cfg = {
+        "seed": 42,
+        "runtime": {
+            "exp_name": "EXP_Test",
+            "dry_run": False,
+            "resume": True,
+            "save_every_epochs": 1,
+            "output_root": str(tmp_path / "outputs"),
+            "log_root": str(tmp_path / "logs"),
+        },
+        "model": {
+            "num_centers": 4,
+            "latent_dim": 16,
+            "enc_hidden_dim": 32,
+            "dec_model_dim": 16,
+            "dec_layers": 1,
+            "dec_heads": 4,
+        },
+        "train": {
+            "epochs": 1,
+            "steps_per_epoch": 2,
+            "batch_size": 2,
+            "sample_n_min": 4,
+            "sample_n_max": 8,
+            "lr": 1e-3,
+            "use_bf16": False,
+        },
+        "single_cell_baseline": {"enabled": True, "batch_size": 8, "max_steps": 2, "log_every": 1},
+    }
+
+    exp_name, out_dir, log_dir = resolve_exp_dirs(cfg)
+    assert exp_name == "exp_test"
+    assert out_dir == tmp_path / "outputs" / "exp_test"
+    assert log_dir == tmp_path / "logs" / "exp_test"
+
+    handles = load_dataset_handles(tmp_path / "data", ["syn_ds"])
+    logger = setup_logger("scp_fm.test_resume", log_file=log_dir / "run.log")
+    train_models(cfg, handles, output_dir=out_dir, device=torch.device("cpu"), logger=logger, log_dir=log_dir)
+
+    ckpt_dir = out_dir / "checkpoints"
+    assert (ckpt_dir / "pop_trainer_state.pt").exists()
+    assert (ckpt_dir / "pop_encoder_best.pt").exists()
+    assert (ckpt_dir / "flow_decoder_best.pt").exists()
+    assert (ckpt_dir / "pop_autoencoder_ep001.pt").exists()
+    assert (ckpt_dir / "single_cell_ae.pt").exists()
+
+    # Resume with epochs=2 and ensure epoch 1 is preserved and epoch 2 appends.
+    cfg["train"]["epochs"] = 2
+    train_models(cfg, handles, output_dir=out_dir, device=torch.device("cpu"), logger=logger, log_dir=log_dir)
+    history = json.loads((out_dir / "train_history.json").read_text(encoding="utf-8"))
+    assert [int(r["epoch"]) for r in history] == [1, 2]
+    assert (ckpt_dir / "pop_autoencoder_ep002.pt").exists()
+    lines = (log_dir / "metrics.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) >= 3
+

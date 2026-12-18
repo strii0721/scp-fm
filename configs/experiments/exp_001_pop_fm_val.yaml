@@ -3,7 +3,7 @@ _base_:
   - ../base/pop_fm_model.yaml
 
 runtime:
-  output_dir: /sketch/chenjiahe26/outputs/scp-fm/exp_001_pop_fm_val
+  exp_name: exp_001
 
 data:
   processed_root: /sketch/chenjiahe26/dataset_processed

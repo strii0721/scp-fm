@@ -2,5 +2,9 @@ seed: 42
 gpus: 0
 
 runtime:
+  exp_name: default
   dry_run: false
-  output_dir: outputs/default
+  resume: true
+  save_every_epochs: 5
+  output_root: outputs
+  log_root: logs

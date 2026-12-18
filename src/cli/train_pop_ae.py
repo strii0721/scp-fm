@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any
@@ -13,8 +12,9 @@ from torch.utils.data import DataLoader
 from src.data.pop_dataset import DatasetHandle, PopulationSetSampler, SingleCellDataset, load_dataset_handles
 from src.nn.baselines import SingleCellAutoencoder
 from src.nn.pop_autoencoder import PopAutoencoder
-from src.utils.config import load_config, save_effective_config
-from src.utils.logging import setup_logger
+from src.utils.config import load_config, resolve_exp_dirs, save_effective_config
+from src.utils.io import atomic_json_save, atomic_torch_save
+from src.utils.logging import append_jsonl, setup_logger
 from src.utils.seed import set_seed
 
 
@@ -36,9 +36,17 @@ def train_models(
     output_dir: Path,
     device: torch.device,
     logger: Any,
+    log_dir: Path | None = None,
 ) -> tuple[PopAutoencoder, SingleCellAutoencoder | None]:
-    """Train PopAutoencoder (and optional SingleCellAutoencoder baseline) and save checkpoints."""
-    dry_run = bool(cfg.get("runtime", {}).get("dry_run", False))
+    """Train PopAutoencoder (and optional SingleCellAutoencoder baseline) with atomic resume."""
+    rt_cfg = cfg.get("runtime", {})
+    dry_run = bool(rt_cfg.get("dry_run", False))
+    resume_enabled = bool(rt_cfg.get("resume", True))
+    save_every_epochs = int(rt_cfg.get("save_every_epochs", 5))
+    log_dir = output_dir if log_dir is None else Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    metrics_jsonl = log_dir / "metrics.jsonl"
+
     train_cfg = cfg["train"]
     model_cfg = cfg["model"]
     seed = int(cfg.get("seed", 42))
@@ -76,11 +84,31 @@ def train_models(
     ckpt_dir = output_dir / "checkpoints"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     best_loss = float("inf")
+    start_epoch = 1
+
+    state_path = ckpt_dir / "pop_trainer_state.pt"
+    if resume_enabled and state_path.exists():
+        state = torch.load(state_path, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        best_loss = float(state.get("best_loss", float("inf")))
+        history = list(state.get("history", []))
+        start_epoch = int(state["epoch"]) + 1
+        if "rng_state" in state:
+            sampler.rng.bit_generator.state = state["rng_state"]
+        logger.info(
+            "Resumed PopAutoencoder from epoch %d/%d (best_loss=%.5f)",
+            start_epoch - 1,
+            epochs,
+            best_loss,
+        )
 
     logger.info(
-        "Training PopAutoencoder on %s | gene_dim=%d | epochs=%d steps/ep=%d B=%d N=[%d,%d] bf16=%s",
+        "Training PopAutoencoder on %s | gene_dim=%d | epochs=%d..%d steps/ep=%d B=%d N=[%d,%d] bf16=%s",
         device,
         gene_dim,
+        start_epoch,
         epochs,
         steps_per_epoch,
         batch_size,
@@ -90,7 +118,7 @@ def train_models(
     )
 
     model.train()
-    for ep in range(1, epochs + 1):
+    for ep in range(start_epoch, epochs + 1):
         ep_loss = 0.0
         ep_dec = 0.0
         ep_orth = 0.0
@@ -139,57 +167,108 @@ def train_models(
             row["loss_cons"],
             row["lr"],
         )
+
+        # Persist latest, best, periodic, and full resumable trainer state atomically every epoch.
+        atomic_torch_save(model.encoder.state_dict(), ckpt_dir / "pop_encoder_last.pt")
+        atomic_torch_save(model.decoder.state_dict(), ckpt_dir / "flow_decoder_last.pt")
+        atomic_torch_save(model.state_dict(), ckpt_dir / "pop_autoencoder_last.pt")
+
         if row["loss"] < best_loss:
             best_loss = row["loss"]
-            torch.save(model.encoder.state_dict(), ckpt_dir / "pop_encoder_best.pt")
-            torch.save(model.decoder.state_dict(), ckpt_dir / "flow_decoder_best.pt")
-            torch.save(model.state_dict(), ckpt_dir / "pop_autoencoder_best.pt")
+            atomic_torch_save(model.encoder.state_dict(), ckpt_dir / "pop_encoder_best.pt")
+            atomic_torch_save(model.decoder.state_dict(), ckpt_dir / "flow_decoder_best.pt")
+            atomic_torch_save(model.state_dict(), ckpt_dir / "pop_autoencoder_best.pt")
 
-    torch.save(model.encoder.state_dict(), ckpt_dir / "pop_encoder_last.pt")
-    torch.save(model.decoder.state_dict(), ckpt_dir / "flow_decoder_last.pt")
-    torch.save(model.state_dict(), ckpt_dir / "pop_autoencoder_last.pt")
+        if save_every_epochs > 0 and (ep % save_every_epochs == 0):
+            atomic_torch_save(model.state_dict(), ckpt_dir / f"pop_autoencoder_ep{ep:03d}.pt")
 
-    with (output_dir / "train_history.json").open("w", encoding="utf-8") as f:
-        json.dump(history, f, indent=2)
+        atomic_torch_save(
+            {
+                "epoch": ep,
+                "best_loss": best_loss,
+                "history": history,
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
+                "rng_state": sampler.rng.bit_generator.state,
+            },
+            state_path,
+        )
+        atomic_json_save(history, output_dir / "train_history.json")
+        append_jsonl(metrics_jsonl, {"stage": "pop_ae", **row})
 
     # Optional matched Baseline 2: SingleCellAutoencoder
     sc_cfg = cfg.get("single_cell_baseline", {})
     sc_model: SingleCellAutoencoder | None = None
     if bool(sc_cfg.get("enabled", True)):
-        sc_ds = SingleCellDataset(handles=handles, split="train")
-        sc_bs = int(sc_cfg.get("batch_size", 512))
-        sc_max_steps = 2 if dry_run else int(sc_cfg.get("max_steps", 5000))
-        sc_lr = float(sc_cfg.get("lr", 3e-4))
+        sc_done_ckpt = ckpt_dir / "single_cell_ae.pt"
+        sc_state_path = ckpt_dir / "sc_trainer_state.pt"
         sc_model = SingleCellAutoencoder(
             gene_dim=gene_dim,
             latent_dim=int(model_cfg.get("latent_dim", 512)),
             hidden_dim=int(model_cfg.get("enc_hidden_dim", 768)),
         ).to(device)
-        sc_opt = torch.optim.AdamW(sc_model.parameters(), lr=sc_lr, weight_decay=weight_decay)
-        sc_loader = DataLoader(
-            sc_ds,
-            batch_size=sc_bs,
-            shuffle=True,
-            num_workers=0 if dry_run else int(sc_cfg.get("num_workers", 2)),
-            drop_last=True,
-        )
-        sc_model.train()
-        step = 0
-        sc_loss_accum = 0.0
-        while step < sc_max_steps:
-            for xb in sc_loader:
-                xb = xb.to(device, non_blocking=True)
-                sc_opt.zero_grad(set_to_none=True)
-                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                    loss_sc = sc_model.compute_loss(xb)
-                loss_sc.backward()
-                sc_opt.step()
-                sc_loss_accum += float(loss_sc.item())
-                step += 1
-                if step >= sc_max_steps:
-                    break
-        torch.save(sc_model.state_dict(), ckpt_dir / "single_cell_ae.pt")
-        logger.info("Trained SingleCellAutoencoder for %d steps | avg_mse=%.5f", step, sc_loss_accum / max(1, step))
+
+        if resume_enabled and sc_done_ckpt.exists():
+            sc_model.load_state_dict(torch.load(sc_done_ckpt, map_location=device, weights_only=True))
+            logger.info("Loaded completed SingleCellAutoencoder checkpoint from %s", sc_done_ckpt)
+        else:
+            sc_ds = SingleCellDataset(handles=handles, split="train")
+            sc_bs = int(sc_cfg.get("batch_size", 512))
+            sc_max_steps = 2 if dry_run else int(sc_cfg.get("max_steps", 5000))
+            sc_log_every = 1 if dry_run else int(sc_cfg.get("log_every", 500))
+            sc_lr = float(sc_cfg.get("lr", 3e-4))
+            sc_opt = torch.optim.AdamW(sc_model.parameters(), lr=sc_lr, weight_decay=weight_decay)
+
+            step = 0
+            sc_loss_accum = 0.0
+            if resume_enabled and sc_state_path.exists():
+                sc_state = torch.load(sc_state_path, map_location=device, weights_only=False)
+                sc_model.load_state_dict(sc_state["model"])
+                sc_opt.load_state_dict(sc_state["optimizer"])
+                step = int(sc_state["step"])
+                sc_loss_accum = float(sc_state.get("sc_loss_accum", 0.0))
+                logger.info("Resumed SingleCellAutoencoder at step %d/%d", step, sc_max_steps)
+
+            sc_loader = DataLoader(
+                sc_ds,
+                batch_size=sc_bs,
+                shuffle=True,
+                num_workers=0 if dry_run else int(sc_cfg.get("num_workers", 2)),
+                drop_last=True,
+            )
+            sc_model.train()
+            while step < sc_max_steps:
+                for xb in sc_loader:
+                    xb = xb.to(device, non_blocking=True)
+                    sc_opt.zero_grad(set_to_none=True)
+                    with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                        loss_sc = sc_model.compute_loss(xb)
+                    loss_sc.backward()
+                    sc_opt.step()
+                    sc_loss_accum += float(loss_sc.item())
+                    step += 1
+
+                    if sc_log_every > 0 and (step % sc_log_every == 0 or step >= sc_max_steps):
+                        avg_mse = sc_loss_accum / max(1, step)
+                        logger.info("SingleCellAutoencoder step %d/%d | avg_mse=%.5f", step, sc_max_steps, avg_mse)
+                        append_jsonl(
+                            metrics_jsonl,
+                            {"stage": "single_cell_ae", "step": step, "avg_mse": avg_mse},
+                        )
+                        atomic_torch_save(
+                            {
+                                "step": step,
+                                "sc_loss_accum": sc_loss_accum,
+                                "model": sc_model.state_dict(),
+                                "optimizer": sc_opt.state_dict(),
+                            },
+                            sc_state_path,
+                        )
+                    if step >= sc_max_steps:
+                        break
+            atomic_torch_save(sc_model.state_dict(), sc_done_ckpt)
+            logger.info("Saved completed SingleCellAutoencoder to %s", sc_done_ckpt)
 
     return model, sc_model
 
@@ -204,14 +283,17 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_config(args.config, overrides=unknown)
     set_seed(int(cfg.get("seed", 42)))
 
-    out_dir = Path(cfg["runtime"]["output_dir"])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    logger = setup_logger("scp_fm.train", log_file=out_dir / "train.log")
+    _, out_dir, log_dir = resolve_exp_dirs(cfg)
+    logger = setup_logger("scp_fm.train", log_file=log_dir / "train.log")
     save_effective_config(cfg, out_dir / "effective_config.yaml")
 
-    handles = load_dataset_handles(cfg["data"]["processed_root"], cfg["data"]["datasets"])
-    device = resolve_device(cfg)
-    train_models(cfg=cfg, handles=handles, output_dir=out_dir, device=device, logger=logger)
+    try:
+        handles = load_dataset_handles(cfg["data"]["processed_root"], cfg["data"]["datasets"])
+        device = resolve_device(cfg)
+        train_models(cfg=cfg, handles=handles, output_dir=out_dir, device=device, logger=logger, log_dir=log_dir)
+    except Exception:
+        logger.exception("Fatal error during training")
+        raise
 
 
 if __name__ == "__main__":

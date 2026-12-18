@@ -13,7 +13,7 @@ from src.data.pop_dataset import DatasetHandle, load_dataset_handles
 from src.evaluation.pop_fm_eval import run_experiment_1, run_experiment_2, save_eval_results
 from src.nn.baselines import SingleCellAutoencoder
 from src.nn.pop_autoencoder import PopAutoencoder
-from src.utils.config import load_config
+from src.utils.config import load_config, resolve_exp_dirs
 from src.utils.logging import setup_logger
 from src.utils.seed import set_seed
 
@@ -38,7 +38,7 @@ def evaluate_saved_models(
         pop_model = PopAutoencoder(gene_dim=gene_dim, model_cfg=cfg["model"]).to(device)
         best_ckpt = ckpt_dir / "pop_autoencoder_best.pt"
         ckpt_path = best_ckpt if best_ckpt.exists() else (ckpt_dir / "pop_autoencoder_last.pt")
-        pop_model.load_state_dict(torch.load(ckpt_path, map_location=device))
+        pop_model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=True))
 
     if sc_model is None and (ckpt_dir / "single_cell_ae.pt").exists():
         sc_model = SingleCellAutoencoder(
@@ -46,7 +46,7 @@ def evaluate_saved_models(
             latent_dim=int(cfg["model"].get("latent_dim", 512)),
             hidden_dim=int(cfg["model"].get("enc_hidden_dim", 768)),
         ).to(device)
-        sc_model.load_state_dict(torch.load(ckpt_dir / "single_cell_ae.pt", map_location=device))
+        sc_model.load_state_dict(torch.load(ckpt_dir / "single_cell_ae.pt", map_location=device, weights_only=True))
 
     exp1_cfg = dict(cfg["eval"]["exp1"])
     exp2_cfg = dict(cfg["eval"]["exp2"])
@@ -100,12 +100,16 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_config(args.config, overrides=unknown)
     set_seed(int(cfg.get("seed", 42)))
 
-    out_dir = Path(cfg["runtime"]["output_dir"])
-    logger = setup_logger("scp_fm.eval", log_file=out_dir / "eval.log")
-    handles = load_dataset_handles(cfg["data"]["processed_root"], cfg["data"]["datasets"])
-    device = resolve_device(cfg)
-    eval_dir = evaluate_saved_models(cfg=cfg, handles=handles, output_dir=out_dir, device=device, logger=logger)
-    logger.info("Evaluation reports written to %s", eval_dir)
+    _, out_dir, log_dir = resolve_exp_dirs(cfg)
+    logger = setup_logger("scp_fm.eval", log_file=log_dir / "eval.log")
+    try:
+        handles = load_dataset_handles(cfg["data"]["processed_root"], cfg["data"]["datasets"])
+        device = resolve_device(cfg)
+        eval_dir = evaluate_saved_models(cfg=cfg, handles=handles, output_dir=out_dir, device=device, logger=logger)
+        logger.info("Evaluation reports written to %s", eval_dir)
+    except Exception:
+        logger.exception("Fatal error during evaluation")
+        raise
 
 
 if __name__ == "__main__":

@@ -21,11 +21,16 @@ def main(argv: list[str] | None = None) -> None:
 
     out_root = Path(cfg["preprocess"]["output_root"])
     shared_dir = out_root / cfg["preprocess"]["shared_dir_name"]
-    logger = setup_logger("scp_fm.preprocess", log_file=shared_dir / "preprocess.log")
+    log_root = Path(cfg.get("runtime", {}).get("log_root", "logs"))
+    logger = setup_logger("scp_fm.preprocess", log_file=log_root / "preprocess" / "preprocess.log")
     save_effective_config(cfg, shared_dir / "effective_preprocess_config.yaml")
 
-    summary = preprocess_pop_fm_datasets(cfg, logger=logger)
-    logger.info("Preprocessing complete. Common genes=%d", summary["n_common_genes"])
+    try:
+        summary = preprocess_pop_fm_datasets(cfg, logger=logger)
+        logger.info("Preprocessing complete. Common genes=%d", summary["n_common_genes"])
+    except Exception:
+        logger.exception("Fatal error during preprocessing")
+        raise
 
 
 if __name__ == "__main__":
