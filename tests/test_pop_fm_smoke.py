@@ -11,10 +11,13 @@ import torch
 from src.cli.train_pop_ae import train_models, train_single_cell_baseline
 from src.data.pop_dataset import PopulationSetSampler, SingleCellDataset, load_dataset_handles
 from src.evaluation.metrics import (
+    PreparedEvalTarget,
     compute_center_redundancy,
+    compute_distribution_and_tail_metrics,
     compute_subsampling_invariance,
     evaluate_population_pair,
 )
+from src.evaluation.pop_fm_eval import run_experiment_1, run_experiment_2
 from src.nn.baselines import SingleCellAutoencoder
 from src.nn.pop_autoencoder import PopAutoencoder
 from src.preprocess.transforms import cp10k_log1p
@@ -135,16 +138,75 @@ def test_synthetic_memmap_sampler_and_metrics(tmp_path: Path) -> None:
     assert sc_ds[0].shape == (20,)
 
     metrics = evaluate_population_pair(x[40:60], x[60:80], marker_idx=list(range(10)))
-    assert all(k in metrics for k in ("r_mean_all", "e_corr_rmse", "mmd2_pca", "w2_pca", "r_q05_deg", "d_tail"))
+    assert all(k in metrics for k in ("r_mean_all", "e_corr", "e_corr_rmse", "mmd2_pca", "w2_pca", "r_q05_deg", "d_tail"))
+
+    ref_dist = compute_distribution_and_tail_metrics(x[40:60], x[60:80], marker_idx=list(range(10)), seed=42)
+    prepared = PreparedEvalTarget(x[60:80], marker_idx=list(range(10)), device=torch.device("cpu"), seed=42)
+    batch_dist = prepared.evaluate_batch(torch.from_numpy(x[40:60]).unsqueeze(0))[0]
+    for k in ("mmd2_pca", "w2_pca", "r_q05_deg", "r_q95_deg", "d_tail"):
+        assert abs(batch_dist[k] - ref_dist[k]) < 1e-4, f"Mismatch for {k}: {batch_dist[k]} vs {ref_dist[k]}"
 
     p_ref = np.ones((5, 8), dtype=np.float32)
     p_draws = np.ones((4, 5, 8), dtype=np.float32) + 0.01
     sub_m = compute_subsampling_invariance(p_draws, p_ref)
     assert sub_m["bias_frob"] > 0
+    assert abs(sub_m["bias_pct"] - 100.0 * sub_m["bias_rel"]) < 1e-8
 
     w = np.random.default_rng(2).uniform(0.0, 1.0, size=(30, 6))
     red_m = compute_center_redundancy(w)
     assert 0.0 <= red_m["rho_kappa"] <= 1.0
+    assert red_m["sigma_kappa_mean"] > 0.0
+    assert "active_center_frac" not in red_m
+    assert len(red_m["center_weight_stds"]) == 6
+
+    # Verify Experiment 1 includes Metric 1 + decoded Metrics 4 & 5 and excludes Metric 6.
+    tiny_model = PopAutoencoder(
+        gene_dim=20,
+        model_cfg={"num_centers": 4, "latent_dim": 8, "enc_hidden_dim": 16, "dec_model_dim": 16, "dec_layers": 1, "dec_heads": 4},
+    )
+    test_logger = setup_logger("scp_fm.test_eval_contract")
+    res1 = run_experiment_1(
+        model=tiny_model,
+        handles_by_name={"syn_ds": handles[0]},
+        exp1_cfg={
+            "sample_sizes": [4, 8],
+            "num_draws": 3,
+            "decode_draws": 2,
+            "pool_decode_draws": 2,
+            "encode_batch_size": 2,
+            "decode_batch_size": 2,
+            "ode_steps": 2,
+            "ode_method": "euler",
+            "clamp_nonneg": True,
+            "targets": [{"dataset": "syn_ds", "condition": "non-targeting"}],
+        },
+        device=torch.device("cpu"),
+        logger=test_logger,
+        seed=42,
+    )
+    cond1 = res1["conditions"]["syn_ds::non-targeting"]
+    assert "metric6" not in cond1
+    assert "active_center_frac" not in json.dumps(cond1)
+    assert all(k in cond1["full_pool"] for k in ("mmd2_pca", "w2_pca", "r_q05_deg", "r_q95_deg", "d_tail"))
+    for n_key in ("4", "8"):
+        entry = cond1["by_sample_size"][n_key]
+        assert all(k in entry for k in ("var_frob", "var_rel", "bias_frob", "bias_rel", "bias_pct", "decoded"))
+        assert all(k in entry["decoded"] for k in ("mmd2_pca", "w2_pca", "r_q05_deg", "r_q95_deg", "d_tail"))
+
+    # Verify Experiment 2 includes Metric 6 (rho_kappa + cell-wise std) and excludes active_center_frac.
+    res2 = run_experiment_2(
+        model=tiny_model,
+        sc_baseline=None,
+        handles_by_name={"syn_ds": handles[0]},
+        exp2_cfg={"ode_steps": 2, "ode_method": "euler", "clamp_nonneg": True, "eval_max_cells": 20, "decode_cell_chunk": 10},
+        device=torch.device("cpu"),
+        logger=test_logger,
+        seed=42,
+    )
+    assert "active_center_frac" not in json.dumps(res2)
+    m6_row = res2["per_condition"][0]["metric6"]
+    assert "rho_kappa" in m6_row and "sigma_kappa_mean" in m6_row and len(m6_row["center_weight_stds"]) == 4
+    assert "e_corr" in res2["per_condition"][0]["metrics"]["pop_fm"]
 
 
 def test_exp_dirs_and_checkpoint_resume(tmp_path: Path) -> None:

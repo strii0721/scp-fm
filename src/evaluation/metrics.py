@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 from sklearn.decomposition import PCA
 from sklearn.neighbors import NearestNeighbors
+import torch
 
 
 def safe_pearsonr(a: np.ndarray, b: np.ndarray, eps: float = 1e-8) -> float:
@@ -69,6 +72,7 @@ def compute_coexpression_error(
     mask = ~np.eye(k, dtype=bool)
     off_rmse = float(np.sqrt(np.mean(diff[mask] ** 2))) if k > 1 else 0.0
     return {
+        "e_corr": frob / float(k) if k > 0 else 0.0,
         "e_corr_rmse": off_rmse,
         "e_corr_frob": frob,
     }
@@ -186,17 +190,20 @@ def evaluate_population_pair(
     return out
 
 
-def compute_center_redundancy(kernel_weights: np.ndarray, eps: float = 1e-8) -> dict[str, float]:
-    """Metric 6: mean absolute off-diagonal correlation across S kernel activation columns."""
+def compute_center_redundancy(kernel_weights: np.ndarray, eps: float = 1e-8) -> dict[str, float | list[float]]:
+    """Metric 6: mean absolute off-diagonal correlation and cell-wise std across S centers."""
     w = np.asarray(kernel_weights, dtype=np.float64)  # (N, S)
     s_centers = w.shape[1]
     corr = _corr_matrix(w, eps=eps)
     mask = ~np.eye(s_centers, dtype=bool)
     mean_abs_corr = float(np.mean(np.abs(corr[mask]))) if s_centers > 1 else 0.0
-    active_frac = float(np.mean(w.max(axis=0) > 0.05))
+    col_stds = w.std(axis=0)
     return {
         "rho_kappa": mean_abs_corr,
-        "active_center_frac": active_frac,
+        "sigma_kappa_mean": float(col_stds.mean()),
+        "sigma_kappa_min": float(col_stds.min()),
+        "sigma_kappa_max": float(col_stds.max()),
+        "center_weight_stds": [float(v) for v in col_stds],
     }
 
 
@@ -205,15 +212,173 @@ def compute_subsampling_invariance(
     p_ref: np.ndarray,
     eps: float = 1e-8,
 ) -> dict[str, float]:
-    """Metric 1: relative & Frobenius Bias(N) and Var(N) across B repeated subset draws."""
+    """Metric 1: Bias(N) (absolute, relative, %) and Var(N) across B repeated subset draws."""
     # p_samples: (B, S+1, d), p_ref: (S+1, d)
     p_mean = p_samples.mean(axis=0)
     ref_norm = float(np.linalg.norm(p_ref))
     bias_frob = float(np.linalg.norm(p_mean - p_ref))
+    bias_rel = bias_frob / (ref_norm + eps)
     var_frob = float(np.mean(np.sum((p_samples - p_mean[None, :, :]) ** 2, axis=(1, 2))))
     return {
         "bias_frob": bias_frob,
         "var_frob": var_frob,
-        "bias_rel": bias_frob / (ref_norm + eps),
+        "bias_rel": bias_rel,
+        "bias_pct": 100.0 * bias_rel,
         "var_rel": var_frob / (ref_norm ** 2 + eps),
     }
+
+
+class PreparedEvalTarget:
+    """Precomputed PCA-50 projection, RBF bandwidths, tail subset, and quantiles for fixed X_eval."""
+
+    def __init__(
+        self,
+        x_eval: np.ndarray,
+        marker_idx: np.ndarray | list[int],
+        device: torch.device,
+        pca_dim: int = 50,
+        knn_k: int = 10,
+        tail_frac: float = 0.10,
+        w2_max_points: int = 1024,
+        seed: int = 42,
+    ) -> None:
+        self.x_eval = np.asarray(x_eval, dtype=np.float32)
+        self.m_eval = int(self.x_eval.shape[0])
+        self.idx = np.asarray(marker_idx, dtype=np.int64)
+        self.device = device
+        self.w2_max_points = int(w2_max_points)
+        self.seed = int(seed)
+
+        self.q05_e = np.quantile(self.x_eval[:, self.idx], 0.05, axis=0)
+        self.q95_e = np.quantile(self.x_eval[:, self.idx], 0.95, axis=0)
+
+        n_comp = min(pca_dim, self.m_eval - 1, self.x_eval.shape[1])
+        self.use_pca = n_comp >= 2
+        if self.use_pca:
+            pca = PCA(n_components=n_comp, svd_solver="randomized", random_state=self.seed)
+            z_eval = np.asarray(pca.fit_transform(self.x_eval), dtype=np.float64)
+            self.pca_mean_t = torch.from_numpy(np.asarray(pca.mean_, dtype=np.float64)).to(device)
+            self.pca_comp_t = torch.from_numpy(np.asarray(pca.components_.T, dtype=np.float64)).to(device)
+        else:
+            z_eval = np.asarray(self.x_eval, dtype=np.float64)
+            self.pca_mean_t = None
+            self.pca_comp_t = None
+
+        self.z_eval = z_eval
+        self.z_eval_t = torch.from_numpy(z_eval).to(device)
+
+        rng = np.random.default_rng(self.seed)
+        sub_n = min(512, self.m_eval)
+        sub_idx = rng.choice(self.m_eval, size=sub_n, replace=False) if self.m_eval > sub_n else np.arange(sub_n)
+        d_sub = cdist(z_eval[sub_idx], z_eval[sub_idx], metric="euclidean")
+        tri = d_sub[np.triu_indices(sub_n, k=1)]
+        sigma_med = float(np.median(tri)) if tri.size > 0 and np.median(tri) > 1e-6 else 1.0
+        self.sigmas = [sigma_med * m for m in (0.5, 1.0, 2.0, 5.0, 10.0)]
+        self.gammas = [1.0 / (2.0 * (sig ** 2) + 1e-12) for sig in self.sigmas]
+
+        # Precompute yy term of unbiased RBF MMD^2 once on device.
+        d_yy = torch.cdist(self.z_eval_t, self.z_eval_t, p=2.0).pow(2)
+        eye = torch.eye(self.m_eval, device=device, dtype=torch.bool)
+        term_yy_list: list[float] = []
+        for gamma in self.gammas:
+            k_yy = torch.exp(-gamma * d_yy)
+            k_yy.masked_fill_(eye, 0.0)
+            term_yy_list.append(float(k_yy.sum().item() / float(self.m_eval * max(1, self.m_eval - 1))))
+        self.term_yy = term_yy_list
+
+        # Precompute low-density 10-NN tail subset in PCA space.
+        eff_k = min(knn_k, max(1, self.m_eval - 1))
+        nn_eval = NearestNeighbors(n_neighbors=eff_k + 1, metric="euclidean").fit(z_eval)
+        dists_eval, _ = nn_eval.kneighbors(z_eval)
+        kth_dist = dists_eval[:, -1]
+        n_tail = max(1, int(np.ceil(tail_frac * self.m_eval)))
+        tail_indices = np.argsort(kth_dist)[-n_tail:]
+        self.z_tail_t = torch.from_numpy(z_eval[tail_indices]).to(device)
+
+        # Pre-draw fixed W2 subsampling indices matching _wasserstein_2_empirical exactly.
+        self.w2_n = min(self.m_eval, self.w2_max_points)
+        rng_w2 = np.random.default_rng(self.seed)
+        self.w2_idx_x = (
+            rng_w2.choice(self.m_eval, size=self.w2_n, replace=False)
+            if self.m_eval > self.w2_n
+            else np.arange(self.w2_n)
+        )
+        self.w2_idx_y = (
+            rng_w2.choice(self.m_eval, size=self.w2_n, replace=False)
+            if self.m_eval > self.w2_n
+            else np.arange(self.w2_n)
+        )
+        self.z_eval_w2 = z_eval[self.w2_idx_y]
+        self.idx_t = torch.from_numpy(self.idx).to(device)
+
+    @torch.no_grad()
+    def evaluate_batch(self, x_pred_batch: torch.Tensor, w2_workers: int = 8) -> list[dict[str, float]]:
+        """Evaluate ``x_pred_batch: (B, M, G)`` against fixed ``x_eval`` for Metrics 4 & 5."""
+        bsz = int(x_pred_batch.shape[0])
+        m_pred = int(x_pred_batch.shape[1])
+        x_f = x_pred_batch.double()
+
+        # DEG 5% and 95% quantile correlations (Metric 5 part 1).
+        x_deg_np = x_pred_batch[:, :, self.idx_t].float().cpu().numpy()
+        q05_batch = np.quantile(x_deg_np, 0.05, axis=1)
+        q95_batch = np.quantile(x_deg_np, 0.95, axis=1)
+
+        if self.use_pca and self.pca_mean_t is not None and self.pca_comp_t is not None:
+            z_pred_b = (x_f - self.pca_mean_t.view(1, 1, -1)) @ self.pca_comp_t
+        else:
+            z_pred_b = x_f
+
+        # Metric 4: exact unbiased multi-scale RBF MMD^2 & Metric 5 part 2: D_tail on GPU.
+        mmd2_list: list[float] = []
+        d_tail_list: list[float] = []
+        eye_xx = torch.eye(m_pred, device=self.device, dtype=torch.bool)
+        for i in range(bsz):
+            z_p = z_pred_b[i]
+            if m_pred < 2 or self.m_eval < 2:
+                mmd2_list.append(0.0)
+            else:
+                d_xx = torch.cdist(z_p, z_p, p=2.0).pow(2)
+                d_xy = torch.cdist(z_p, self.z_eval_t, p=2.0).pow(2)
+                total = 0.0
+                for gamma, term_yy in zip(self.gammas, self.term_yy):
+                    k_xx = torch.exp(-gamma * d_xx)
+                    k_xx.masked_fill_(eye_xx, 0.0)
+                    term_xx = float(k_xx.sum().item() / float(m_pred * (m_pred - 1)))
+                    term_xy = 2.0 * float(torch.exp(-gamma * d_xy).mean().item())
+                    total += max(0.0, term_xx + term_yy - term_xy)
+                mmd2_list.append(total / float(len(self.gammas)))
+
+            d_tp = torch.cdist(self.z_tail_t, z_p, p=2.0)
+            d_tail_list.append(float(d_tp.min(dim=1).values.mean().item()))
+
+        # Metric 4: exact empirical W2 via parallel Hungarian assignment on CPU.
+        def _solve_w2(z_sub: np.ndarray) -> float:
+            if self.w2_n < 2:
+                return 0.0
+            cost = cdist(z_sub, self.z_eval_w2, metric="sqeuclidean")
+            ri, ci = linear_sum_assignment(cost)
+            return float(np.sqrt(max(0.0, float(cost[ri, ci].mean()))))
+
+        if m_pred == self.m_eval:
+            z_w2_batch = z_pred_b[:, self.w2_idx_x, :].cpu().numpy()
+        else:
+            z_w2_batch = z_pred_b[:, : self.w2_n, :].cpu().numpy()
+
+        if bsz > 1 and w2_workers > 1:
+            with ThreadPoolExecutor(max_workers=min(w2_workers, bsz)) as pool:
+                w2_list = list(pool.map(_solve_w2, [z_w2_batch[i] for i in range(bsz)]))
+        else:
+            w2_list = [_solve_w2(z_w2_batch[i]) for i in range(bsz)]
+
+        out: list[dict[str, float]] = []
+        for i in range(bsz):
+            out.append(
+                {
+                    "mmd2_pca": mmd2_list[i],
+                    "w2_pca": w2_list[i],
+                    "r_q05_deg": safe_pearsonr(q05_batch[i], self.q05_e),
+                    "r_q95_deg": safe_pearsonr(q95_batch[i], self.q95_e),
+                    "d_tail": d_tail_list[i],
+                }
+            )
+        return out

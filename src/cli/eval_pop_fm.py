@@ -66,6 +66,9 @@ def evaluate_saved_models(
         if dry_run:
             exp1_cfg["sample_sizes"] = [32, 64]
             exp1_cfg["num_draws"] = 4
+            exp1_cfg["decode_draws"] = 2
+            exp1_cfg["pool_decode_draws"] = 2
+            exp1_cfg["ode_steps"] = 4
             exp1_cfg["targets"] = exp1_cfg["targets"][:2]
         exp1_res = run_experiment_1(
             model=pop_model,

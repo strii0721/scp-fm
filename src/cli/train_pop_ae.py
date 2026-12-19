@@ -320,6 +320,11 @@ def train_models(
         atomic_json_save(history, output_dir / "train_history.json")
         append_jsonl(metrics_jsonl, {"stage": "pop_ae", **row})
 
+    best_ckpt = ckpt_dir / "pop_autoencoder_best.pt"
+    if best_ckpt.exists():
+        model.load_state_dict(torch.load(best_ckpt, map_location=device, weights_only=True))
+        logger.info("Loaded best PopAutoencoder checkpoint from %s (best_loss=%.5f)", best_ckpt, best_loss)
+
     sc_model: SingleCellAutoencoder | None = None
     if run_sc_baseline and bool(cfg.get("single_cell_baseline", {}).get("enabled", True)):
         sc_model = train_single_cell_baseline(

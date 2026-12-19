@@ -42,7 +42,13 @@ eval:
   exp1:
     sample_sizes: [32, 64, 128, 256, 512]
     num_draws: 200
+    decode_draws: 200
+    pool_decode_draws: 20
     encode_batch_size: 32
+    decode_batch_size: 16
+    ode_steps: 30
+    ode_method: heun
+    clamp_nonneg: true
     targets:
       - { dataset: Replogle_22_RPE1, condition: non-targeting }
       - { dataset: Replogle_22_RPE1, condition: TFAM }
