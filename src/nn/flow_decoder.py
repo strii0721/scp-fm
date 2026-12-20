@@ -55,7 +55,8 @@ class _CrossAttentionFlowBlock(nn.Module):
 class ConditionalFlowDecoder(nn.Module):
     """Single-cell conditional velocity field ``v_psi(x_u, u; P)`` with strictly no cell-cell attention.
 
-    Supports two parameterizations:
+    Supports three parameterizations:
+    - ``v_skip``: velocity with a trainable per-feature diagonal path from the noisy cell.
     - ``param_mode="v"``: directly predicts velocity ``v`` via linear output projection.
     - ``param_mode="x1"``: predicts clean endpoint ``x_1_hat = x1_lowrank + diag_gate * x_u`` with
       a full-rank elementwise transport gate so ``6,836+``-D Gaussian noise can be cleanly removed,
@@ -74,7 +75,7 @@ class ConditionalFlowDecoder(nn.Module):
         param_mode: str = "v",
     ) -> None:
         super().__init__()
-        if param_mode not in ("v", "x1"):
+        if param_mode not in ("v", "x1", "v_skip"):
             raise ValueError(f"Unsupported param_mode: {param_mode!r}")
         self.gene_dim = int(gene_dim)
         self.num_slots = int(num_centers) + 1
@@ -110,6 +111,11 @@ class ConditionalFlowDecoder(nn.Module):
         self.out_norm = nn.LayerNorm(self.model_dim)
         self.out_proj = nn.Linear(self.model_dim, self.gene_dim)
 
+        if self.param_mode == "v_skip":
+            self.stats_in = nn.Linear(2, self.model_dim)
+            self.velocity_gate = nn.Linear(self.model_dim, self.gene_dim)
+            nn.init.zeros_(self.velocity_gate.weight)
+            nn.init.constant_(self.velocity_gate.bias, -1.0)
         if self.param_mode == "x1":
             # Preserve per-cell raw magnitude alongside LayerNorm(x_u) and add full-rank skip transport.
             self.stats_in = nn.Linear(2, self.model_dim)
@@ -124,21 +130,26 @@ class ConditionalFlowDecoder(nn.Module):
             u = u[:, None].expand(x_u.shape[0], x_u.shape[1])
         t_emb = self.time_mlp(sinusoidal_time_embedding(u, self.model_dim))
         h = self.x_in(self.x_norm(x_u)) + t_emb
-        if self.param_mode == "x1":
+        if self.param_mode in ("x1", "v_skip"):
             mu_u = x_u.mean(dim=-1, keepdim=True)
-            std_u = x_u.std(dim=-1, keepdim=True)
+            std_u = x_u.std(dim=-1, keepdim=True, correction=0)
             h = h + self.stats_in(torch.cat([mu_u, std_u], dim=-1))
 
         pop_kv = self.pop_proj(pop_emb) + self.slot_pos
         for blk in self.blocks:
             h = blk(h, pop_kv)
-        out = self.out_proj(self.out_norm(h))
+        h = self.out_norm(h)
+        out = self.out_proj(h)
+        if self.param_mode == "v_skip":
+            # The input-dependent diagonal term can remove noise outside the
+            # column space of the low-dimensional final linear projection.
+            out = out + self.velocity_gate(h) * x_u
         return out, t_emb
 
     def predict_x1(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
         """Predict clean terminal expression ``x_1`` given ``(x_u, u, P)``."""
         out, t_emb = self._raw_head(x_u, u, pop_emb)
-        if self.param_mode == "v":
+        if self.param_mode != "x1":
             u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
             return x_u + (1.0 - u_view) * out
         u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
@@ -148,7 +159,7 @@ class ConditionalFlowDecoder(nn.Module):
 
     def forward(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
         """Predict single-cell conditional velocity field ``v_psi(x_u, u; P)`` of shape ``(B, M, G)``."""
-        if self.param_mode == "v":
+        if self.param_mode != "x1":
             out, _ = self._raw_head(x_u, u, pop_emb)
             return out
         x1_hat = self.predict_x1(x_u, u, pop_emb)
@@ -156,15 +167,17 @@ class ConditionalFlowDecoder(nn.Module):
         denom = (1.0 - u_view).clamp_min(1e-2)
         return (x1_hat - x_u) / denom
 
-    def compute_flow_loss(self, x_target: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
+    def compute_flow_loss(
+        self, x_target: torch.Tensor, pop_emb: torch.Tensor, generator: torch.Generator | None = None,
+    ) -> torch.Tensor:
         """Compute linear interpolation flow matching loss on target cells ``x_target``."""
         bsz, n_cells, n_genes = x_target.shape
-        x_0 = torch.randn((bsz, n_cells, n_genes), device=x_target.device, dtype=x_target.dtype)
-        u = torch.rand((bsz, n_cells), device=x_target.device, dtype=x_target.dtype)
+        x_0 = torch.randn((bsz, n_cells, n_genes), device=x_target.device, dtype=x_target.dtype, generator=generator)
+        u = torch.rand((bsz, n_cells), device=x_target.device, dtype=x_target.dtype, generator=generator)
         u_view = u.unsqueeze(-1)
         x_u = (1.0 - u_view) * x_0 + u_view * x_target
 
-        if self.param_mode == "v":
+        if self.param_mode != "x1":
             v_target = x_target - x_0
             v_pred = self.forward(x_u, u, pop_emb)
             return F.mse_loss(v_pred, v_target)
@@ -183,14 +196,16 @@ class ConditionalFlowDecoder(nn.Module):
         num_steps: int = 30,
         method: str = "heun",
         clamp_nonneg: bool = True,
+        noise: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Generate ``num_cells`` conditionally independent expression profiles from ``pop_emb``."""
         bsz = pop_emb.shape[0]
-        x = torch.randn(
-            (bsz, int(num_cells), self.gene_dim),
-            device=pop_emb.device,
-            dtype=pop_emb.dtype,
-        )
+        shape = (bsz, int(num_cells), self.gene_dim)
+        if method not in {"heun", "euler"} or num_steps < 1:
+            raise ValueError("Expected heun/euler and a positive number of steps")
+        if noise is not None and noise.shape != shape:
+            raise ValueError("Invalid noise shape")
+        x = noise if noise is not None else torch.randn(shape, device=pop_emb.device, dtype=pop_emb.dtype)
         n_steps = max(1, int(num_steps))
         dt = 1.0 / float(n_steps)
         for step in range(n_steps):

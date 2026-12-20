@@ -31,9 +31,8 @@ class _CellMLP(nn.Module):
 class PopulationEncoder(nn.Module):
     """Encode an unordered cell population ``X in R^{B x N x G}`` into ``P in R^{B x (S+1) x d}``.
 
-    Row 0 holds the empirical mean of cell value embeddings, while rows ``1..S`` hold
-    unnormalized Gaussian kernel weighted sums anchored at ``S`` learnable key centers
-    ``q_1..q_S`` with learnable bandwidths ``tau_1..tau_S``.
+    The leading column stores mean weights. Each remaining entry is a mean
+    of per-cell products, with no normalization by the total kernel mass.
     """
 
     def __init__(
@@ -69,7 +68,7 @@ class PopulationEncoder(nn.Module):
             self.register_buffer("fourier_proj", None)
             val_in_dim = self.gene_dim
 
-        self.value_mlp = _CellMLP(val_in_dim, hidden_dim, self.latent_dim, n_layers=num_mlp_layers)
+        self.value_mlp = _CellMLP(val_in_dim, hidden_dim, self.latent_dim - 1, n_layers=num_mlp_layers)
 
         init_q = torch.randn(self.num_centers, self.latent_dim)
         if self.num_centers <= self.latent_dim:
@@ -85,7 +84,7 @@ class PopulationEncoder(nn.Module):
             self.log_tau = nn.Parameter(torch.full((self.num_centers,), math.log(math.sqrt(self.latent_dim))))
 
     def compute_keys_and_values(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Compute per-cell key vectors ``k`` and value vectors ``v`` of shape ``(B, N, d)``."""
+        """Compute per-cell key vectors ``k`` and value vectors ``v`` with widths d and d-1."""
         x_norm = self.input_norm(x)
         k = self.key_norm(self.key_mlp(x_norm))
         if self.normalize_keys:
@@ -131,12 +130,15 @@ class PopulationEncoder(nn.Module):
     ) -> torch.Tensor | tuple[torch.Tensor, ...]:
         """Encode population ``x: (B, N, G)`` into ``P: (B, S+1, d)``."""
         keys, values = self.compute_keys_and_values(x)
-        kappa = self.compute_kernel_weights(keys)  # (B, N, S) in fp32
-        p0 = values.mean(dim=1, keepdim=True)  # (B, 1, d)
-        # Unnormalized weighted mean across cells preserves subpopulation mass ratios.
-        n_cells = max(1, x.shape[1])
-        ps = (torch.einsum("bns,bnd->bsd", kappa, values.float()) / float(n_cells)).to(values.dtype)
-        pop_emb = torch.cat([p0, ps], dim=1)  # (B, S+1, d)
+        if x.size(1) == 0:
+            raise ValueError("Cannot encode an empty population")
+        # Keep the empirical means in FP32 even when the MLP uses autocast.
+        with torch.autocast(x.device.type, enabled=False):
+            kappa = self.compute_kernel_weights(keys)
+            weights = torch.cat([torch.ones_like(x[..., :1], dtype=torch.float32), kappa], dim=2)
+            values = values.float()
+            moments = torch.bmm(weights.transpose(1, 2), values) / x.size(1)
+            pop_emb = torch.cat([weights.mean(dim=1).unsqueeze(-1), moments], dim=2)
         if return_weights and return_keys:
             return pop_emb, kappa, keys
         if return_weights:
@@ -155,37 +157,4 @@ class PopulationEncoder(nn.Module):
 
         gram_raw = q_hat @ q_hat.t()
         off_raw = gram_raw * (1.0 - eye)
-        loss_raw = (off_raw * off_raw).sum() / denom
-
-        if not self.normalize_keys:
-            return loss_raw
-
-        # Mean-centered spherical dispersal spreads centers along orthogonal directions inside the cell cone.
-        q_diff = q_hat - q_hat.mean(dim=0, keepdim=True)
-        spread_floor = 0.1 * F.relu(0.15 - q_diff.norm(dim=-1)).mean()
-        q_centered = F.normalize(q_diff, dim=-1, eps=1e-8)
-        gram_cen = q_centered @ q_centered.t()
-        off_cen = gram_cen * (1.0 - eye)
-        loss_cen = (off_cen * off_cen).sum() / denom
-        return loss_cen + spread_floor
-
-    def manifold_anchor_loss(self, keys: torch.Tensor) -> torch.Tensor:
-        """Pull centers ``q_1..q_S`` onto occupied cell manifold keys without coupling cells.
-
-        Detaching ``keys`` keeps ``f_omega(x_i)`` purely cell-independent and preserves O(1/N)
-        finite-sample unbiasedness.
-        """
-        k_det = keys.detach().float().reshape(-1, self.latent_dim)
-        q_f = self._effective_centers_fp32()
-        if self.normalize_keys:
-            k_det = F.normalize(k_det, dim=-1, eps=1e-6)
-            dist_sq = (2.0 - 2.0 * torch.matmul(k_det, q_f.t())).clamp_min(0.0)
-        else:
-            k_sq = (k_det * k_det).sum(dim=-1, keepdim=True)
-            q_sq = (q_f * q_f).sum(dim=-1).view(1, self.num_centers)
-            dot = torch.matmul(k_det, q_f.t())
-            dist_sq = (k_sq + q_sq - 2.0 * dot).clamp_min(0.0)
-
-        center_to_cell = dist_sq.min(dim=0).values.mean()
-        cell_to_center = dist_sq.min(dim=1).values.mean()
-        return center_to_cell + 0.25 * cell_to_center
+        return off_raw.square().sum() / denom

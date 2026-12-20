@@ -1,52 +1,12 @@
-_base_:
-  - ../base/runtime.yaml
-  - ../base/pop_fm_model.yaml
-
+_base_: ../base/pop_validation.yaml
 runtime:
   exp_name: exp_001
-
-pipeline:
-  train_pop_ae: true
-  train_single_cell_ae: false
-  run_exp1: true
-  run_exp2: false
-
-data:
-  processed_root: /sketch/chenjiahe26/dataset_processed
-  datasets:
-    - Replogle_22_RPE1
-    - Nadig_24_Jurkat
-    - Replogle_22_K562_essential
-
-train:
-  epochs: 40
-  steps_per_epoch: 250
-  batch_size: 16
-  sample_n_min: 32
-  sample_n_max: 256
-  lr: 3.0e-4
-  weight_decay: 1.0e-4
-  grad_clip: 1.0
-  lambda_orth: 0.05
-  lambda_cons: 0.5
-  symmetric_cross_decode: true
-  use_bf16: true
-
-eval:
-  exp1:
-    sample_sizes: [32, 64, 128, 256, 512]
-    num_draws: 200
-    decode_draws: 200
-    pool_decode_draws: 20
-    encode_batch_size: 32
-    decode_batch_size: 16
-    ode_steps: 30
-    ode_method: heun
-    clamp_nonneg: true
-    targets:
-      - { dataset: Replogle_22_RPE1, condition: non-targeting }
-      - { dataset: Replogle_22_RPE1, condition: TFAM }
-      - { dataset: Nadig_24_Jurkat, condition: non-targeting }
-      - { dataset: Nadig_24_Jurkat, condition: TFAM }
-      - { dataset: Replogle_22_K562_essential, condition: non-targeting }
-      - { dataset: Replogle_22_K562_essential, condition: RPL3 }
+methods: [pop, nonlinear]
+cases: [state, variance, correlation, shape]
+simulation:
+  train: [-1, -0.5, 0, 0.5, 1]
+  validation: [-0.25, 0.25]
+  test: [-0.75, 0.75]
+  reference: [0, 1]
+evaluation:
+  repeats: 200

@@ -1,0 +1,30 @@
+_base_: pop_fm_model.yaml
+
+model:
+  dec_param_mode: v_skip
+  normalize_keys: false
+
+seeds: [17, 43, 89]
+cells: 128
+train:
+  batch_size: 8
+  epochs: 40
+  steps_per_epoch: 100
+  validation_batches: 12
+  lr: 0.0003
+  warmup_fraction: 0.05
+  min_lr_ratio: 0.05
+  weight_decay: 0.0001
+  grad_clip: 1.0
+  lambda_orth: 0.1
+  lambda_cons: 0
+  bf16: true
+  checkpoint_every: 10
+evaluation:
+  bootstrap: 2000
+  seed: 11290
+  batch_size: 10
+runtime:
+  output_root: outputs
+  log_root: logs
+  resume: false

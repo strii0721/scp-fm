@@ -1,51 +1,39 @@
-"""Baseline single-cell 1-to-1 autoencoder for Experiment 2 comparison."""
+"""Mean-based controls for the Pop-FM comparisons."""
 
 from __future__ import annotations
 
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
+from torch import nn
+from torch.nn import functional as F
+
+from src.nn.pop_encoder import _CellMLP
 
 
-class SingleCellAutoencoder(nn.Module):
-    """Single-cell 1-to-1 autoencoder lacking population-level context."""
+class MeanEncoder(nn.Module):
+    """Preserve only expression means, or average nonlinear features of the same width.
 
-    def __init__(
-        self,
-        gene_dim: int,
-        latent_dim: int = 512,
-        hidden_dim: int = 768,
-    ) -> None:
+    Zero-padding is an injective fixed adapter for pseudobulk, not a learned encoder.
+    A constant occupies the first coordinate of both matrices, as in Pop-FM.
+    """
+
+    def __init__(self, gene_dim: int, slots: int, width: int, hidden: int, layers: int, nonlinear: bool):
         super().__init__()
-        self.gene_dim = int(gene_dim)
-        self.latent_dim = int(latent_dim)
-
-        self.encoder = nn.Sequential(
-            nn.LayerNorm(self.gene_dim),
-            nn.Linear(self.gene_dim, hidden_dim),
-            nn.SiLU(),
-            nn.Linear(hidden_dim, hidden_dim),
-            nn.SiLU(),
-            nn.Linear(hidden_dim, self.latent_dim),
-        )
-        self.decoder = nn.Sequential(
-            nn.Linear(self.latent_dim, hidden_dim),
-            nn.SiLU(),
-            nn.Linear(hidden_dim, hidden_dim),
-            nn.SiLU(),
-            nn.Linear(hidden_dim, self.gene_dim),
+        self.num_centers, self.latent_dim = slots - 1, width
+        self.features = slots * width - 1
+        if not nonlinear and gene_dim > self.features:
+            raise ValueError("Not enough coordinates for the raw feature means")
+        self.phi = (
+            nn.Sequential(
+                nn.LayerNorm(gene_dim),
+                _CellMLP(gene_dim, hidden, self.features, layers),
+                nn.SiLU(),
+            )
+            if nonlinear else nn.Identity()
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.decoder(self.encoder(x))
-
-    def compute_loss(self, x: torch.Tensor) -> torch.Tensor:
-        x_hat = self.forward(x)
-        return F.mse_loss(x_hat, x)
-
-    @torch.no_grad()
-    def reconstruct(self, x: torch.Tensor, clamp_nonneg: bool = True) -> torch.Tensor:
-        out = self.forward(x)
-        if clamp_nonneg:
-            out = F.relu(out)
-        return out
+        if x.size(1) == 0:
+            raise ValueError("Cannot encode an empty population")
+        values = self.phi(x).mean(dim=1, dtype=torch.float32)
+        flat = F.pad(values, (0, self.features - values.size(1)))
+        return F.pad(flat, (1, 0), value=1.0).reshape(x.size(0), -1, self.latent_dim)
