@@ -1,18 +1,21 @@
-_base_: ../base/runtime.yaml
-
 preprocess:
-  output_root: /sketch/chenjiahe26/dataset_processed
-  shared_dir_name: pop_fm_shared_6836
+  output_root: /sketch/chenjiahe26/exp_002
   gene_id_col: gene_id
   gene_name_col: gene_name
   condition_col: gene
+  batch_col: gem_group
+  barcode_col: cell_barcode
   control_label: non-targeting
   target_min_cells: 700
-  target_split_ratios: [0.30, 0.35, 0.35]
-  other_train_ratio: 0.90
+  split_seed: 6427
+  split_ratios: [0.30, 0.10, 0.30, 0.30]
+  folds: 5
   cp10k_target_sum: 10000.0
-  chunk_size: 16384
-  top_k_degs: 200
+  chunk_size: 4096
+  expected_genes: 6836
+  expected_candidates: [19, 16, 7]
+  pca_iterations: 7
+  pca_oversamples: 50
   datasets:
     - name: Replogle_22_RPE1
       raw_path: /archives/datasets/ai4bio_dataset/sc_perturbation/Replogle_22/rpe1_raw_singlecell_01.h5ad

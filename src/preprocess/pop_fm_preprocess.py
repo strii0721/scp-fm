@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-import logging
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -49,287 +50,165 @@ def read_var_gene_metadata(h5_path: Path, gene_id_col: str, gene_name_col: str) 
     return gene_ids, gene_names
 
 
-def _split_condition_indices(
-    cond_indices: np.ndarray,
-    is_target: bool,
-    rng: np.random.Generator,
-    target_ratios: tuple[float, float, float],
-    other_train_ratio: float,
-) -> dict[str, np.ndarray]:
-    perm = cond_indices[rng.permutation(len(cond_indices))]
-    n = len(perm)
-    if is_target:
-        r_train, r_pool, _ = target_ratios
-        n_train = max(1, int(round(n * r_train)))
-        n_pool = max(1, int(round(n * r_pool)))
-        if n_train + n_pool >= n:
-            n_pool = max(1, (n - n_train) // 2)
-        return {
-            "train": perm[:n_train],
-            "pool": perm[n_train : n_train + n_pool],
-            "eval": perm[n_train + n_pool :],
-            "val": np.empty(0, dtype=np.int64),
-        }
-    n_train = max(1, int(round(n * other_train_ratio)))
-    if n > 1 and n_train >= n:
-        n_train = n - 1
-    return {
-        "train": perm[:n_train],
-        "pool": np.empty(0, dtype=np.int64),
-        "eval": np.empty(0, dtype=np.int64),
-        "val": perm[n_train:],
-    }
+def checksum(path: Path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def _build_layout_and_target_positions(
-    obs_conditions: list[str],
-    control_label: str,
-    target_min_cells: int,
-    target_ratios: tuple[float, float, float],
-    other_train_ratio: float,
-    seed: int,
-) -> tuple[np.ndarray, dict[str, dict[str, dict[str, int]]], list[str]]:
-    """Group cells into contiguous ``(split, condition)`` blocks and return row map."""
-    rng = np.random.default_rng(seed)
-    cond_to_rows: dict[str, list[int]] = {}
-    for row_idx, cond in enumerate(obs_conditions):
-        cond_to_rows.setdefault(cond, []).append(row_idx)
-
-    ordered_conds = sorted(cond_to_rows.keys())
-    split_names = ("train", "pool", "eval", "val")
-    split_blocks: dict[str, dict[str, np.ndarray]] = {s: {} for s in split_names}
-    target_conditions: list[str] = []
-
-    for cond in ordered_conds:
-        rows = np.asarray(cond_to_rows[cond], dtype=np.int64)
-        is_target = (cond == control_label) or (len(rows) >= target_min_cells)
-        if is_target:
-            target_conditions.append(cond)
-        parts = _split_condition_indices(
-            rows,
-            is_target=is_target,
-            rng=rng,
-            target_ratios=target_ratios,
-            other_train_ratio=other_train_ratio,
-        )
-        for s in split_names:
-            if len(parts[s]) > 0:
-                split_blocks[s][cond] = parts[s]
-
-    n_obs = len(obs_conditions)
-    # dest_pos[orig_row] = target row index inside X_log1p.npy
-    dest_pos = np.empty(n_obs, dtype=np.int64)
-    split_meta: dict[str, dict[str, dict[str, int]]] = {s: {} for s in split_names}
-    cursor = 0
-    for s in split_names:
-        for cond in sorted(split_blocks[s].keys()):
-            orig_rows = split_blocks[s][cond]
-            count = int(len(orig_rows))
-            dest_rows = np.arange(cursor, cursor + count, dtype=np.int64)
-            dest_pos[orig_rows] = dest_rows
-            split_meta[s][cond] = {"start": cursor, "end": cursor + count, "count": count}
-            cursor += count
-
-    if cursor != n_obs:
-        raise RuntimeError(f"Layout mismatch: assigned {cursor} rows vs {n_obs} total")
-    return dest_pos, split_meta, target_conditions
+def metadata(cfg):
+    """Read labels only. Verify raw row identity and condition labels before any fit."""
+    pp = cfg["preprocess"]
+    lines = []
+    by_symbol, by_id = defaultdict(set), defaultdict(set)
+    missing = Counter()
+    for item in pp["datasets"]:
+        path = Path(item["raw_path"])
+        genes, names = read_var_gene_metadata(path, pp["gene_id_col"], pp["gene_name_col"])
+        if len(set(genes)) != len(genes):
+            raise ValueError(f"Duplicate Ensembl IDs in {path}")
+        with h5py.File(path) as f:
+            obs = f["obs"]
+            symbols = _read_categorical_or_str(obs, pp["condition_col"])
+            batches = _read_categorical_or_str(obs, pp["batch_col"])
+            barcodes = _read_categorical_or_str(obs, pp["barcode_col"])
+            target_ids = _read_categorical_or_str(obs, pp["gene_id_col"])
+            shape = f["X"].shape
+        if not (shape == (len(symbols), len(genes)) and len(set(barcodes)) == len(symbols)):
+            raise ValueError(f"Inconsistent cell or gene identifiers in {path}")
+        for name, target in zip(symbols, target_ids):
+            if name.lower() in ("", "na", "nan"):
+                raise ValueError("Missing target symbol")
+            if target.lower() in ("", "na", "nan"):
+                missing[name] += 1
+            else:
+                by_symbol[name].add(target)
+                by_id[target].add(name)
+        lines.append(dict(name=item["name"], raw=path, genes=genes, names=names, shape=shape,
+                          labels=np.array(symbols), counts=Counter(symbols), batches=np.array(batches),
+                          barcodes=np.array(barcodes)))
+    if any(len(v) > 1 for table in (by_symbol, by_id) for v in table.values()):
+        raise ValueError("Inconsistent symbol/ID mapping in perturbation labels")
+    shared = sorted(set.intersection(*(set(line["genes"]) for line in lines)))
+    if len(shared) != pp["expected_genes"]:
+        raise ValueError("Unexpected number of shared genes")
+    return lines, shared, dict(missing)
 
 
-def _compute_condition_markers(
-    mmap_x: np.ndarray,
-    split_meta: dict[str, dict[str, dict[str, int]]],
-    control_label: str,
-    top_k_genes: int,
-) -> dict[str, Any]:
-    """Compute leak-free Top-K DEGs (or Top-K HVGs for control) from the ``train`` split."""
-    train_meta = split_meta["train"]
-    if control_label not in train_meta:
-        raise KeyError(f"Control condition {control_label!r} missing from train split")
+def aligned_matrix(line, shared, spec, cache):
+    """Write a single raw-row-ordered matrix. Normalize before intersecting genes."""
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / (line["name"] + ".npy")
+    source = line["raw"].stat()
+    identity = dict(name=line["name"], size=source.st_size, mtime=source.st_mtime_ns,
+                    genes=hashlib.sha256("\n".join(shared).encode()).hexdigest(),
+                    cp10k=spec["cp10k_target_sum"], version=1)
+    stamp = path.with_suffix(".json")
+    if stamp.exists() and path.exists():
+        meta = json.loads(stamp.read_text())
+        if meta["identity"] == identity and checksum(path) == meta["sha256"]:
+            print(f"Reusing verified matrix for {line['name']}")
+            return np.load(path, mmap_mode="r"), meta
+        raise ValueError(f"Mismatched cache {path}, choose another --cache")
+    tmp = path.with_suffix(".partial")
+    lookup = {gene: j for j, gene in enumerate(line["genes"])}
+    columns = [lookup[gene] for gene in shared]
+    n, _ = line["shape"]
+    x = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float32, shape=(n, len(shared)))
+    zero_count = 0
+    step = spec["chunk_size"]
+    with h5py.File(line["raw"], "r") as f:
+        for i in range(0, n, step):
+            raw = f["X"][i:i+step]
+            if not np.isfinite(raw).all() or raw.min() < 0:
+                raise ValueError(f"Invalid counts at row {i}")
+            zero_count += int(np.count_nonzero(raw.sum(axis=1) == 0))
+            x[i:i+step] = cp10k_log1p(raw, spec["cp10k_target_sum"])[:, columns]
+            if i % (step*12) == 0:
+                print(f"{line['name']} {min(i+step,n)}/{n} rows normalized", flush=True)
+    x.flush()
+    del x
+    tmp.replace(path)
+    meta = dict(identity=identity, sha256=checksum(path), empty_cells=zero_count)
+    stamp.write_text(json.dumps(meta, indent=2))
+    return np.load(path, mmap_mode="r"), meta
 
-    ctrl_slice = train_meta[control_label]
-    ctrl_mat = np.asarray(mmap_x[ctrl_slice["start"] : ctrl_slice["end"]], dtype=np.float32)
-    ctrl_mean = ctrl_mat.mean(axis=0, dtype=np.float64)
-    ctrl_var = ctrl_mat.var(axis=0, dtype=np.float64)
-    hvg_idx = np.argsort(ctrl_var)[::-1][:top_k_genes].astype(int).tolist()
 
-    top_degs: dict[str, list[int]] = {}
-    for cond, sl in train_meta.items():
-        if cond == control_label:
-            top_degs[cond] = hvg_idx
-            continue
-        mat = np.asarray(mmap_x[sl["start"] : sl["end"]], dtype=np.float32)
-        cond_mean = mat.mean(axis=0, dtype=np.float64)
-        cond_var = mat.var(axis=0, dtype=np.float64)
-        pooled_std = np.sqrt(0.5 * (cond_var + ctrl_var)) + 1e-6
-        score = np.abs(cond_mean - ctrl_mean) / pooled_std
-        top_degs[cond] = np.argsort(score)[::-1][:top_k_genes].astype(int).tolist()
+def train_statistics(x, train_idx, spec, evaluation, fold_seed, path):
+    """Fit directions and feature ranking once per cell line and partition, using training rows only."""
+    from sklearn.decomposition import PCA
 
-    return {
-        "control_hvg_top_k": hvg_idx,
-        "train_ctrl_mean": ctrl_mean.astype(np.float32).tolist(),
-        "train_ctrl_var": ctrl_var.astype(np.float32).tolist(),
-        "condition_top_degs": top_degs,
-    }
+    train = x[train_idx]
+    variance = np.var(train, axis=0, dtype=np.float64, ddof=1)
+    selected = np.argsort(-variance, kind="stable")[:evaluation["genes"]]
+    pca = PCA(n_components=evaluation["components"], svd_solver="randomized",
+              n_oversamples=spec["pca_oversamples"], iterated_power=spec["pca_iterations"],
+              random_state=fold_seed, copy=False)
+    pca.fit(train)
+    rng = np.random.default_rng([fold_seed, 211])
+    dirs = rng.standard_normal((evaluation["components"],evaluation["directions"]))
+    dirs /= np.linalg.norm(dirs, axis=0, keepdims=True)
+    np.savez(path, selected=selected, mean=pca.mean_, components=pca.components_,
+             explained=pca.explained_variance_ratio_, directions=dirs, variance=variance)
+    return float(pca.explained_variance_ratio_.sum())
 
 
-def preprocess_pop_fm_datasets(cfg: dict[str, Any], logger: logging.Logger) -> dict[str, Any]:
-    """Stream raw HDF5 files, align to shared Ensembl genes, split, and save NVMe memmaps."""
-    pp_cfg = cfg["preprocess"]
-    output_root = Path(pp_cfg["output_root"])
-    shared_dir = output_root / pp_cfg["shared_dir_name"]
-    shared_dir.mkdir(parents=True, exist_ok=True)
+def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
+    from src.preprocess.pop_splits import TRAIN, assign_folds, audit, partition
+    from src.utils.io import atomic_json_save
 
-    gene_id_col = pp_cfg.get("gene_id_col", "gene_id")
-    gene_name_col = pp_cfg.get("gene_name_col", "gene_name")
-    cond_col = pp_cfg.get("condition_col", "gene")
-    control_label = pp_cfg.get("control_label", "non-targeting")
-    target_min_cells = int(pp_cfg.get("target_min_cells", 700))
-    target_ratios = tuple(float(x) for x in pp_cfg.get("target_split_ratios", [0.30, 0.35, 0.35]))
-    other_train_ratio = float(pp_cfg.get("other_train_ratio", 0.90))
-    chunk_size = int(pp_cfg.get("chunk_size", 16384))
-    target_sum = float(pp_cfg.get("cp10k_target_sum", 1e4))
-    top_k_genes = int(pp_cfg.get("top_k_degs", 200))
-    seed = int(cfg.get("seed", 42))
+    spec = cfg["preprocess"]
+    output.mkdir(parents=True, exist_ok=True)
+    cache = Path(spec["output_root"])
+    cases = cfg["cases"]
+    assert cases == ["A"] + [f"B{i+1}" for i in range(spec["folds"])]
+    lines, shared, missing = metadata(cfg)
+    print(f"Aligned {len(shared)} genes. Missing target IDs, using checked symbols: {missing}")
+    mapping, by_line = assign_folds([line["counts"] for line in lines], spec)
+    if not np.all(by_line):
+        raise ValueError("Fold without an eligible target for at least one cell line")
+    first = dict(zip(lines[0]["genes"], lines[0]["names"]))
+    manifest = dict(genes=shared, symbols=[first[g] for g in shared], cases=cases,
+                    target_fold={t:f"B{f+1}" for t, f in mapping.items()},
+                    eligible_per_fold=by_line.tolist(), missing_target_ids=missing, datasets=[])
+    for l, line in enumerate(lines):
+        labels = line["labels"]
+        assignments = partition(labels, line["batches"], mapping, spec, l)
+        audits = audit(labels, assignments, mapping, spec, cfg["cells"])
+        if len(audits[0]["candidates"]) != spec["expected_candidates"][l]:
+            raise ValueError(f"Unexpected number of candidates for {line['name']}")
+        print(line["name"], [(a["training_conditions"],a["training_replacement"],
+                            a["validation_conditions"],len(a["candidates"])) for a in audits])
+        line_dir = output / line["name"]
+        line_dir.mkdir(exist_ok=True)
+        np.savez_compressed(line_dir / "rows.npz", labels=labels, splits=assignments,
+                            batches=line["batches"], barcodes=line["barcodes"])
+        row_hash = checksum(line_dir / "rows.npz")
+        np.savez_compressed(line_dir / "batch_counts.npz",
+                            **batch_counts(labels, line["batches"], assignments, spec))
+        pdata = dict(name=line["name"], original_shape=list(line["shape"]),
+                     batches=len(set(line["batches"])), row_hash=row_hash,
+                     reports=dict(zip(cases,audits)), statistics={})
+        x, meta = aligned_matrix(line, shared, spec, cache)
+        pdata.update(meta)
+        for case, split in zip(cases, assignments):
+            path = line_dir / f"{case}.npz"
+            seed = spec["split_seed"] + 10*l + cases.index(case)
+            fraction = train_statistics(x, np.flatnonzero(split == TRAIN), spec, cfg["evaluation"], seed, path)
+            pdata["statistics"][case] = dict(sha256=checksum(path), explained=fraction)
+            print(f"{line['name']} {case}: PCA explained variance {fraction:.4f}", flush=True)
+        manifest["datasets"].append(pdata)
+    manifest["data_id"] = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    atomic_json_save(manifest, output / "manifest.json")
+    return manifest
 
-    datasets_cfg: list[dict[str, Any]] = pp_cfg["datasets"]
-    per_ds_genes: dict[str, tuple[list[str], list[str]]] = {}
-    common_set: set[str] | None = None
 
-    for ds in datasets_cfg:
-        h5_path = Path(ds["raw_path"])
-        g_ids, g_names = read_var_gene_metadata(h5_path, gene_id_col, gene_name_col)
-        per_ds_genes[ds["name"]] = (g_ids, g_names)
-        cur_set = set(g_ids)
-        common_set = cur_set if common_set is None else (common_set & cur_set)
-        logger.info("Scanned %s (%s): %d genes", ds["name"], h5_path.name, len(g_ids))
-
-    if not common_set:
-        raise RuntimeError("Empty common gene intersection across datasets")
-
-    common_gene_ids = sorted(common_set)
-    # Build canonical gene_name lookup using the first dataset that defines each Ensembl ID.
-    id_to_name: dict[str, str] = {}
-    for ds in datasets_cfg:
-        g_ids, g_names = per_ds_genes[ds["name"]]
-        for gid, gname in zip(g_ids, g_names):
-            if gid not in id_to_name:
-                id_to_name[gid] = gname
-    common_gene_names = [id_to_name[gid] for gid in common_gene_ids]
-
-    with (shared_dir / "gene_list.json").open("w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "n_genes": len(common_gene_ids),
-                "gene_ids": common_gene_ids,
-                "gene_names": common_gene_names,
-            },
-            f,
-            indent=2,
-        )
-    logger.info("Common aligned gene space size: %d -> %s", len(common_gene_ids), shared_dir / "gene_list.json")
-
-    summary: dict[str, Any] = {
-        "n_common_genes": len(common_gene_ids),
-        "shared_dir": str(shared_dir),
-        "datasets": {},
-    }
-
-    for idx, ds in enumerate(datasets_cfg):
-        ds_name = ds["name"]
-        h5_path = Path(ds["raw_path"])
-        ds_out_dir = output_root / ds_name
-        ds_out_dir.mkdir(parents=True, exist_ok=True)
-
-        g_ids, _ = per_ds_genes[ds_name]
-        # Build column index mapping from common_gene_ids to raw h5 column positions.
-        id_to_col = {gid: col for col, gid in enumerate(g_ids)}
-        common_col_idx = np.asarray([id_to_col[gid] for gid in common_gene_ids], dtype=np.int64)
-
-        with h5py.File(h5_path, "r") as f:
-            obs_conditions = _read_categorical_or_str(f["obs"], cond_col)
-            x_dset = f["X"]
-            n_obs, n_raw_genes = x_dset.shape
-            if len(obs_conditions) != n_obs:
-                raise RuntimeError(f"{ds_name}: obs length {len(obs_conditions)} != X rows {n_obs}")
-
-            dest_pos, split_meta, target_conditions = _build_layout_and_target_positions(
-                obs_conditions=obs_conditions,
-                control_label=control_label,
-                target_min_cells=target_min_cells,
-                target_ratios=target_ratios,
-                other_train_ratio=other_train_ratio,
-                seed=seed + idx * 101,
-            )
-
-            x_out_path = ds_out_dir / "X_log1p.npy"
-            mmap_x = np.lib.format.open_memmap(
-                x_out_path,
-                mode="w+",
-                dtype=np.float32,
-                shape=(n_obs, len(common_gene_ids)),
-            )
-
-            logger.info(
-                "Streaming %s (%d cells x %d raw genes -> %d common genes) to %s",
-                ds_name,
-                n_obs,
-                n_raw_genes,
-                len(common_gene_ids),
-                x_out_path,
-            )
-            for start in range(0, n_obs, chunk_size):
-                end = min(n_obs, start + chunk_size)
-                raw_chunk = x_dset[start:end]
-                norm_chunk = cp10k_log1p(raw_chunk, target_sum=target_sum)
-                aligned_chunk = norm_chunk[:, common_col_idx]
-                mmap_x[dest_pos[start:end]] = aligned_chunk
-            mmap_x.flush()
-
-        # Re-open in read mode to compute leak-free DEGs/HVGs from train split.
-        mmap_ro = np.load(x_out_path, mmap_mode="r")
-        cond_stats = _compute_condition_markers(
-            mmap_x=mmap_ro,
-            split_meta=split_meta,
-            control_label=control_label,
-            top_k_genes=top_k_genes,
-        )
-
-        meta = {
-            "dataset_name": ds_name,
-            "raw_path": str(h5_path),
-            "x_file": "X_log1p.npy",
-            "dtype": "float32",
-            "shape": [int(n_obs), int(len(common_gene_ids))],
-            "n_raw_genes": int(n_raw_genes),
-            "control_label": control_label,
-            "target_min_cells": target_min_cells,
-            "target_conditions": target_conditions,
-            "n_conditions": len(set(obs_conditions)),
-            "splits": split_meta,
-        }
-        with (ds_out_dir / "metadata.json").open("w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=2)
-        with (ds_out_dir / "condition_stats.json").open("w", encoding="utf-8") as f:
-            json.dump(cond_stats, f)
-
-        split_counts = {
-            sp: sum(info["count"] for info in split_meta[sp].values())
-            for sp in ("train", "pool", "eval", "val")
-        }
-        summary["datasets"][ds_name] = {
-            "n_obs": int(n_obs),
-            "n_conditions": len(set(obs_conditions)),
-            "n_target_conditions": len(target_conditions),
-            "split_cell_counts": split_counts,
-            "out_dir": str(ds_out_dir),
-        }
-        logger.info(
-            "Finished %s: target_conds=%d, split_counts=%s",
-            ds_name,
-            len(target_conditions),
-            split_counts,
-        )
-
-    with (shared_dir / "preprocess_summary.json").open("w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-    return summary
+def batch_counts(labels, batches, splits, spec):
+    """Record empirical batch composition of every eligible condition in every pool."""
+    eligible = sorted(t for t,n in Counter(labels).items() if n >= spec["target_min_cells"])
+    names, batch_idx = np.unique(batches, return_inverse=True)
+    counts = np.zeros((len(splits), len(eligible), 5, len(names)), dtype=int)
+    for j, name in enumerate(eligible):
+        idx = np.flatnonzero(labels == name)
+        for i, split in enumerate(splits):
+            np.add.at(counts[i,j], (split[idx], batch_idx[idx]), 1)
+    return dict(conditions=eligible, batches=names, counts=counts)

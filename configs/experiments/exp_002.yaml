@@ -1,40 +1,18 @@
 _base_:
-  - ../base/runtime.yaml
-  - ../base/pop_fm_model.yaml
-
+  - ../preprocess/pop_fm_shared6836.yaml
+  - ../base/pop_validation.yaml
 runtime:
   exp_name: exp_002
-
-pipeline:
-  train_pop_ae: false
-  pop_ae_checkpoint: outputs/exp_001/checkpoints/pop_autoencoder_best.pt
-  train_single_cell_ae: true
-  run_exp1: false
-  run_exp2: true
-
-data:
-  processed_root: /sketch/chenjiahe26/dataset_processed
-  datasets:
-    - Replogle_22_RPE1
-    - Nadig_24_Jurkat
-    - Replogle_22_K562_essential
-
+methods: [pop, nonlinear, raw]
+cases: [A, B1, B2, B3, B4, B5]
 train:
-  weight_decay: 1.0e-4
-  use_bf16: true
-
-single_cell_baseline:
-  enabled: true
-  batch_size: 512
-  max_steps: 5000
-  lr: 3.0e-4
-  log_every: 500
-  num_workers: 2
-
-eval:
-  exp2:
-    ode_steps: 30
-    ode_method: heun
-    clamp_nonneg: true
-    eval_max_cells: 2000
-    decode_cell_chunk: 512
+  epochs: 50
+  steps_per_epoch: 250
+  validation_batches: 12
+evaluation:
+  repeats: 20
+  components: 50
+  directions: 256
+  genes: 200
+  ode_steps: 30
+  ode_method: heun

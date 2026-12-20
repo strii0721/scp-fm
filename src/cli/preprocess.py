@@ -1,37 +1,26 @@
-"""CLI entrypoint for dataset preprocessing."""
+"""Build the row-aligned Pop-FM expression cache and immutable split metadata."""
 
 from __future__ import annotations
 
-import argparse
+import fcntl
+import os
 from pathlib import Path
 
 from src.preprocess.pop_fm_preprocess import preprocess_pop_fm_datasets
-from src.utils.config import load_config, save_effective_config
-from src.utils.logging import setup_logger
-from src.utils.seed import set_seed
+from src.utils.config import save_effective_config
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Preprocess sc-perturbation datasets for Pop-FM.")
-    parser.add_argument("--config", required=True, help="Path to preprocess YAML config.")
-    args, unknown = parser.parse_known_args(argv)
-
-    cfg = load_config(args.config, overrides=unknown)
-    set_seed(int(cfg.get("seed", 42)))
-
-    out_root = Path(cfg["preprocess"]["output_root"])
-    shared_dir = out_root / cfg["preprocess"]["shared_dir_name"]
-    log_root = Path(cfg.get("runtime", {}).get("log_root", "logs"))
-    logger = setup_logger("scp_fm.preprocess", log_file=log_root / "preprocess" / "preprocess.log")
-    save_effective_config(cfg, shared_dir / "effective_preprocess_config.yaml")
-
-    try:
-        summary = preprocess_pop_fm_datasets(cfg, logger=logger)
-        logger.info("Preprocessing complete. Common genes=%d", summary["n_common_genes"])
-    except Exception:
-        logger.exception("Fatal error during preprocessing")
-        raise
-
-
-if __name__ == "__main__":
-    main()
+def prepare(cfg):
+    r = cfg["runtime"]
+    if r["exp_name"] != "exp_002" or cfg["smoke"]:
+        raise ValueError("Use EXP_002 --prepare before both smoke and official runs")
+    os.umask(0o077)
+    output = Path(r["output_root"]) / r["exp_name"] / "data"
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (output / "manifest.json").exists():
+            raise FileExistsError("Preparation already completed; use the verified cache")
+        save_effective_config(cfg, output / "config.yaml")
+        manifest = preprocess_pop_fm_datasets(cfg, output)
+        print("Data ready:", manifest["data_id"])
