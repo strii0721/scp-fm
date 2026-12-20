@@ -20,21 +20,31 @@ class PopAutoencoder(nn.Module):
         hidden, layers = c.get("enc_hidden_dim", 768), c.get("enc_layers", 2)
         # Identical initial decoder parameters across methods for a fixed seed.
         self.decoder = ConditionalFlowDecoder(
-            gene_dim=gene_dim, num_centers=centers, latent_dim=width,
-            model_dim=c.get("dec_model_dim", 512), num_layers=c.get("dec_layers", 3),
-            num_heads=c.get("dec_heads", 8), mlp_ratio=c.get("dec_mlp_ratio", 2.0),
+            gene_dim=gene_dim,
+            num_centers=centers,
+            latent_dim=width,
+            model_dim=c.get("dec_model_dim", 512),
+            num_layers=c.get("dec_layers", 3),
+            num_heads=c.get("dec_heads", 8),
+            mlp_ratio=c.get("dec_mlp_ratio", 2.0),
             param_mode=c.get("dec_param_mode", "v"),
         )
         if method == "pop":
             self.encoder = PopulationEncoder(
-                gene_dim, centers, width, hidden, layers,
+                gene_dim,
+                centers,
+                width,
+                hidden,
+                layers,
                 use_fourier_features=c.get("use_fourier_features", False),
                 fourier_dim=c.get("fourier_dim", 256),
                 fourier_sigma=c.get("fourier_sigma", 1.0),
                 normalize_keys=c.get("normalize_keys", False),
             )
         elif method in {"raw", "nonlinear"}:
-            self.encoder = MeanEncoder(gene_dim, centers + 1, width, hidden, layers, method == "nonlinear")
+            self.encoder = MeanEncoder(
+                gene_dim, centers + 1, width, hidden, layers, method == "nonlinear"
+            )
         else:
             raise ValueError(f"Unknown population representation: {method}")
 
@@ -45,16 +55,28 @@ class PopAutoencoder(nn.Module):
             return self.encoder(x, return_weights=True)
         return self.encoder(x)
 
-    def losses(self, cells: torch.Tensor, generator: torch.Generator) -> tuple[torch.Tensor, torch.Tensor]:
+    def losses(
+        self, cells: torch.Tensor, generator: torch.Generator
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         population = self.encoder(cells)
         loss = self.decoder.compute_flow_loss(cells, population, generator)
-        orth = (self.encoder.orthogonality_loss() if isinstance(self.encoder, PopulationEncoder)
-                else loss.new_zeros(()))
+        orth = (
+            self.encoder.orthogonality_loss()
+            if isinstance(self.encoder, PopulationEncoder)
+            else loss.new_zeros(())
+        )
         return loss, orth
 
     @torch.no_grad()
     def reconstruct_from_population(
-        self, x_pool: torch.Tensor, num_cells: int, num_steps: int = 30,
-        method: str = "heun", clamp_nonneg: bool = True, noise: torch.Tensor | None = None,
+        self,
+        x_pool: torch.Tensor,
+        num_cells: int,
+        num_steps: int = 30,
+        method: str = "heun",
+        clamp_nonneg: bool = True,
+        noise: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        return self.decoder.sample(self.encoder(x_pool), num_cells, num_steps, method, clamp_nonneg, noise)
+        return self.decoder.sample(
+            self.encoder(x_pool), num_cells, num_steps, method, clamp_nonneg, noise
+        )

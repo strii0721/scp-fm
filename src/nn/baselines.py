@@ -28,7 +28,8 @@ class MeanEncoder(nn.Module):
                 _CellMLP(gene_dim, hidden, self.features, layers),
                 nn.SiLU(),
             )
-            if nonlinear else nn.Identity()
+            if nonlinear
+            else nn.Identity()
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

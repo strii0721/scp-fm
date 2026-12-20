@@ -48,7 +48,7 @@ class CellLine:
         order = np.argsort(labels, kind="stable")
         targets, starts, sizes = np.unique(labels[order], return_index=True, return_counts=True)
         for t, pos, count in zip(targets, starts, sizes):
-            ids = order[pos:pos+count]
+            ids = order[pos : pos + count]
             code = split[ids]
             tr = ids[code == TRAIN]
             if len(tr):
@@ -93,8 +93,10 @@ class RealData:
         self.case = case
         self.gene_dim = len(manifest["genes"])
         self.case_index = manifest["cases"].index(case)
-        self.lines = [CellLine(entry, metadata, spec, case, self.case_index, self.gene_dim)
-                      for entry in manifest["datasets"]]
+        self.lines = [
+            CellLine(entry, metadata, spec, case, self.case_index, self.gene_dim)
+            for entry in manifest["datasets"]
+        ]
 
     def batch(self, split, batch_size, rng):
         """Select cell line uniformly, then condition uniformly within that line."""

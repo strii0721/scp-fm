@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 
 def sinusoidal_time_embedding(t: torch.Tensor, dim: int) -> torch.Tensor:
@@ -125,7 +125,9 @@ class ConditionalFlowDecoder(nn.Module):
                 nn.Linear(self.model_dim, self.gene_dim),
             )
 
-    def _raw_head(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _raw_head(
+        self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         if u.ndim == 1:
             u = u[:, None].expand(x_u.shape[0], x_u.shape[1])
         t_emb = self.time_mlp(sinusoidal_time_embedding(u, self.model_dim))
@@ -168,11 +170,16 @@ class ConditionalFlowDecoder(nn.Module):
         return (x1_hat - x_u) / denom
 
     def compute_flow_loss(
-        self, x_target: torch.Tensor, pop_emb: torch.Tensor, generator: torch.Generator | None = None,
+        self,
+        x_target: torch.Tensor,
+        pop_emb: torch.Tensor,
+        generator: torch.Generator | None = None,
     ) -> torch.Tensor:
         """Compute linear interpolation flow matching loss on target cells ``x_target``."""
         bsz, n_cells, n_genes = x_target.shape
-        x_0 = torch.randn((bsz, n_cells, n_genes), device=x_target.device, dtype=x_target.dtype, generator=generator)
+        x_0 = torch.randn(
+            (bsz, n_cells, n_genes), device=x_target.device, dtype=x_target.dtype, generator=generator
+        )
         u = torch.rand((bsz, n_cells), device=x_target.device, dtype=x_target.dtype, generator=generator)
         u_view = u.unsqueeze(-1)
         x_u = (1.0 - u_view) * x_0 + u_view * x_target

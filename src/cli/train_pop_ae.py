@@ -43,6 +43,7 @@ def batches(data, split, count, size, seed, device):
     """Overlap CPU sampling of one batch with GPU work. No concurrent use of the RNG."""
     rng = np.random.default_rng(seed)
     with ThreadPoolExecutor(max_workers=1) as pool:
+
         def fetch():
             a = torch.from_numpy(data.batch(split, size, rng))
             return a.pin_memory() if device.type == "cuda" and a.numel() > 100000 else a
@@ -60,8 +61,9 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     if spec["lambda_cons"] != 0:
         raise ValueError("Independent validation requires lambda_cons=0")
     steps, epochs = spec["steps_per_epoch"], spec["epochs"]
-    opt = torch.optim.AdamW(model.parameters(), lr=spec["lr"], weight_decay=spec["weight_decay"],
-                            fused=device.type == "cuda")
+    opt = torch.optim.AdamW(
+        model.parameters(), lr=spec["lr"], weight_decay=spec["weight_decay"], fused=device.type == "cuda"
+    )
     amp = spec["bf16"] and device.type == "cuda" and torch.cuda.is_bf16_supported()
     history = []
     latest = dest / "resume.pt"
@@ -81,7 +83,7 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         print("No matching optimization state, restarting from epoch one.", flush=True)
 
     seed_offset = int(cfg["smoke"]) * 1000000
-    print(f"epochs={epochs} steps={steps} batch={spec['batch_size']} bf16={amp} start={len(history)+1}")
+    print(f"epochs={epochs} steps={steps} batch={spec['batch_size']} bf16={amp} start={len(history) + 1}")
     for epoch in range(len(history), epochs):
         start = time.monotonic()
         model.train()
@@ -109,23 +111,43 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         val_n = spec["validation_batches"]
         noise = torch.Generator(device=device).manual_seed(seed + seed_offset + 701)
         with torch.inference_mode():
-            for x in batches(data, "validation", val_n, spec["batch_size"], [seed, seed_offset, 74], device):
+            for x in batches(
+                data, "validation", val_n, spec["batch_size"], [seed, seed_offset, 74], device
+            ):
                 val += model.losses(x, noise)[0]
         train_dec, orth_mean, grad_norm = (total / steps).tolist()
         val = float(val / val_n)
         if not np.isfinite([train_dec, orth_mean, grad_norm, val]).all():
-            raise FloatingPointError(f"Invalid training statistics at epoch {epoch+1}")
-        row = dict(epoch=epoch+1, train=train_dec, validation=val, orthogonal=orth_mean,
-                   grad_norm=grad_norm, lr=lr, seconds=time.monotonic() - start)
+            raise FloatingPointError(f"Invalid training statistics at epoch {epoch + 1}")
+        row = {
+            "epoch": epoch + 1,
+            "train": train_dec,
+            "validation": val,
+            "orthogonal": orth_mean,
+            "grad_norm": grad_norm,
+            "lr": lr,
+            "seconds": time.monotonic() - start,
+        }
         history.append(row)
         if val < best_val:
             best_val = val
             atomic_torch_save(model.state_dict(), best)
         atomic_json_save(history, dest / "history.json")
-        print(f"epoch={epoch+1} train={train_dec:.7f} val={val:.7f} best={best_val:.7f} "
-              f"seconds={row['seconds']:.2f}", flush=True)
+        print(
+            f"epoch={epoch + 1} train={train_dec:.7f} val={val:.7f} best={best_val:.7f} "
+            f"seconds={row['seconds']:.2f}",
+            flush=True,
+        )
         if (epoch + 1) % spec["checkpoint_every"] == 0 or epoch + 1 == epochs:
-            atomic_torch_save(dict(fingerprint=fingerprint, model=model.state_dict(),
-                                   optimizer=opt.state_dict(), history=history, best_val=best_val), latest)
+            atomic_torch_save(
+                {
+                    "fingerprint": fingerprint,
+                    "model": model.state_dict(),
+                    "optimizer": opt.state_dict(),
+                    "history": history,
+                    "best_val": best_val,
+                },
+                latest,
+            )
     model.load_state_dict(torch.load(best, map_location=device, weights_only=True))
     return min(history, key=lambda x: x["validation"])

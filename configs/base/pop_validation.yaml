@@ -28,3 +28,6 @@ runtime:
   output_root: outputs
   log_root: logs
   resume: false
+smoke_overrides:
+  train: {epochs: 2, steps_per_epoch: 5, validation_batches: 2, checkpoint_every: 2}
+  evaluation: {bootstrap: 40, repeats: 4, ode_steps: 2}

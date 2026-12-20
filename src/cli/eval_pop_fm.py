@@ -30,11 +30,17 @@ def simulation_report(cfg, root, dest):
             with np.load(path / "rounds.npz") as archive:
                 arrays[method] = dict(archive)
             for scenario in ("test", "null"):
-                for item in (["model", "raw"] if method == "pop" else ["model"]):
-                    rows.append(dict(case=case, seed=seed, scenario=scenario,
-                                     method=method if item == "model" else "raw",
-                                     fixed_distance=report.get("fixed", {}).get(item),
-                                     **report[f"{scenario}_{item}"]))
+                for item in ["model", "raw"] if method == "pop" else ["model"]:
+                    rows.append(
+                        dict(
+                            case=case,
+                            seed=seed,
+                            scenario=scenario,
+                            method=method if item == "model" else "raw",
+                            fixed_distance=report.get("fixed", {}).get(item),
+                            **report[f"{scenario}_{item}"],
+                        )
+                    )
         for scenario in ("test", "null"):
             key = scenario + "_raw"
             np.testing.assert_array_equal(arrays["pop"][key], arrays["nonlinear"][key])
@@ -44,12 +50,18 @@ def simulation_report(cfg, root, dest):
             rng = np.random.default_rng([cfg["evaluation"]["seed"], seed, int(cfg["smoke"]), 91])
             idx = rng.integers(n, size=(cfg["evaluation"]["bootstrap"], n))
             diff = float(ratio(a) - ratio(b))
-            paired.append(dict(case=case, seed=seed, scenario=scenario,
-                               R_pop_minus_nonlinear=diff if np.isfinite(diff) else None,
-                               ci=interval(ratio(a[idx]) - ratio(b[idx]))))
+            paired.append(
+                {
+                    "case": case,
+                    "seed": seed,
+                    "scenario": scenario,
+                    "R_pop_minus_nonlinear": diff if np.isfinite(diff) else None,
+                    "ci": interval(ratio(a[idx]) - ratio(b[idx])),
+                }
+            )
     write_csv(dest / "metrics.csv", rows)
     write_csv(dest / "paired.csv", paired)
-    atomic_json_save(dict(scores=rows, paired=paired), dest / "summary.json")
+    atomic_json_save({"scores": rows, "paired": paired}, dest / "summary.json")
 
 
 def summarize(cfg, root):
@@ -69,5 +81,6 @@ def summarize(cfg, root):
         simulation_report(cfg, root, dest)
     else:
         from src.evaluation.pop_fm_eval import real_report
+
         real_report(cfg, root, dest)
     print(f"Aggregated {len(records)} runs in {dest}")

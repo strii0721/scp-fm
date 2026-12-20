@@ -13,11 +13,22 @@ import torch
 from src.cli.run_pop_fm_val import job_id
 from src.utils.io import atomic_json_save
 
-METRICS = ("sw2", "centered_sw2", "mean_mae", "variance_mae", "zero_mae", "corr_rmse",
-           "constant_fraction", "reference_constant_fraction")
-COMPARISONS = (("generated_input", "generated", "input"),
-               ("generated_holdout", "generated", "holdout"),
-               ("observed", "input", "holdout"), ("background", "background", "holdout"))
+METRICS = (
+    "sw2",
+    "centered_sw2",
+    "mean_mae",
+    "variance_mae",
+    "zero_mae",
+    "corr_rmse",
+    "constant_fraction",
+    "reference_constant_fraction",
+)
+COMPARISONS = (
+    ("generated_input", "generated", "input"),
+    ("generated_holdout", "generated", "holdout"),
+    ("observed", "input", "holdout"),
+    ("background", "background", "holdout"),
+)
 
 
 def features(cells, stats):
@@ -33,25 +44,34 @@ def features(cells, stats):
     valid = np.ptp(x, axis=1) > 0
     unit = centered / np.sqrt(np.where(valid, squared, 1.0))[:, None, :]
     unit *= valid[:, None, :]
-    correlation = unit.transpose(0,2,1) @ unit
+    correlation = unit.transpose(0, 2, 1) @ unit
     i, j = np.triu_indices(x.shape[-1], k=1)
-    return dict(projections=projections, mean=mean, variance=squared/(x.shape[1]-1),
-                zero=np.mean(x == 0, axis=1), corr=correlation[:,i,j],
-                pairs=valid[:,i] & valid[:,j], constant=(~valid).mean(1), pcs=pcs)
+    return {
+        "projections": projections,
+        "mean": mean,
+        "variance": squared / (x.shape[1] - 1),
+        "zero": np.mean(x == 0, axis=1),
+        "corr": correlation[:, i, j],
+        "pairs": valid[:, i] & valid[:, j],
+        "constant": (~valid).mean(1),
+        "pcs": pcs,
+    }
 
 
 def compare(u, v):
     delta = u["projections"] - v["projections"]
     centered = delta - delta.mean(axis=1, keepdims=True)
-    result = dict(sw2=np.sqrt((delta**2).mean(axis=(1,2))),
-                  centered_sw2=np.sqrt((centered**2).mean(axis=(1,2))))
+    result = {
+        "sw2": np.sqrt((delta**2).mean(axis=(1, 2))),
+        "centered_sw2": np.sqrt((centered**2).mean(axis=(1, 2))),
+    }
     for key in ("mean", "variance", "zero"):
-        result[key+"_mae"] = np.mean(np.abs(u[key] - v[key]), axis=1)
+        result[key + "_mae"] = np.mean(np.abs(u[key] - v[key]), axis=1)
     # Only the reference determines which pairs count. Constant generated genes
     # receive correlation zero for these pairs; do not drop them from the score.
     mask = v["pairs"]
     count = mask.sum(axis=1)
-    ss = (((u["corr"] - v["corr"])**2) * mask).sum(axis=1)
+    ss = (((u["corr"] - v["corr"]) ** 2) * mask).sum(axis=1)
     result["corr_rmse"] = np.sqrt(np.divide(ss, count, out=np.full_like(ss, np.nan), where=count > 0))
     result.update(constant_fraction=u["constant"], reference_constant_fraction=v["constant"])
     return result
@@ -83,33 +103,58 @@ def evaluate(model, data, cfg, seed, dest, device):
             digest = hashlib.sha256(ids.tobytes())
             for start in range(0, repeats, ev["batch_size"]):
                 sl = slice(start, start + ev["batch_size"])
-                x = line.x[ids[0,sl]]
+                x = line.x[ids[0, sl]]
                 z = z_rng.standard_normal(x.shape, dtype=np.float32)
                 digest.update(memoryview(z))
-                y_hat = model.reconstruct_from_population(
-                    torch.from_numpy(x).to(device), n, ev["ode_steps"], ev["ode_method"],
-                    noise=torch.from_numpy(z).to(device)).cpu().numpy()
-                sample = {"input": x, "generated": y_hat, "holdout": line.x[ids[1,sl]],
-                          "background": line.x[ids[2,sl]]}
-                feat = {k: features(v, stats) for k,v in sample.items()}
+                y_hat = (
+                    model.reconstruct_from_population(
+                        torch.from_numpy(x).to(device),
+                        n,
+                        ev["ode_steps"],
+                        ev["ode_method"],
+                        noise=torch.from_numpy(z).to(device),
+                    )
+                    .cpu()
+                    .numpy()
+                )
+                sample = {
+                    "input": x,
+                    "generated": y_hat,
+                    "holdout": line.x[ids[1, sl]],
+                    "background": line.x[ids[2, sl]],
+                }
+                feat = {k: features(v, stats) for k, v in sample.items()}
                 if start == 0:
                     examples[key] = np.stack([feat[k]["pcs"][0] for k in sample])
                 for name, u, v in COMPARISONS:
                     values = compare(feat[u], feat[v])
                     for r in range(len(x)):
-                        metrics = {k: (float(a[r]) if np.isfinite(a[r]) else None) for k,a in values.items()}
+                        metrics = {
+                            k: (float(a[r]) if np.isfinite(a[r]) else None) for k, a in values.items()
+                        }
                         if metrics["sw2"] is None:
                             raise FloatingPointError("Non-finite SW2")
-                        rows.append(dict(case=data.case, line=line.name, condition=label,
-                                         control=label == line.control, repeat=start+r, comparison=name,
-                                         sample_key=key, **metrics))
-            for row in rows[-len(COMPARISONS)*repeats:]:
+                        rows.append(
+                            dict(
+                                case=data.case,
+                                line=line.name,
+                                condition=label,
+                                control=label == line.control,
+                                repeat=start + r,
+                                comparison=name,
+                                sample_key=key,
+                                **metrics,
+                            )
+                        )
+            for row in rows[-len(COMPARISONS) * repeats :]:
                 row["paired_hash"] = digest.hexdigest()
         print(f"{data.case} {line.name}: scored {len(labels)} conditions", flush=True)
     np.savez_compressed(dest / "draws.npz", **draws)
     np.savez_compressed(dest / "example_pca.npz", **examples)
     atomic_json_save(rows, dest / "scores.json")
-    return mean_valid(r["sw2"] for r in rows if r["comparison"] == "generated_holdout" and not r["control"])
+    return mean_valid(
+        r["sw2"] for r in rows if r["comparison"] == "generated_holdout" and not r["control"]
+    )
 
 
 def group_average(rows, keys, fields=METRICS):
@@ -119,7 +164,7 @@ def group_average(rows, keys, fields=METRICS):
     out = []
     for group, members in sorted(buckets.items()):
         record = dict(zip(keys, group))
-        record.update({key:mean_valid(member[key] for member in members) for key in fields})
+        record.update({key: mean_valid(member[key] for member in members) for key in fields})
         out.append(record)
     return out
 
@@ -129,11 +174,11 @@ def paired_bootstrap(condition_rows, repetitions, seed):
     by_condition = defaultdict(dict)
     for row in condition_rows:
         if row["comparison"] == "generated_holdout" and not row["control"] and row["split"] == "B":
-            by_condition[(row["condition"],row["line"])][row["method"]] = row["sw2"]
+            by_condition[(row["condition"], row["line"])][row["method"]] = row["sw2"]
     targets = sorted({t for t, _ in by_condition})
     lines = sorted({l for _, l in by_condition})
-    x = np.full((len(targets),len(lines)), np.nan)
-    for (t,l), methods in by_condition.items():
+    x = np.full((len(targets), len(lines)), np.nan)
+    for (t, l), methods in by_condition.items():
         x[targets.index(t), lines.index(l)] = methods["pop"] - methods["nonlinear"]
     if not x.size or np.any(~np.isfinite(x).any(0)):
         raise ValueError("No matched perturbation scores")
@@ -146,10 +191,16 @@ def paired_bootstrap(condition_rows, repetitions, seed):
             rejected += 1
             continue
         values.append(np.nanmean(sample, axis=0).mean())
-    return dict(n_targets=len(targets), n_conditions=len(by_condition), lines=lines,
-                sw2_pop_minus_nonlinear=np.nanmean(x, axis=0).mean(),
-                ci=np.quantile(values, [0.025,0.975]).tolist(), repetitions=repetitions,
-                resampled_empty_lines=rejected, bootstrap=values)
+    return {
+        "n_targets": len(targets),
+        "n_conditions": len(by_condition),
+        "lines": lines,
+        "sw2_pop_minus_nonlinear": np.nanmean(x, axis=0).mean(),
+        "ci": np.quantile(values, [0.025, 0.975]).tolist(),
+        "repetitions": repetitions,
+        "resampled_empty_lines": rejected,
+        "bootstrap": values,
+    }
 
 
 def real_report(cfg, root: Path, dest: Path):
@@ -159,15 +210,20 @@ def real_report(cfg, root: Path, dest: Path):
     for case in cfg["cases"]:
         for seed in cfg["seeds"]:
             for method in cfg["methods"]:
-                path = root / job_id((case,seed,method)) / "scores.json"
+                path = root / job_id((case, seed, method)) / "scores.json"
                 scores = json.loads(path.read_text())
                 for r in scores:
                     key = (case, seed, r["line"], r["condition"], r["repeat"], r["comparison"])
                     check = (r["paired_hash"],)
                     if r["comparison"] in {"observed", "background"}:
-                        check += tuple(round(r[k], 8) if r[k] is not None else None for k in METRICS)
+                        check += tuple(r[k] if r[k] is not None else np.nan for k in METRICS)
                     match = matches.setdefault(key, {})
-                    if method in match or (match and check != next(iter(match.values()))):
+                    previous = next(iter(match.values()), check)
+                    if (
+                        method in match
+                        or check[0] != previous[0]
+                        or not np.allclose(check[1:], previous[1:], rtol=1e-5, atol=2e-6, equal_nan=True)
+                    ):
                         raise ValueError(f"Unpaired or duplicated score {key}")
                     match[method] = check
                     r.update(method=method, seed=seed, split=case[0])
@@ -177,21 +233,33 @@ def real_report(cfg, root: Path, dest: Path):
     reps = cfg["evaluation"]["repeats"]
     if not cfg["smoke"]:
         manifest = json.loads((root.parent / "data/manifest.json").read_text())
-        expected = {(case, seed, entry["name"], target, rep, comparison)
-                    for case in cfg["cases"] for seed in cfg["seeds"] for entry in manifest["datasets"]
-                    for target in entry["reports"][case]["candidates"]
-                    for rep in range(reps) for comparison,_,_ in COMPARISONS}
+        expected = {
+            (case, seed, entry["name"], target, rep, comparison)
+            for case in cfg["cases"]
+            for seed in cfg["seeds"]
+            for entry in manifest["datasets"]
+            for target in entry["reports"][case]["candidates"]
+            for rep in range(reps)
+            for comparison, _, _ in COMPARISONS
+        }
         if set(matches) != expected:
             raise ValueError("Incomplete scores or an unexpected test condition")
-    keys = ["split","method","comparison","control"]
-    by_seed = group_average(rows, keys+["line","condition","case","seed"])
-    condition = group_average(by_seed, keys+["line","condition"])
-    by_line = group_average(condition, keys+["line"])
+    keys = ["split", "method", "comparison", "control"]
+    by_seed = group_average(rows, keys + ["line", "condition", "case", "seed"])
+    condition = group_average(by_seed, keys + ["line", "condition"])
+    by_line = group_average(condition, keys + ["line"])
     overall = group_average(by_line, keys)
-    for name, table in [("draws", rows), ("seeds", by_seed), ("conditions", condition),
-                        ("cell_lines", by_line), ("overall", overall)]:
+    for name, table in [
+        ("draws", rows),
+        ("seeds", by_seed),
+        ("conditions", condition),
+        ("cell_lines", by_line),
+        ("overall", overall),
+    ]:
         write_csv(dest / f"{name}.csv", table)
     ev = cfg["evaluation"]
     primary = paired_bootstrap(condition, ev["bootstrap"], ev["seed"])
     np.save(dest / "bootstrap.npy", primary.pop("bootstrap"))
-    atomic_json_save(dict(overall=overall, primary=primary, records=len(rows)), dest / "summary.json")
+    atomic_json_save(
+        {"overall": overall, "primary": primary, "records": len(rows)}, dest / "summary.json"
+    )

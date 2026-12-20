@@ -11,6 +11,7 @@ from src.utils.io import atomic_json_save
 
 def distances(p):
     """Input shape (rounds, 4, features), ordered as minus 1,2 then plus 1,2."""
+
     def sq(i, j):
         diff = p[:, i].astype(np.float64) - p[:, j]
         return np.einsum("ij,ij->i", diff, diff)
@@ -34,14 +35,17 @@ def stats(x, indices):
     w, d = x.mean(0)
     r = float(ratio(x))
     boot = x[indices]
-    return dict(
-        W=w, D=d, difference=d-w, R=r if np.isfinite(r) else None,
-        W_95_range=np.quantile(x[:, 0], [0.025, 0.975]).tolist(),
-        D_95_range=np.quantile(x[:, 1], [0.025, 0.975]).tolist(),
-        fraction_D_gt_W=float((x[:, 1] > x[:, 0]).mean()),
-        difference_ci=interval((boot[..., 1] - boot[..., 0]).mean(1)),
-        R_ci=interval(ratio(boot)) if w > 0 else None,
-    )
+    return {
+        "W": w,
+        "D": d,
+        "difference": d - w,
+        "R": r if np.isfinite(r) else None,
+        "W_95_range": np.quantile(x[:, 0], [0.025, 0.975]).tolist(),
+        "D_95_range": np.quantile(x[:, 1], [0.025, 0.975]).tolist(),
+        "fraction_D_gt_W": float((x[:, 1] > x[:, 0]).mean()),
+        "difference_ci": interval((boot[..., 1] - boot[..., 0]).mean(1)),
+        "R_ci": interval(ratio(boot)) if w > 0 else None,
+    }
 
 
 @torch.inference_mode()
@@ -71,8 +75,8 @@ def evaluate(model, data, cfg, seed, dest, device):
         pair = fixed_pair(n, data.spec["reference"])
         p = encode(pair).astype(np.float64)
         report["fixed"] = {
-            "model": float(np.sum((p[0] - p[1])**2)),
-            "raw": float(np.sum(np.diff(pair.mean(1), axis=0)**2)),
+            "model": float(np.sum((p[0] - p[1]) ** 2)),
+            "raw": float(np.sum(np.diff(pair.mean(1), axis=0) ** 2)),
         }
     np.savez_compressed(dest / "rounds.npz", **arrays)
     atomic_json_save(report, dest / "scores.json")

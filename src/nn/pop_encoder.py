@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 
 class _CellMLP(nn.Module):
@@ -81,7 +81,9 @@ class PopulationEncoder(nn.Module):
             self.log_tau = nn.Parameter(torch.full((self.num_centers,), math.log(0.45)))
         else:
             self.centers = nn.Parameter(init_q * math.sqrt(self.latent_dim) * 0.25)
-            self.log_tau = nn.Parameter(torch.full((self.num_centers,), math.log(math.sqrt(self.latent_dim))))
+            self.log_tau = nn.Parameter(
+                torch.full((self.num_centers,), math.log(math.sqrt(self.latent_dim)))
+            )
 
     def compute_keys_and_values(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute per-cell key vectors ``k`` and value vectors ``v`` with widths d and d-1."""
