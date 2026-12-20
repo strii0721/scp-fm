@@ -1,38 +1,93 @@
-# SCP-FM: Secant Calibrated Population Flow Matching
+# SCP-FM
 
-Codebase for **Secant Calibrated Population Flow Matching (SCP-FM)**, comprising:
-1. **Stage 1 (`Pop-FM`)**: Unpaired population kernel-moment encoder and endpoint-guided full-rank conditional flow matching decoder mapping cell populations into compact fixed-shape latent matrices $P \in \mathbb{R}^{(S+1) \times d}$ without pseudo-pairing or pseudobulk distortion.
-2. **Stage 2 (`SC-FM`)**: Self-consistent secant flow matching over `(P_0, P_1)` conditioned on perturbation triples $p = (i, d, c)$ with EMA self-distillation and latent population $\mathrm{MMD}^2$ + covariance calibration, aligned to the canonical HGNC protein-coding gene space (`resources/cellgemma_hgnc_vocab.json`).
+SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
+and a separate perturbation model over population matrices (SC-FM).
+The two validation tasks in this checkout cover the first stage only.
+The experiment registry is `experiments.md` in the research workspace.
+Register each study and its short checks before launching them on a compute node.
 
-## Directory Structure
-- `configs/`: YAML configurations with `_base_` inheritance (`base/`, `preprocess/`, `experiments/`), including `sc_fm_model.yaml`, `scp_fm_cellgemma.yaml`, and `scp_fm_stage2_template.yaml`.
-- `resources/`: Canonical HGNC protein-coding gene vocabulary (`cellgemma_hgnc_vocab.json`).
-- `src/preprocess/`:
-  - Stage 1 streaming HDF5-to-memmap alignment (`CP10K + log1p` on 6,836 common genes).
-  - Stage 2 `GeneVocabulary` (`gene_vocab.py`) and 5-dataset streaming preprocessors (`scp_fm_preprocess.py`: `VCC_25/H1`, `Kolf_26`, `Norman_19`, `Frangieh_21`, `XAtlas_25`).
-- `src/data/`: Memory-mapped disjoint population datasets (`PopDataset` & `FormalDatasetHandle`, `ConditionGroupedPopulationSampler`).
-- `src/nn/`:
-  - Stage 1: `PopulationEncoder`, `ConditionalFlowDecoder`, `PopAutoencoder`, and `SingleCellAutoencoder`.
-  - Stage 2: `PerturbationConditionEncoder` `(i, d, c)`, `SecantVelocityNet` (`AdaLN-Zero` + `EMAVelocityModel`), `LatentPopulationCalibrationLoss`, and two-stage `SCPFMModel`.
-- `src/evaluation/`: Label-free `Pop-FM` metrics (`pop_fm_eval.py`) and cross-perturbation evaluation metrics (`perturbation_metrics.py`).
-- `src/cli/`: Modular CLI entrypoints (`preprocess`, `train_pop_ae`, `eval_pop_fm`, `preprocess_scp_fm`, `train_sc_fm`, `eval_scp_fm`).
-- `scripts/`: Shared runtime helper (`_common.sh`), HGNC builder (`build_hgnc_vocab.py`), validation figure generator (`plot_pop_fm_results.py`), preprocessing launchers (`preprocess_pop_fm.sh`, `preprocess_scp_fm.sh`), and server sync (`sync_to_server.sh`).
-- `tasks/`: Registered experiment-ID entrypoints (`exp_001.sh`–`exp_004.sh`) supporting `--gpus`, `--dry-run`, and `--daemon`.
-- `tests/`: Automated unit & smoke tests (`test_pop_fm_smoke.py`, `test_scp_fm_smoke.py`).
-- `outputs/<exp_name>/` & `logs/<exp_name>/`: Per-experiment checkpoints, metrics, and flushed logs (lowercased `runtime.exp_name`, ignored by Git).
+## Development
 
-## Quick Usage (`sichuan-host`)
+Develop on `dev`, commit with Conventional Commits and push to GitHub.
+The compute nodes share one Git checkout and one uv-managed environment.
+From the development machine, run `bash scripts/sync_to_server.sh NAME-host`
+after pushing. This checks for remote changes, pulls with fast-forward only,
+verifies the commit and runs `uv sync --locked`. Run it once per shared checkout.
+Avoid updating training code while jobs using that code are running.
+
+The compute-node inventory lives in `resources/cluster_nodes.yaml`. On the
+development machine use Python with PyYAML to run `scripts/snapshot_nodes.py`
+to refresh it. Pass `--live` for a read-only usage check. A mount of `/`
+means that `/sketch` shares the root volume. The installed PyTorch wheel
+requires a GPU with compute capability 7.5 or later.
+
+## Node commands
+
+Use the configured login alias and work in `~/Projects/scp-fm`. These examples
+use physical GPU indices. Check current usage before choosing cards.
+
 ```bash
-# 1. Sync in-project virtual environment (.venv inside repo root)
-uv sync
+source scripts/_common.sh
+uv sync --locked
+uv run --no-sync python -m pytest -q tests/test_pop_*.py
+bash tasks/exp_001.sh --list
+bash tasks/exp_001.sh --smoke --gpus 0
+bash tasks/exp_001.sh --smoke --report
+bash tasks/exp_001.sh --gpus 0,1
+bash tasks/exp_001.sh --report
+uv run --no-sync python scripts/plot_pop_fm_results.py exp_001
 
-# 2. Build canonical ~19k HGNC protein-coding gene vocabulary
-uv run --no-sync python scripts/build_hgnc_vocab.py
-
-# 3. Run automated Stage-1 & Stage-2 verification suite
-bash -c 'source scripts/_common.sh && uv run --no-sync pytest -v'
-
-# 4. Registered Pop-FM validation runs (always register new EXP_XXX in experiments.md first)
-bash tasks/exp_003.sh --gpus=2 --daemon
-bash tasks/exp_004.sh --gpus=2 --daemon
+bash tasks/exp_002.sh --prepare
+bash tasks/exp_002.sh --smoke --gpus 0
+bash tasks/exp_002.sh --smoke --report
+bash tasks/exp_002.sh --gpus 0,1
+bash tasks/exp_002.sh --report
+uv run --no-sync python scripts/plot_pop_fm_results.py exp_002
 ```
+
+A worker claims one independent fit at a time under a file lock. Pass
+`--case state`, `--case A`, `--fold 2` (B2), `--method pop` or `--seed 17`
+to restrict jobs. Completed runs with matching settings are skipped.
+Use `--resume` only to recover matching interrupted runs. Workers save
+optimizer checkpoints periodically and retain the best validation weights
+after successful scoring. Each worker records the commit ID, device, seed,
+effective configuration, parameter counts, training history and metrics.
+Short runs use separate directories and validation samples.
+
+## Data and results
+
+The shared YAML in `configs/base/` is inherited by task-specific files in
+`configs/experiments/`. The raw paths and partition settings are in
+`configs/preprocess/pop_fm_shared6836.yaml`. Preprocessing keeps one
+row-aligned expression matrix per cell line on local storage and writes
+split assignments, barcodes, train-only PCA fits and checksums into
+`outputs/exp_002/data/`. The score code checks those files before use.
+Keep this directory private. Neither results nor logs are tracked by Git.
+
+If another node needs the same data, run the first command on the source
+and the second on the target. These commands use private shared storage
+for compressed matrices and verify the uncompressed content. Set
+`--cache PATH` on the task if the target uses a different local path.
+
+```bash
+uv run --no-sync python scripts/stage_pop_cache.py pack --cache /sketch/chenjiahe26/exp_002
+uv run --no-sync python scripts/stage_pop_cache.py unpack --cache /sketch/chenjiahe26/exp_002
+```
+
+EXP_001 trains two learned representations for four simulated distributions
+and three seeds. The raw expression mean is computed on the same batches.
+EXP_002 fits three representations with the same velocity decoder across
+one cell split and five target folds, each with three seeds. The test input
+is the measured population under the condition being reconstructed.
+A separate observed sample is reserved for scoring. The generated values
+are in log-normalized expression space.
+
+Results go to `outputs/exp_NNN/{runs,summary}` and `logs/exp_NNN/`.
+The summary command enforces complete paired results. On the development
+machine run `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
+or the same command for `exp_002`. During training, use `--finished-only`
+to avoid reading weights still being replaced.
+
+The formal SC-FM pipeline has its own data preparation, model configuration
+and gene vocabulary under `configs/` and `resources/`. It requires independently
+trained weights on its own feature space.
