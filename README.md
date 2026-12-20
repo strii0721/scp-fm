@@ -35,6 +35,7 @@ bash tasks/exp_001.sh --smoke --gpus 0
 bash tasks/exp_001.sh --smoke --report
 bash tasks/exp_001.sh --gpus 0,1
 bash tasks/exp_001.sh --report
+uv run --no-sync python scripts/verify_pop_results.py exp_001
 uv run --no-sync python scripts/plot_pop_fm_results.py exp_001
 
 bash tasks/exp_002.sh --prepare
@@ -42,6 +43,7 @@ bash tasks/exp_002.sh --smoke --gpus 0
 bash tasks/exp_002.sh --smoke --report
 bash tasks/exp_002.sh --gpus 0,1
 bash tasks/exp_002.sh --report
+uv run --no-sync python scripts/verify_pop_results.py exp_002
 uv run --no-sync python scripts/plot_pop_fm_results.py exp_002
 ```
 
@@ -68,6 +70,10 @@ If another node needs the same data, run the first command on the source
 and the second on the target. These commands use private shared storage
 for compressed matrices and verify the uncompressed content. Set
 `--cache PATH` on the task if the target uses a different local path.
+For temporary storage prefer a private node-local disk directory with enough
+free space for 22 GB of matrices. A memory-backed cache under `/dev/shm` may
+be removed when the login session ends. Keep that session open from staging
+through training or use a persistent cache under `/sketch`.
 
 ```bash
 uv run --no-sync python scripts/stage_pop_cache.py pack --cache /sketch/chenjiahe26/exp_002
