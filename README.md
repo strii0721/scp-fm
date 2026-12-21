@@ -226,6 +226,12 @@ inverse sum of squared weights from the same measure of the pooled
 weights, averaged over the three validation lines. Weights belong to one
 checkpoint. Center numbers need not correspond between seeds or folds.
 
+The EXP_006 reference_checks.csv file checks every reference draw against
+EXP_002 and reports the maximum absolute difference in the two distances.
+EXP_008 repeated_scores.csv compares the same Pop-FM scores with EXP_007
+including controls, to distinguish GPU numerical variation from different
+input cells or noise. Neither check modifies a score.
+
 The comparison uses the difference of squared full and centered SW2 for
 each matching draw. Only then are quantities averaged by condition and
 cell line. The version comparisons have no role in checkpoint selection
