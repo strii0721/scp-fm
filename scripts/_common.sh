@@ -59,7 +59,16 @@ run_py() {
     exp_name="${exp_name:-default}"
     exp_name="$(printf '%s' "$exp_name" | tr '[:upper:]' '[:lower:]')"
     local log_dir="${REPO_ROOT}/logs/${exp_name}"
-    mkdir -p "$log_dir"
+    if [[ "$module" == src.cli.run_pop_fm_val ]]; then
+      # Multiple hosts share one experiment tree over NFS. An append to the
+      # same log can race, even when each individual job is locked.
+      mkdir -p "$log_dir/launches"
+      local stamp
+      stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+      log_dir="$(mktemp -d "$log_dir/launches/${stamp}-${HOSTNAME:-node}-XXXXXXXX")"
+    else
+      mkdir -p "$log_dir"
+    fi
     local console_log="${log_dir}/console.log"
     nohup setsid uv run --no-sync python -m "$module" "${fwd_args[@]}" </dev/null >> "$console_log" 2>&1 &
     local pid=$!

@@ -76,6 +76,11 @@ interrupted run with matching settings. Completed jobs are skipped. Workers
 lock job directories across the shared checkout. The shell wrapper also
 accepts `--daemon`. Pass `--prepare` to prepare inputs alone.
 
+Every Pop-FM daemon writes its own `console.log` and `run.pid` under
+`logs/<experiment>/launches/<UTC timestamp>-<host>-<random suffix>/`.
+The launch command prints the log path. Per-model logs stay under
+`logs/<experiment>/runs/` regardless of which node owns the job.
+
 ## Data and weights
 
 The raw sources and split settings are in
@@ -144,7 +149,9 @@ pools, check model selection and require a full set of scores.
 From the development machine, use `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
 for each registered ID. Copy both `outputs/<experiment>/` and `logs/<experiment>/`.
 The reusable cache is unnecessary for verifying downloaded reports.
-Run `python scripts/verify_pop_results.py exp_001` for each task. Once all four
+Run `python scripts/verify_pop_results.py exp_001 --job-table` for each task.
+The flag checks all per-model logs and builds `logs/<experiment>/job_times.csv`
+from verified records, independent of launcher messages. Once all four
 are available, `python scripts/verify_pop_series.py` checks the shared data,
 weights, samples and generation noise across tasks.
 
