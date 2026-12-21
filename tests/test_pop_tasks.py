@@ -34,6 +34,12 @@ def test_official_settings():
     a, jobs_a = load("exp_001")
     b, jobs_b = load("exp_002")
     assert len(jobs_a) == 18 and len(jobs_b) == 36
+    assert a["train"] == b["train"]
+    train = a["train"]
+    assert train["epochs"] * train["steps_per_epoch"] == 50000
+    assert (train["min_epochs"], train["early_stop_patience"]) == (30, 20)
+    assert train["min_relative_improvement"] == 0.001
+    assert train["monitor"]["every"] == 5
     assert set(jobs_a) == {job for job in jobs_b if job[-1] == "pop"}
     assert a["evaluation"]["sizes"] == [16, 32, 64, 128]
     assert a["evaluation"]["repeats"] == 100 and b["evaluation"]["repeats"] == 20
@@ -75,12 +81,21 @@ def mini_config(name, tmp_path):
     cfg["preprocess"].update(
         output_root=str(tmp_path / "matrices"),
         target_min_cells=18,
+        split_ratios=[0.2, 0.2, 0.3, 0.3],
         folds=2,
         datasets=[{"name": "testline", "raw_path": str(tmp_path / "toy.h5")}],
         expected_genes=7,
         expected_candidates=[3],
     )
-    cfg["train"].update(epochs=1, steps_per_epoch=1, validation_batches=1, batch_size=2)
+    cfg["train"].update(
+        epochs=1,
+        min_epochs=1,
+        warmup_steps=0,
+        steps_per_epoch=1,
+        validation_batches=1,
+        batch_size=2,
+    )
+    cfg["train"]["monitor"].update(cells=2, repeats=2, ode_steps=2)
     cfg["model"].update(
         num_centers=2, latent_dim=8, enc_hidden_dim=8, dec_model_dim=8, dec_layers=1, dec_heads=2
     )
@@ -108,8 +123,13 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                 dest = root / job_id(job)
                 dest.mkdir(parents=True)
                 train_one(cfg, job, dest, "test", identity(cfg, job), None, device="cpu")
+                history = json.loads((dest / "history.json").read_text())
+                assert history[-1]["stop_reason"] == "max_epochs"
+                assert "generated_holdout_sw2" in history[-1]["monitor"]
+                assert "R" in history[-1]["monitor"]
+                record = json.loads((dest / "fit.json").read_text())
+                assert record["best_monitor"] == history[-1]["monitor"]
                 if method == "pop":
-                    record = json.loads((dest / "fit.json").read_text())
                     with np.load(dest / "draws.npz") as data:
                         ids = {k: data[k][:, :2] for k in data.files}
                     if name == first:

@@ -93,6 +93,19 @@ and training code. Each task copies the selected weights, training history and
 split metadata into its own output directory. Checksums and validation losses
 are checked on reuse. Keep all matrices, cell indices and weights private.
 
+## Training and validation
+
+Each model trains for 30 to 200 epochs. After warmup, five consecutive epochs
+without a relative validation MSE decrease exceeding 0.1% halve the learning
+rate. Twenty such epochs trigger early stopping once the minimum is reached.
+The lowest validation MSE across all epochs selects the saved weights.
+
+In each run, `history.json` records validation R and three SW2 distances every
+five epochs and on the stopping epoch. After restoring the selected weights,
+the same fixed validation samples and noise are used to compute `best_monitor`
+in `fit.json`. These diagnostics use 32 cells per sample and four draws.
+Only the validation MSE controls training and checkpoint selection.
+
 ## Reports
 
 Use `outputs/<experiment>/summary/summary.json` for decisions and the CSV files

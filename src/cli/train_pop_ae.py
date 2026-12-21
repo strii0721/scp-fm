@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from src.evaluation.pop_monitor import check_monitor_pools, monitor
 from src.nn.pop_autoencoder import PopAutoencoder
 from src.utils.io import atomic_json_save, atomic_torch_save
 
@@ -30,13 +31,51 @@ def load_pop_autoencoder_checkpoint(ckpt_path, gene_dim, model_cfg, device):
     return model
 
 
-def learning_rate(step, steps, spec):
-    warmup = max(1, int(steps * spec["warmup_fraction"]))
-    if step < warmup:
-        return spec["lr"] * (step + 1) / warmup
-    t = (step - warmup) / max(1, steps - 1 - warmup)
-    floor = spec["min_lr_ratio"]
-    return spec["lr"] * (floor + (1.0 - floor) * (0.5 + 0.5 * math.cos(math.pi * t)))
+def check_schedule(spec):
+    if not 1 <= spec["min_epochs"] <= spec["epochs"]:
+        raise ValueError("Invalid training epoch limits")
+    if not 0 <= spec["warmup_steps"] < spec["min_epochs"] * spec["steps_per_epoch"]:
+        raise ValueError("Warmup must end before the first possible stop")
+    if not 0 < spec["lr_patience"] < spec["early_stop_patience"]:
+        raise ValueError("Reduce the learning rate before early stopping")
+    if not 0 <= spec["min_relative_improvement"] < 1:
+        raise ValueError("Invalid relative improvement threshold")
+    if not 0 < spec["min_lr_ratio"] <= 1 or not 0 < spec["lr_factor"] < 1:
+        raise ValueError("Invalid learning rate settings")
+    if type(spec["checkpoint_every"]) is not int or spec["checkpoint_every"] < 1:
+        raise ValueError("checkpoint_every must be a positive integer")
+    settings = spec["monitor"]
+    for field in ("cells", "every", "repeats", "ode_steps"):
+        minimum = 2 if field == "cells" else 1
+        if type(settings[field]) is not int or settings[field] < minimum:
+            raise ValueError(f"monitor.{field} must be an integer >= {minimum}")
+    if settings["ode_method"] not in ("heun", "euler"):
+        raise ValueError("monitor.ode_method must be heun or euler")
+
+
+def stop_reason(history, spec):
+    """Recompute from validation MSE alone, including when resuming or verifying a fit."""
+    reference = float("inf")
+    wait = 0
+    for epoch, row in enumerate(history, 1):
+        val = row["validation"]
+        if row["epoch"] != epoch or not math.isfinite(val) or val < 0:
+            raise ValueError("Invalid validation history")
+        if epoch * spec["steps_per_epoch"] >= spec["warmup_steps"]:
+            if val < reference * (1 - spec["min_relative_improvement"]):
+                reference, wait = val, 0
+            else:
+                wait += 1
+        if epoch >= spec["min_epochs"] and wait >= spec["early_stop_patience"]:
+            reason = "early_stopping"
+        elif epoch == spec["epochs"]:
+            reason = "max_epochs"
+        else:
+            continue
+        if epoch != len(history):
+            raise ValueError("Training history continues past its stopping point")
+        return reason
+    return None
 
 
 def batches(data, split, count, size, seed, device):
@@ -58,6 +97,8 @@ def batches(data, split, count, size, seed, device):
 
 def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     spec = cfg["train"]
+    check_schedule(spec)
+    check_monitor_pools(data, spec["monitor"])
     if spec["lambda_cons"] != 0:
         raise ValueError("Independent validation requires lambda_cons=0")
     steps, epochs = spec["steps_per_epoch"], spec["epochs"]
@@ -67,17 +108,31 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         weight_decay=spec["weight_decay"],
         fused=device.type == "cuda",
     )
+    # PyTorch reduces after more than patience bad epochs. YAML counts the
+    # entire run of bad epochs, including the one that triggers the change.
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        opt,
+        mode="min",
+        factor=spec["lr_factor"],
+        patience=spec["lr_patience"] - 1,
+        threshold=spec["min_relative_improvement"],
+        threshold_mode="rel",
+        min_lr=spec["lr"] * spec["min_lr_ratio"],
+    )
     amp = spec["bf16"] and device.type == "cuda" and torch.cuda.is_bf16_supported()
     history = []
     latest = dest / "resume.pt"
     best = dest / "best.pt"
     best_val = float("inf")
+    best_state = None
     if cfg["runtime"]["resume"] and latest.exists():
         state = torch.load(latest, map_location="cpu", weights_only=True)
         if state["fingerprint"] != fingerprint:
             raise ValueError("Cannot resume a different run")
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        best_state = state["best_state"]
         history = state["history"]
         best_val = state["best_val"]
         del state
@@ -88,16 +143,21 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     print(
         f"epochs={epochs} steps={steps} batch={spec['batch_size']} bf16={amp} start={len(history) + 1}"
     )
+    reason = stop_reason(history, spec)
     for epoch in range(len(history), epochs):
+        if reason is not None:
+            break
         start = time.monotonic()
         model.train()
         noise = torch.Generator(device=device).manual_seed(seed + 1000 * (epoch + 1))
         total = torch.zeros(3, device=device)
         train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
         for i, x in enumerate(train):
-            lr = learning_rate(epoch * steps + i, epochs * steps, spec)
-            for group in opt.param_groups:
-                group["lr"] = lr
+            step = epoch * steps + i + 1
+            if step <= spec["warmup_steps"]:
+                for group in opt.param_groups:
+                    group["lr"] = spec["lr"] * step / spec["warmup_steps"]
+            lr = opt.param_groups[0]["lr"]
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
                 dec, orth = model.losses(x, noise)
@@ -128,28 +188,54 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
             "orthogonal": orth_mean,
             "grad_norm": grad_norm,
             "lr": lr,
-            "seconds": time.monotonic() - start,
         }
         history.append(row)
+        if (epoch + 1) * steps >= spec["warmup_steps"]:
+            scheduler.step(val)
+        next_step = (epoch + 1) * steps + 1
+        row["next_lr"] = (
+            spec["lr"] * next_step / spec["warmup_steps"]
+            if next_step <= spec["warmup_steps"]
+            else opt.param_groups[0]["lr"]
+        )
+        reason = stop_reason(history, spec)
+        row["stop_reason"] = reason
+        if (epoch + 1) % spec["monitor"]["every"] == 0 or reason:
+            row["monitor"] = monitor(model, data, spec["monitor"], device)
+            print(f"epoch={epoch + 1} validation monitor={row['monitor']}", flush=True)
         if val < best_val:
             best_val = val
-            atomic_torch_save(model.state_dict(), best)
+            # Keep the best weights and optimizer in the same recovery snapshot.
+            best_state = {k: v.detach().to("cpu", copy=True) for k, v in model.state_dict().items()}
+        row["seconds"] = time.monotonic() - start
         atomic_json_save(history, dest / "history.json")
         print(
             f"epoch={epoch + 1} train={train_dec:.7f} val={val:.7f} best={best_val:.7f} "
-            f"seconds={row['seconds']:.2f}",
+            f"lr={lr:.6g} next_lr={row['next_lr']:.6g} seconds={row['seconds']:.2f}",
             flush=True,
         )
-        if (epoch + 1) % spec["checkpoint_every"] == 0 or epoch + 1 == epochs:
+        if (epoch + 1) % spec["checkpoint_every"] == 0 or reason:
             atomic_torch_save(
                 {
                     "fingerprint": fingerprint,
                     "model": model.state_dict(),
                     "optimizer": opt.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "best_state": best_state,
                     "history": history,
                     "best_val": best_val,
                 },
                 latest,
             )
-    model.load_state_dict(torch.load(best, map_location=device, weights_only=True))
-    return min(history, key=lambda x: x["validation"])
+    if not reason or best_state is None:
+        raise RuntimeError("No completed fit")
+    print(f"Stopped after {len(history)} epochs: {reason}", flush=True)
+    # A completed resume snapshot may outlive a later, interrupted fresh attempt.
+    # Its history must replace any partial history even when the loop was skipped.
+    atomic_json_save(history, dest / "history.json")
+    atomic_torch_save(best_state, best)
+    model.load_state_dict(best_state)
+    best_row = min(history, key=lambda row: row["validation"])
+    best_monitor = monitor(model, data, spec["monitor"], device)
+    print(f"best_epoch={best_row['epoch']} validation monitor={best_monitor}", flush=True)
+    return best_row, best_monitor

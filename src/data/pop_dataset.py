@@ -45,6 +45,7 @@ class CellLine:
         if checksum(self.stats_path) != entry["statistics"][case]["sha256"]:
             raise ValueError("Train-only statistics mismatch")
         self.train, self.valid, self.test = [], {}, {}
+        self.validation_control = None
         order = np.argsort(labels, kind="stable")
         targets, starts, sizes = np.unique(labels[order], return_index=True, return_counts=True)
         for t, pos, count in zip(targets, starts, sizes):
@@ -56,6 +57,9 @@ class CellLine:
             if count < self.threshold:
                 continue
             val = ids[code == VAL]
+            # In B the held-out control is used only for validation diagnostics.
+            if t == self.control:
+                self.validation_control = val
             if len(val) and (case == "A" or t != self.control):
                 self.valid[str(t)] = val
             if (code == POOL).any():
