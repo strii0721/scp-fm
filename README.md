@@ -3,8 +3,15 @@
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
-The experiment registry is `experiments.md` in the research workspace.
-Register each study before launching it on a compute node.
+
+## Experiment records
+
+Register each Pop-FM experiment before launching it on a compute node.
+In the research workspace, create one Markdown file per experiment under
+`Pop-FM/experiments/`. Use the lowercase experiment name as the filename.
+The new series starts with `exp_001.md`. Record the date, objective, datasets
+and launch commands in that file. After the run, add the numerical results
+as tables without images and write the conclusions in the same file.
 
 ## Development
 
@@ -22,6 +29,10 @@ means that `/sketch` shares the root volume. The installed PyTorch wheel
 requires a GPU with compute capability 7.5 or later.
 
 ## Pop-FM experiments
+
+The scripts and commands below implement the previous two-experiment design.
+The new series reuses the experiment numbers. Update the tasks to match the
+new protocols before running them.
 
 Each task can start in an empty workspace. Choose either task first. Each one
 prepares data, trains any missing models, selects the best validation checkpoint,
