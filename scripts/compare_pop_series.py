@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 from collections import defaultdict
 from pathlib import Path
 
@@ -69,6 +70,48 @@ def decomposition(full, centered, alternate):
         }
 
 
+def center_usage(monitor):
+    """Distinguish hard individual assignments from concentration across cells."""
+    w = np.asarray(monitor["center_weights"], dtype=np.float64)
+    cell = float(monitor["effective_centers"])
+    if (
+        w.ndim != 1
+        or not np.isfinite(w).all()
+        or np.any(w < 0)
+        or not np.isclose(w.sum(), 1.0, atol=1e-6)
+        or not 1 - 1e-6 <= cell <= w.size + 1e-6
+    ):
+        raise ValueError("Invalid validation center statistics")
+    w = w / w.sum()  # Correct accumulation error in the saved FP32 averages.
+    return {
+        "cell_effective": cell,
+        "pooled_effective": float(1 / (w @ w)),
+        "largest_center_1based": int(w.argmax()) + 1,
+        "largest_weight": float(w.max()),
+    }
+
+
+def center_table(folder):
+    """Read only existing validation logs. Pool within a model, never across fits."""
+    for record in json.loads((folder / "summary/training.json").read_text()):
+        case, seed, method = record["job"]
+        if method != "pop":
+            raise ValueError("Expected a Pop-FM validation record")
+        fit = record["fit"]
+        best = fit["best"]["epoch"]
+        history = json.loads((folder / "runs" / f"{case}_pop_{seed}/history.json").read_text())
+        if history[best - 1]["epoch"] != best or history[best - 1]["monitor"] != fit["best_monitor"]:
+            raise ValueError(f"Validation record mismatch for {case}, {seed}")
+        first = center_usage(history[0]["monitor"])
+        yield {
+            "case": case,
+            "seed": seed,
+            "best_epoch": best,
+            "first_largest_weight": first["largest_weight"],
+            **center_usage(fit["best_monitor"]),
+        }
+
+
 def save(directory, name, table):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / name).open("w", newline="") as f:
@@ -94,6 +137,7 @@ def compare(root):
             )
 
         if i == 1:
+            save(b / "analysis", "center_usage.csv", list(center_table(b)))
             left, right = (rows(p, "overall.csv") for p in (a, b))
             for x, y in zip(left, right, strict=True):
                 if x["cells"] != y["cells"] or x["chance"] != y["chance"]:

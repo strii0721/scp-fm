@@ -221,6 +221,11 @@ python scripts/verify_pop_series.py --first 5 --compare-original
 python scripts/compare_pop_series.py
 ```
 
+The EXP_005 center_usage.csv file distinguishes the average per-cell
+inverse sum of squared weights from the same measure of the pooled
+weights, averaged over the three validation lines. Weights belong to one
+checkpoint. Center numbers need not correspond between seeds or folds.
+
 The comparison uses the difference of squared full and centered SW2 for
 each matching draw. Only then are quantities averaged by condition and
 cell line. The version comparisons have no role in checkpoint selection
