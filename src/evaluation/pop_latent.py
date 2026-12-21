@@ -16,11 +16,9 @@ def sample_pair(pools, n, repeats, stream):
     if np.intersect1d(left, right).size:
         raise ValueError("Input and evaluation pools overlap")
     rng = np.random.default_rng([*stream, 1])
-    ids = np.array([[rng.choice(pool, n, replace=False) for _ in range(repeats)] for pool in pools])
-    # A separate reproducible stream for each pool and round, independent of batch size.
-    rng = np.random.default_rng([*stream, 2])
-    shuffle = rng.integers(2**63, size=(2, repeats), dtype=np.uint64)
-    return ids, shuffle
+    return np.array(
+        [[rng.choice(pool, n, replace=False) for _ in range(repeats)] for pool in pools]
+    )
 
 
 def sampling_plan(data, cfg):
@@ -30,19 +28,8 @@ def sampling_plan(data, cfg):
         for j, label in enumerate(sorted(line.test)):
             key = f"line{li}_condition{j}"
             stream = [ev["seed"], data.case_index, li, j]
-            ids, shuffle = sample_pair(line.test[label], cfg["cells"], ev["repeats"], stream)
-            yield line, label, key, ids, shuffle
-
-
-def permute_genes(batch, seeds):
-    """Independently permute cells in each gene column without altering any values."""
-    if batch.ndim != 3 or len(batch) != len(seeds):
-        raise ValueError("Expected a seed per population")
-    result = np.empty_like(batch)
-    for out, x, seed in zip(result, batch, seeds, strict=True):
-        # Keep the axis to be shuffled contiguous for the 6,836 gene columns.
-        out.T[:] = np.random.default_rng(seed).permuted(np.ascontiguousarray(x.T), axis=1)
-    return result
+            ids = sample_pair(line.test[label], cfg["cells"], ev["repeats"], stream)
+            yield line, label, key, ids
 
 
 def squared(x):
@@ -62,15 +49,7 @@ def distances(x, y, control=None):
     return result
 
 
-def changes(dx, dy):
-    """Disentangle change magnitude from agreement across the two held-out pools."""
-    return {
-        "H": (squared(dx) + squared(dy)) / 2,
-        "inner": (dx.double() * dy.double()).sum(dim=-1),
-    }
-
-
-def score_batch(encoder, line, ids, seeds, ev, device, control, raw):
+def score_batch(encoder, line, ids, ev, device, control):
     count = ids.shape[1]
     samples = line.x[ids.reshape(2 * count, -1)]
     sizes = ev["sizes"]
@@ -82,16 +61,12 @@ def score_batch(encoder, line, ids, seeds, ev, device, control, raw):
     err = (original - reverse).abs().amax(dim=1).reshape(2, count).amax(0)
     if not torch.isfinite(err).all() or err.max() > ev["order_atol"]:
         raise ValueError(f"Row permutation changed the population code: {err.max().item()}")
-    shuffled = permute_genes(samples, seeds.reshape(-1))
-    shift = original - encoder(torch.from_numpy(shuffled).to(device)).flatten(1)
-    if raw and shift.abs().max() > ev["mean_atol"]:
-        raise ValueError("Column permutation changed the raw expression mean")
     metrics = {}
     for n, code in codes.items():
         reference = None if control is None else control[n].chunk(2)
         fields = distances(*code.chunk(2), reference)
         if n == full:
-            fields.update(**changes(*shift.chunk(2)), order_max_abs=err)
+            fields["order_max_abs"] = err
         values = torch.stack(list(fields.values()), dim=1).cpu().numpy()
         if not np.isfinite(values).all():
             raise FloatingPointError("Non-finite latent score")
@@ -100,21 +75,18 @@ def score_batch(encoder, line, ids, seeds, ev, device, control, raw):
 
 
 @torch.inference_mode()
-def evaluate(encoder, data, cfg, method, dest, device):
+def evaluate(encoder, data, cfg, dest, device):
     """Input and evaluation pools are both encoded here. The decoder is never called."""
     encoder.eval()
     ev = cfg["evaluation"]
-    plans = {
-        (line.name, label): (key, ids, seeds)
-        for line, label, key, ids, seeds in sampling_plan(data, cfg)
-    }
+    plans = {(line.name, label): (key, ids) for line, label, key, ids in sampling_plan(data, cfg)}
     rows, draws = [], {}
     for line in data.lines:
         references = {}
         labels = [line.control, *sorted(set(line.test) - {line.control})]
         for label in labels:
-            key, ids, seeds = plans[line.name, label]
-            draws[key], draws[key + "_shuffle"] = ids, seeds
+            key, ids = plans[line.name, label]
+            draws[key] = ids
             is_control = label == line.control
             for start in range(0, ev["repeats"], ev["batch_size"]):
                 section = slice(start, start + ev["batch_size"])
@@ -122,11 +94,9 @@ def evaluate(encoder, data, cfg, method, dest, device):
                     encoder,
                     line,
                     ids[:, section],
-                    seeds[:, section],
                     ev,
                     device,
                     None if is_control else references[start],
-                    method == "raw",
                 )
                 if is_control:
                     references[start] = codes

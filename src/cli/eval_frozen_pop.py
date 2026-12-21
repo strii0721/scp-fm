@@ -106,20 +106,20 @@ def completed(cfg, job, dest, source):
 
 
 def paired_draws(cfg, job, source, data):
-    """Verify all IDs, pool membership, label ordering and permutation streams before decoding."""
+    """Verify every saved cell ID against the original ordered draws before decoding."""
     paired = paired_settings(cfg)
     dest = Path(cfg["runtime"]["output_root"]) / "exp_003" / "runs" / job_id(job)
     record = completed(paired, job, dest, source)
     result = {}
     with np.load(dest / "draws.npz") as archive:
-        for _, _, key, ids, seeds in pop_latent.sampling_plan(data, paired):
+        for _, _, key, ids in pop_latent.sampling_plan(data, paired):
+            if key not in archive:
+                raise ValueError(f"Missing EXP_003 draws: {key}")
             saved = archive[key]
-            if not np.array_equal(saved, ids) or not np.array_equal(
-                archive[key + "_shuffle"], seeds
-            ):
+            if not np.array_equal(saved, ids):
                 raise ValueError(f"Draws do not match EXP_003: {key}")
             result[key] = saved
-        if len(archive.files) != 2 * len(result):
+        if len(archive.files) != len(result):
             raise ValueError("Unexpected EXP_003 draws")
     return result, record["files"]["draws.npz"]
 
@@ -153,7 +153,7 @@ def evaluate_one(cfg, job, dest, revision, fingerprint, gpu):
     model.requires_grad_(False).eval()
     torch.cuda.reset_peak_memory_stats(device)
     if cfg["runtime"]["exp_name"] == "exp_003":
-        pop_latent.evaluate(model.encoder.to(device), data, cfg, method, dest, device)
+        pop_latent.evaluate(model.encoder.to(device), data, cfg, dest, device)
     else:
         draws, record["exp_003_draws_sha256"] = paired_draws(cfg, job, source, data)
         pop_fm_eval.evaluate(model.to(device), data, cfg, seed, dest, device, paired_draws=draws)
@@ -184,7 +184,7 @@ def report(cfg, root):
             if record["exp_003_draws_sha256"] != prior["files"]["draws.npz"]:
                 raise ValueError("EXP_003 draws have changed")
             with np.load(path / "draws.npz") as current, np.load(paired / "draws.npz") as prev:
-                if len(current.files) * 2 != len(prev.files):
+                if sorted(current.files) != sorted(prev.files):
                     raise ValueError("Incomplete reconstruction draws")
                 for key in current.files:
                     if not np.array_equal(

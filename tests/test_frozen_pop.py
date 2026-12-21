@@ -48,10 +48,12 @@ def test_frozen_config_is_evaluation_only(flag, tmp_path):
 
 def test_sample_pairs_replay_and_require_disjoint_pools():
     pools = np.arange(20), np.arange(20, 50)
-    ids, seeds = pop_latent.sample_pair(pools, 8, 5, [10, 20])
-    ids2, seeds2 = pop_latent.sample_pair(pools, 8, 5, [10, 20])
+    ids = pop_latent.sample_pair(pools, 8, 5, [10, 20])
+    ids2 = pop_latent.sample_pair(pools, 8, 5, [10, 20])
     np.testing.assert_array_equal(ids, ids2)
-    np.testing.assert_array_equal(seeds, seeds2)
+    rng = np.random.default_rng([10, 20, 1])
+    expected = [[rng.choice(pool, 8, replace=False) for _ in range(5)] for pool in pools]
+    np.testing.assert_array_equal(ids, expected)
     assert ids.shape == (2, 5, 8)
     assert not np.intersect1d(*ids).size
     assert all(len(np.unique(r)) == 8 for r in ids.reshape(-1, 8))
@@ -61,23 +63,12 @@ def test_sample_pairs_replay_and_require_disjoint_pools():
         pop_latent.sample_pair((np.array([1, 1]), pools[1]), 2, 5, [10])
 
 
-def test_marginals_and_independent_permutations():
-    x = np.tile(np.arange(12)[None, :, None], (2, 1, 4))
-    result = pop_latent.permute_genes(x, [17, 43])
-    np.testing.assert_array_equal(np.sort(result, axis=1), x)
-    assert not np.array_equal(result[0, :, 0], result[0, :, 1])
-    assert not np.array_equal(result[0], result[1])
-    np.testing.assert_array_equal(pop_latent.permute_genes(x[:1], [17]), result[:1])
-
-
 def test_distances_pair_opposite_pools_and_preserve_sign():
     x, y, a, b = (torch.tensor([[t, 0.0]]) for t in (2.0, 3.0, 0.0, 1.0))
     values = pop_latent.distances(x, y, (a, b))
     assert values["within"].item() == values["control_within"].item() == 1
     assert values["D"].item() == 5 and values["W"].item() == 1
     assert values["difference"].item() == 4
-    disagree = pop_latent.changes(x, -y)
-    assert disagree["inner"].item() == -6 and disagree["H"].item() == 6.5
     assert pop_latent.distances(x, y, (y, x))["difference"].item() == -1
 
 
@@ -90,19 +81,17 @@ def test_ratio_of_means_and_undefined_denominators():
             "D": d,
             "difference": d - w,
             "D_gt_W": float(d > w),
-            "H": 9,
-            "inner": -2,
             "order_max_abs": 0,
         }
         for w, d in [(1, 5), (3, 1)]
     ]
     out = report.summarize_rounds(rows)
     assert out["R"] == 0.5 and out["D_gt_W"] == 0.5
-    assert out["T"] == -1
+    assert out["order_max_abs"] == 0
     for row in rows:
         row.update(within=0, W=0)
     out = report.summarize_rounds(rows)
-    assert out["R"] is None and out["T"] is None
+    assert out["R"] is None
 
 
 def test_paired_interval_uses_targets_and_equal_line_weights(tmp_path):
@@ -131,22 +120,46 @@ def test_paired_interval_uses_targets_and_equal_line_weights(tmp_path):
     assert primary["estimate"] is None and primary["excluded"] == [("p", "b")]
 
 
-def test_column_shuffle_does_not_change_raw_mean():
-    class Mean(torch.nn.Module):
-        def forward(self, x):
-            return x.mean(dim=1)
+def test_score_batch_only_uses_real_cells_and_checks_whole_row_reversal():
+    seen = []
+
+    def mean(x):
+        seen.append(x.numpy().copy())
+        return x.mean(dim=1)
 
     x = np.arange(48, dtype=np.float32).reshape(16, 3)
+    line = SimpleNamespace(x=x)
     ids = np.arange(16).reshape(2, 2, 4)
-    seeds = np.arange(4).reshape(2, 2)
-    ev = {"sizes": [2, 4], "order_atol": 1e-5, "mean_atol": 1e-5}
-    metrics, codes = pop_latent.score_batch(
-        Mean(), SimpleNamespace(x=x), ids, seeds, ev, "cpu", None, True
+    ev = {"sizes": [2, 4], "order_atol": 1e-5}
+    metrics, codes = pop_latent.score_batch(mean, line, ids, ev, "cpu", None)
+    full = x[ids.reshape(4, 4)]
+    assert len(seen) == 3
+    for actual, expected in zip(seen, [full[:, :2], full, full[:, ::-1]], strict=True):
+        np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(codes[2].numpy(), full[:, :2].mean(1))
+    assert set(metrics[2][0]) == {"within"}
+    assert set(metrics[4][0]) == {"within", "order_max_abs"}
+    assert all(r["order_max_abs"] == 0 for r in metrics[4])
+    with pytest.raises(ValueError, match="Row permutation"):
+        pop_latent.score_batch(lambda x: x[:, 0], line, ids, ev, "cpu", None)
+
+
+def test_order_error_is_maximum_across_rounds_and_groups():
+    rows = [{"within": 1, "order_max_abs": v} for v in [1e-6, 3e-6]]
+    summary = report.summarize_rounds(rows)
+    assert summary["order_max_abs"] == 3e-6
+    by_condition = report.aggregate(
+        [
+            dict(summary, cells=128),
+            dict(summary, cells=128, order_max_abs=5e-6),
+            dict(summary, cells=16, order_max_abs=None),
+        ],
+        ["cells"],
     )
-    assert set(metrics) == {2, 4}
-    assert all(r["inner"] == r["H"] == 0 for r in metrics[4])
-    assert "H" not in metrics[2][0]
-    np.testing.assert_array_equal(codes[2].numpy(), x[ids.reshape(4, 4)[:, :2]].mean(1))
+    assert {r["cells"]: r["order_max_abs"] for r in by_condition} == {
+        16: None,
+        128: 5e-6,
+    }
 
 
 def test_checkpoint_metadata_must_match(tmp_path):
@@ -168,7 +181,11 @@ def test_checkpoint_metadata_must_match(tmp_path):
         "best": history[0],
         "revision": "abc",
     }
-    for name, obj in [("done.json", done), ("config.yaml", source), ("history.json", history)]:
+    for name, obj in [
+        ("done.json", done),
+        ("config.yaml", source),
+        ("history.json", history),
+    ]:
         (root / name).write_text(json.dumps(obj))
     weights = root / "best.pt"
     weights.write_bytes(b"test bytes only")
@@ -188,7 +205,11 @@ def test_only_paired_inputs_reach_decoder(tmp_path):
     """A test double records X. The reserved Y must never reach the model."""
     stats = tmp_path / "stats.npz"
     np.savez(
-        stats, mean=np.zeros(2), components=np.eye(2), directions=np.eye(2), selected=np.arange(2)
+        stats,
+        mean=np.zeros(2),
+        components=np.eye(2),
+        directions=np.eye(2),
+        selected=np.arange(2),
     )
     line = SimpleNamespace(
         x=np.arange(32, dtype=np.float32).reshape(16, 2),
@@ -220,6 +241,37 @@ def test_only_paired_inputs_reach_decoder(tmp_path):
         np.testing.assert_array_equal(saved["line0_condition0"][:2], paired[:, :2])
 
 
+def test_latent_draws_contain_only_the_paired_cell_ids(tmp_path):
+    class Mean(torch.nn.Module):
+        def forward(self, x):
+            return x.mean(dim=1)
+
+    cfg = settings("exp_003", tmp_path)
+    cfg["cells"] = 4
+    cfg["evaluation"].update(sizes=[2, 4], repeats=3, batch_size=2)
+    line = SimpleNamespace(
+        name="line",
+        control="ctrl",
+        x=np.arange(64, dtype=np.float32).reshape(32, 2),
+        test={
+            "ctrl": (np.arange(8), np.arange(8, 16)),
+            "p": (np.arange(16, 24), np.arange(24, 32)),
+        },
+    )
+    data = SimpleNamespace(case="A", case_index=0, lines=[line])
+    pop_latent.evaluate(Mean(), data, cfg, tmp_path, "cpu")
+    expected = {key: ids for _, _, key, ids in pop_latent.sampling_plan(data, cfg)}
+    with np.load(tmp_path / "draws.npz") as draws:
+        assert sorted(draws.files) == sorted(expected)
+        for key, ids in expected.items():
+            np.testing.assert_array_equal(draws[key], ids)
+    rows = json.loads((tmp_path / "scores.json").read_text())
+    assert len(rows) == 12
+    for row in rows:
+        assert ("order_max_abs" in row) == (row["cells"] == 4)
+        assert ("D" in row) != row["control"]
+
+
 def test_reject_modified_draws_or_mismatched_weights(tmp_path):
     cfg = settings("exp_004", tmp_path)
     paired = frozen.paired_settings(cfg)
@@ -229,8 +281,8 @@ def test_reject_modified_draws_or_mismatched_weights(tmp_path):
     root.mkdir(parents=True)
     line = SimpleNamespace(name="l", test={"p": (np.arange(140), np.arange(140, 300))})
     data = SimpleNamespace(case_index=0, lines=[line])
-    _, _, key, ids, seeds = next(pop_latent.sampling_plan(data, paired))
-    np.savez_compressed(root / "draws.npz", **{key: ids, key + "_shuffle": seeds})
+    _, _, key, ids = next(pop_latent.sampling_plan(data, paired))
+    np.savez_compressed(root / "draws.npz", **{key: ids})
     (root / "scores.json").write_text("[]")
     meta = {
         "job": job,
@@ -243,8 +295,17 @@ def test_reject_modified_draws_or_mismatched_weights(tmp_path):
     np.testing.assert_array_equal(result[key], ids)
     with pytest.raises(ValueError, match="Incorrect task or source"):
         frozen.paired_draws(cfg, job, {"weights_sha256": "wrong"}, data)
+    original_hash = meta["files"]["draws.npz"]
+    for arrays, message in [({key: ids, "extra": ids}, "Unexpected"), ({}, "Missing")]:
+        np.savez_compressed(root / "draws.npz", **arrays)
+        meta["files"]["draws.npz"] = checksum(root / "draws.npz")
+        (root / "done.json").write_text(json.dumps(meta))
+        with pytest.raises(ValueError, match=message):
+            frozen.paired_draws(cfg, job, source, data)
+    meta["files"]["draws.npz"] = original_hash
+    (root / "done.json").write_text(json.dumps(meta))
     ids[0, 0, 0] = 299
-    np.savez_compressed(root / "draws.npz", **{key: ids, key + "_shuffle": seeds})
+    np.savez_compressed(root / "draws.npz", **{key: ids})
     with pytest.raises(ValueError, match="Changed draws"):
         frozen.paired_draws(cfg, job, source, data)
     meta["files"]["draws.npz"] = checksum(root / "draws.npz")
@@ -262,8 +323,6 @@ def test_round_report_rejects_missing_or_duplicate_rows(tmp_path):
         "control": True,
         "cells": 128,
         "within": 2,
-        "H": 3,
-        "inner": 1,
         "order_max_abs": 0,
         "sample_key": "line0_condition0",
     }
@@ -271,7 +330,7 @@ def test_round_report_rejects_missing_or_duplicate_rows(tmp_path):
     path = tmp_path / "scores.json"
     path.write_text(json.dumps([dict(obs, repeat=i) for i in [0, 1]]))
     _, seeds = report.read_job(cfg, tmp_path, ("A", 17, "raw"), manifest)
-    assert seeds[0]["T"] == 0.5 and seeds[0]["R"] is None
+    assert seeds[0]["order_max_abs"] == 0 and seeds[0]["R"] is None
     for repeats in [[0], [0, 0], []]:
         path.write_text(json.dumps([dict(obs, repeat=i) for i in repeats]))
         with pytest.raises(ValueError, match="Missing"):
@@ -299,8 +358,6 @@ def test_report_excludes_undefined_pairs_without_losing_distances(tmp_path):
                     "cells": 128,
                     "within": within,
                     "repeat": 0,
-                    "H": 0,
-                    "inner": 0,
                     "order_max_abs": 0,
                     "sample_key": f"line0_condition{j}",
                 }
@@ -317,11 +374,7 @@ def test_report_excludes_undefined_pairs_without_losing_distances(tmp_path):
     assert metrics["primary"]["n_conditions"] == 1
     with (tmp_path / "undefined.csv").open() as f:
         missing = list(csv.DictReader(f))
-    assert {(r["condition"], r["ratio"]) for r in missing} == {
-        ("B", "R"),
-        ("B", "T"),
-        ("non-targeting", "T"),
-    }
+    assert [(r["condition"], r["ratio"]) for r in missing] == [("B", "R")]
     with (tmp_path / "conditions.csv").open() as f:
         bad = next(r for r in csv.DictReader(f) if r["method"] == "pop" and r["condition"] == "B")
     assert bad["R"] == "" and float(bad["D"]) == 4.0

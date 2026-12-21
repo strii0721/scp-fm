@@ -78,11 +78,11 @@ bash tasks/exp_004.sh --report
 
 - EXP_003 draws 100 pairs per condition. A pair contains one sample from each
   held-out pool. Each ordered sample supplies its 16, 32, 64 and 128 cell prefixes.
-  All methods and seeds reuse the same indices and per-column permutation streams.
+  All methods and seeds reuse the same ordered cell indices.
   Only the encoder sees the cells. The reference for each treatment is the
   non-targeting control within the same cell line and split.
 - EXP_004 checks the source checkpoint and draw hashes, verifies the IDs against
-  the pools and uses the first 20 unmodified pairs of size 128. Only the input
+  the pools and uses the first 20 pairs of size 128. Only the input
   sample reaches the encoder. The reference sample is used for scoring only.
 - Each job records provenance, indices and scores. The reports verify coverage
   and write CSV tables, bootstrap samples, `summary.json` and `sources.json`.
@@ -92,9 +92,9 @@ bash tasks/exp_004.sh --report
 In EXP_003, `within` is the squared Frobenius distance between two same-condition
 codes. `W` averages the treatment and control distances. `D` averages the two
 cross-pool treatment-to-control distances. `R` is the mean of `D-W` divided by
-the mean of `W`. For 128 cells, `H` is the mean squared length of the two
-changes after shuffling genes independently. `T` is their mean inner product
-divided by the mean within-condition distance. Empty cells denote inapplicable
+the mean of `W`. For 128 cells, `order_max_abs` records the maximum absolute
+change in any code coordinate when reversing the order of whole cells.
+Each summary retains the worst such error. Empty cells denote inapplicable
 or undefined values. `undefined.csv` identifies zero denominators. The primary
 interval resamples whole target genes on split B and uses the same eligible
 conditions for all three methods.

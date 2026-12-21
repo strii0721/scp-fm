@@ -6,4 +6,3 @@ evaluation:
   sizes: [16, 32, 64, 128]
   # Maximum absolute coordinate change allowed under a row permutation.
   order_atol: 0.0001
-  mean_atol: 0.00001

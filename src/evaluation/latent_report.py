@@ -24,9 +24,6 @@ FIELDS = (
     "difference",
     "D_gt_W",
     "R",
-    "H",
-    "inner",
-    "T",
     "order_max_abs",
 )
 
@@ -42,13 +39,8 @@ def summarize_rounds(rows):
     if "W" in rows[0]:
         out.update({k: mean(k) for k in ("control_within", "W", "D", "difference", "D_gt_W")})
         out["R"] = out["difference"] / out["W"] if out["W"] else None
-    if "inner" in rows[0]:
-        out.update(
-            H=mean("H"),
-            inner=mean("inner"),
-            order_max_abs=max(row["order_max_abs"] for row in rows),
-        )
-        out["T"] = out["inner"] / out["within"] if out["within"] else None
+    if "order_max_abs" in rows[0]:
+        out["order_max_abs"] = max(row["order_max_abs"] for row in rows)
     return {k: out.get(k) for k in FIELDS}
 
 
@@ -118,7 +110,7 @@ def read_job(cfg, path, job, manifest):
         if not control:
             required += ["W", "D", "control_within", "D_gt_W", "difference"]
         if row["cells"] == cfg["cells"]:
-            required += ["H", "inner", "order_max_abs"]
+            required.append("order_max_abs")
         if not np.isfinite([row[k] for k in required]).all():
             raise ValueError(f"Non-finite scores for {key}")
         row.update(split=case[0], case=case, method=method, seed=seed)
@@ -145,6 +137,19 @@ def read_job(cfg, path, job, manifest):
     return rows, result
 
 
+def aggregate(rows, keys):
+    """Average distance statistics but keep the worst row-order error in each group."""
+    grouped = group_average(rows, keys, FIELDS)
+    maxima = defaultdict(float)
+    for row in rows:
+        if row["order_max_abs"] is not None:
+            key = tuple(row[k] for k in keys)
+            maxima[key] = max(maxima[key], row["order_max_abs"])
+    for row in grouped:
+        row["order_max_abs"] = maxima.get(tuple(row[k] for k in keys))
+    return grouped
+
+
 def latent_report(cfg, root, dest, manifest):
     rounds, seeds = [], []
     for job in itertools.product(cfg["cases"], cfg["seeds"], cfg["methods"]):
@@ -152,24 +157,23 @@ def latent_report(cfg, root, dest, manifest):
         rounds.extend(rows)
         seeds.extend(estimates)
     keys = ["split", "method", "cells", "control"]
-    conditions = group_average(seeds, keys + ["line", "condition"], FIELDS)
-    # Never silently substitute two seeds for a missing third one in a matched comparison.
-    missing = defaultdict(set)
-    undefined = []
     condition_keys = keys + ["line", "condition"]
+    conditions = aggregate(seeds, condition_keys)
+    # A condition with any undefined R must not be averaged over the remaining seeds.
+    missing = set()
+    undefined = []
     for row in seeds:
-        for ratio, denom in [("R", "W"), ("T", "within")]:
-            if row[denom] == 0 and (ratio == "R" or row["cells"] == cfg["cells"]):
-                missing[tuple(row[k] for k in condition_keys)].add(ratio)
-                undefined.append(
-                    {k: row[k] for k in condition_keys + ["case", "seed"]}
-                    | {"ratio": ratio, "denominator": denom}
-                )
+        if row["W"] == 0:
+            missing.add(tuple(row[k] for k in condition_keys))
+            undefined.append(
+                {k: row[k] for k in condition_keys + ["case", "seed"]}
+                | {"ratio": "R", "denominator": "W"}
+            )
     for row in conditions:
-        for name in missing[tuple(row[k] for k in condition_keys)]:
-            row[name] = None
-    by_line = group_average(conditions, keys + ["line"], FIELDS)
-    overall = group_average(by_line, keys, FIELDS)
+        if tuple(row[k] for k in condition_keys) in missing:
+            row["R"] = None
+    by_line = aggregate(conditions, keys + ["line"])
+    overall = aggregate(by_line, keys)
     primary, values = primary_interval(conditions, cfg)
     with (dest / "undefined.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(
