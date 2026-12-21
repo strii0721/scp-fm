@@ -45,8 +45,8 @@ def test_validation_monitor_fixed_pairs_and_noise(tmp_path):
     with pytest.raises(ValueError, match="Too few"):
         validation_pairs(pool[:63], spec, [3])
 
-    x = np.full((200, 2), np.nan, dtype=np.float32)
-    x[:140] = np.arange(280).reshape(-1, 2)
+    x = np.full((230, 2), np.nan, dtype=np.float32)
+    x[:210] = np.arange(420).reshape(-1, 2)
     stats = tmp_path / "stats.npz"
     np.savez(stats, mean=np.zeros(2), components=np.eye(2), directions=np.eye(2))
     # Only validation indices exist here. Any other expression rows are non-finite.
@@ -55,8 +55,7 @@ def test_validation_monitor_fixed_pairs_and_noise(tmp_path):
         x=x,
         stats_path=stats,
         control="ctrl",
-        validation_control=pool,
-        valid={"p": pool + 70},
+        valid={"ctrl": pool, "p": pool + 70, "q": pool + 140},
     )
     data = SimpleNamespace(case_index=1, lines=[line])
     noises = []
@@ -73,12 +72,12 @@ def test_validation_monitor_fixed_pairs_and_noise(tmp_path):
     result = monitor(model, data, spec, "cpu")
     assert result == monitor(model, data, spec, "cpu")
     torch.testing.assert_close(noises[0], noises[1])
-    assert result["R"] > 0
+    assert result["recall_at_1"] == 1
     assert result["generated_input_sw2"] == 0
     assert result["generated_holdout_sw2"] == result["observed_sw2"] > 0
-    x[:140] = 0
+    x[:210] = 0
     result = monitor(model, data, spec, "cpu")
-    assert result["R"] is None and result["undefined_R"] == [["L", "p"]]
+    assert result["recall_at_1"] == 0.5
 
 
 class ToyModel(torch.nn.Module):
@@ -99,8 +98,7 @@ class ToyData:
             SimpleNamespace(
                 name="L",
                 control="ctrl",
-                validation_control=np.arange(64),
-                valid={"p": np.arange(64, 128)},
+                valid={"ctrl": np.arange(64), "p": np.arange(64, 128), "q": np.arange(128, 192)},
             )
         ]
         self.epoch = start
@@ -119,11 +117,11 @@ class ToyData:
 def toy_monitor(model, data, *args):
     # The model weight identifies the checkpoint independently of the current epoch.
     return {
-        "R": model.weight.item(),
+        "recall_at_1": model.weight.item(),
         "generated_input_sw2": 0.2,
         "generated_holdout_sw2": 0.3,
         "observed_sw2": 0.4,
-        "undefined_R": [],
+        "control": {"generated_input_sw2": 0.1, "generated_holdout_sw2": 0.2, "observed_sw2": 0.3},
     }
 
 
@@ -168,8 +166,8 @@ def test_scheduler_resume_and_early_stop(tmp_path, monkeypatch):
     assert rows == full and weight == expected
     assert record["stop_reason"] == "early_stopping" and record["epochs_completed"] == 6
     assert record["best"]["epoch"] == 3
-    assert record["best_monitor"]["R"] == weight
-    assert record["best_monitor"]["R"] != rows[-1]["monitor"]["R"]
+    assert record["best_monitor"]["recall_at_1"] == weight
+    assert record["best_monitor"]["recall_at_1"] != rows[-1]["monitor"]["recall_at_1"]
     assert "monitor" not in record["best"]
     assert [r["epoch"] for r in rows if "monitor" in r] == [5, 6]
     assert [r["lr"] / spec["lr"] for r in rows] == pytest.approx([0.5, 1, 1, 1, 0.5, 0.5])
@@ -185,7 +183,7 @@ def test_invalid_settings_fail_before_training(tmp_path, problem):
     cfg = toy_config()
     data = ToyData()
     if problem == "ctrl":
-        data.lines[0].validation_control = np.arange(63)
+        data.lines[0].valid["ctrl"] = np.arange(63)
     elif problem == "p":
         data.lines[0].valid["p"] = np.arange(64, 127)
     elif problem == "ode_method":
@@ -237,7 +235,7 @@ def test_completed_resume_restores_shared_history(tmp_path, monkeypatch, stale_h
     record = run("exp_002", data, resume=True)
     assert data.epoch == 0
     assert record["epochs_completed"] == 6 and record["best"]["epoch"] == 3
-    assert record["best_monitor"]["R"] == snapshot["best_state"]["weight"].item()
+    assert record["best_monitor"]["recall_at_1"] == snapshot["best_state"]["weight"].item()
     assert json.loads((common / "history.json").read_text()) == snapshot["history"]
     assert not (common / "resume.pt").exists()
     assert run("exp_001", ToyData(), resume=True) == record

@@ -38,13 +38,18 @@ def _valid_monitor(values):
     def finite(value):
         return type(value) in (int, float) and math.isfinite(value)
 
-    if not isinstance(values, dict) or not isinstance(values.get("undefined_R"), list):
+    if not isinstance(values, dict) or not isinstance(values.get("control"), dict):
         return False
-    if "R" not in values:
-        return False
-    r = values["R"]
-    valid_r = bool(values["undefined_R"]) if r is None else finite(r)
-    return valid_r and all(finite(values.get(k)) and values[k] >= 0 for k in DISTANCES)
+    recall = values.get("recall_at_1")
+    return (
+        finite(recall)
+        and 0 <= recall <= 1
+        and all(
+            finite(row.get(k)) and row[k] >= 0
+            for row in (values, values["control"])
+            for k in DISTANCES
+        )
+    )
 
 
 def verify_fit(path, spec, key, *, filename="fit.json"):

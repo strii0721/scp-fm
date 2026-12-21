@@ -16,7 +16,7 @@ SPEC = {
 }
 
 
-@pytest.mark.parametrize("method", ["pop", "raw"])
+@pytest.mark.parametrize("method", ["pop", "raw", "nonlinear"])
 def test_population_and_velocity(method):
     torch.manual_seed(11)
     m = PopAutoencoder(7, SPEC, method)
@@ -43,3 +43,22 @@ def test_population_and_velocity(method):
     y = m.reconstruct_from_population(x, 4, 2, noise=z)
     assert y.min() >= 0
     torch.testing.assert_close(y, m.reconstruct_from_population(x, 4, 2, noise=z))
+
+
+def test_parameter_counts_and_matched_decoder():
+    from src.utils.config import load_config
+
+    cfg = load_config("configs/experiments/exp_004.yaml")
+    with torch.device("meta"):
+        for method, expected in [("pop", 11322503), ("raw", 0), ("nonlinear", 11327951)]:
+            model = PopAutoencoder(6836, cfg["model"], method)
+            assert sum(p.numel() for p in model.encoder.parameters()) == expected
+            assert sum(p.numel() for p in model.decoder.parameters()) == 17646800
+    for method in ("pop", "raw", "nonlinear"):
+        torch.manual_seed(17)
+        state = PopAutoencoder(7, SPEC, method).decoder.state_dict()
+        if method == "pop":
+            initial = state
+        else:
+            for name, value in state.items():
+                torch.testing.assert_close(value, initial[name], atol=0, rtol=0)

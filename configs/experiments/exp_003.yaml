@@ -1,0 +1,6 @@
+_base_: ../base/pop_reconstruction.yaml
+runtime:
+  exp_name: exp_003
+methods: [pop, raw]
+evaluation:
+  task: comparison

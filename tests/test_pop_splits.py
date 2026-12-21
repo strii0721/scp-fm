@@ -12,7 +12,8 @@ SPEC = {
     "folds": 5,
     "split_seed": 10,
     "control_label": "ctrl",
-    "target_min_cells": 700,
+    "train_min_cells": 128,
+    "target_min_cells": 512,
     "split_ratios": [0.3, 0.1, 0.3, 0.3],
     "pca_iterations": 3,
     "pca_oversamples": 4,
@@ -30,20 +31,31 @@ def test_exact_stratified_counts():
 
 
 def test_five_fold_control_and_small_condition():
-    symbols = np.repeat(["ctrl", "rare"] + list("ABCDE"), [800, 1] + [700] * 5)
-    other = np.repeat(["ctrl", "rare"] + list("ABCDE"), [800, 701] + [700] * 5)
+    names = ["ctrl", "tiny", "border", "mid", "rare"] + list("ABCDE")
+    symbols = np.repeat(names, [1600, 127, 128, 511, 512] + [513] * 5)
+    other = np.repeat(names, [1600, 512, 127, 128, 511] + [512] * 5)
     mapping, tally = assign_folds([Counter(symbols), Counter(other)], SPEC)
     assert np.all(tally >= 1)
-    for index, labels in enumerate((symbols, other)):
+    for i, labels in enumerate((symbols, other)):
         batches = np.arange(len(labels)) % 44
-        splits = partition(labels, batches, mapping, SPEC, index)
+        splits = partition(labels, batches, mapping, SPEC, i)
         reports = audit(labels, splits, mapping, SPEC, 128)
-        assert reports[0]["validation_replacement"] == len(set(labels)) - int(not index)
-        result = splits[:, labels == "rare"]
-        assert np.all(result[mapping["rare"] + 1] >= 2)
-        assert np.all(splits[1:, labels == "ctrl"] == splits[0, labels == "ctrl"])
-        assert sum(len(row["candidates"]) - 1 for row in reports[1:]) == 5 + index
-        np.testing.assert_array_equal(splits, partition(labels, batches, mapping, SPEC, index))
+        assert splits.shape == (5, len(labels))
+        assert np.all(splits[:, labels == "ctrl"] == splits[0, labels == "ctrl"])
+        assert sum(len(row["candidates"]) - 1 for row in reports) == 6
+        np.testing.assert_array_equal(splits, partition(labels, batches, mapping, SPEC, i))
+        for t in names[1:]:
+            group = splits[:, labels == t]
+            fold = mapping[t]
+            n = group.shape[1]
+            assert np.count_nonzero(group == 0) == (3 * n if n >= 128 else 0)
+            assert np.all(group[(fold - 1) % 5] == (1 if n >= 512 else 4))
+            if n >= 512:
+                assert np.sum(group[fold] == 2) == n // 2 and np.sum(group[fold] == 3) == n - n // 2
+            else:
+                assert np.all(group[fold] == 4)
+            if n < 128:
+                assert np.all(group == 4)
 
 
 def test_train_only_statistics_and_normalization(tmp_path):

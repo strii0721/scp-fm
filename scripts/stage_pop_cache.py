@@ -56,7 +56,9 @@ def stage_one(row, archive, local, pack):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("direction", choices=["pack", "unpack"])
-    parser.add_argument("--experiment", required=True, choices=("exp_001", "exp_002"))
+    parser.add_argument(
+        "--experiment", required=True, choices=("exp_001", "exp_002", "exp_003", "exp_004")
+    )
     parser.add_argument("--cache", required=True, type=Path)
     args = parser.parse_args()
     os.umask(0o077)

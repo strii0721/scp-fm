@@ -1,9 +1,10 @@
-_base_: ../base/pop_validation.yaml
+_base_: ../base/pop_reconstruction.yaml
 runtime:
   exp_name: exp_002
-methods: [pop, raw]
+methods: [pop]
 evaluation:
   task: reconstruction
-  repeats: 20
-  ode_steps: 30
-  ode_method: heun
+  reference:
+    repeats: 1000
+    quantile: 0.95
+    batch_size: 128

@@ -1,4 +1,4 @@
-"""EXP_001. Contrast perturbation and control codes using a frozen Pop-FM encoder."""
+"""EXP_001. Retrieve an independent sample of the same held-out perturbation."""
 
 from __future__ import annotations
 
@@ -9,16 +9,20 @@ from src.data.pop_dataset import sampling_plan
 from src.utils.io import atomic_json_save
 
 
-def distances(x, y, control):
-    """Compare opposite pools. Each row represents one flattened population matrix."""
-    x0, y0 = control
+def distance_matrix(x, y):
+    """Squared Frobenius distances, shape [round, query, candidate]."""
+    if x.shape != y.shape or x.ndim != 3 or x.shape[1] < 2:
+        raise ValueError("Need matched rounds and at least two candidate conditions")
+    return (x.double().unsqueeze(2) - y.double().unsqueeze(1)).square().sum(-1)
 
-    def squared(a, b):
-        return (a - b).double().square().sum(dim=-1)
 
-    wc, w0 = squared(x, y), squared(x0, y0)
-    d = (squared(x, y0) + squared(y, x0)) / 2
-    return {"Wc": wc, "W0": w0, "W": (wc + w0) / 2, "D": d}
+def nearest_weights(distances):
+    """Fractional credit for all exact minima, independently for each query."""
+    d = np.asarray(distances)
+    if d.ndim < 2 or d.shape[-2] != d.shape[-1] or not np.isfinite(d).all() or (d < 0).any():
+        raise ValueError("Invalid retrieval distances")
+    closest = d == d.min(axis=-1, keepdims=True)
+    return closest / closest.sum(axis=-1, keepdims=True)
 
 
 def encode_pairs(encoder, line, ids, sizes, device):
@@ -30,37 +34,36 @@ def encode_pairs(encoder, line, ids, sizes, device):
 
 @torch.inference_mode()
 def evaluate(encoder, data, cfg, dest, device):
-    """Save ordered cell IDs and the four distances needed for each condition's R."""
+    """Keep each full distance matrix so all tie scores can be recomputed."""
     encoder.eval()
     ev = cfg["evaluation"]
     plans = {(line.name, label): (key, ids) for line, label, key, ids in sampling_plan(data, cfg)}
     rows = []
     for line in data.lines:
         labels = sorted(set(line.test) - {line.control})
-        _, control_ids = plans[line.name, line.control]
         for start in range(0, ev["repeats"], ev["batch_size"]):
             section = slice(start, start + ev["batch_size"])
-            # Each perturbation of this cell line uses exactly the same two control draws.
-            control = encode_pairs(encoder, line, control_ids[:, section], ev["sizes"], device)
-            for label in labels:
-                key, ids = plans[line.name, label]
-                pairs = encode_pairs(encoder, line, ids[:, section], ev["sizes"], device)
-                for n, (x, y) in pairs.items():
-                    fields = distances(x, y, control[n])
-                    values = torch.stack(list(fields.values()), dim=1).cpu().numpy()
-                    if not np.isfinite(values).all():
-                        raise FloatingPointError(f"Non-finite distance: {line.name}, {label}, {n}")
-                    for r, row in enumerate(values.tolist(), start):
-                        rows.append(
-                            dict(
-                                line=line.name,
-                                condition=label,
-                                repeat=r,
-                                cells=n,
-                                sample_key=key,
-                                **dict(zip(fields, row)),
-                            )
-                        )
+            pairs = [
+                encode_pairs(
+                    encoder, line, plans[line.name, label][1][:, section], ev["sizes"], device
+                )
+                for label in labels
+            ]
+            for n in ev["sizes"]:
+                x, y = (torch.stack([p[n][side] for p in pairs], dim=1) for side in range(2))
+                distances = distance_matrix(x, y).cpu().numpy()
+                hits = nearest_weights(distances).diagonal(axis1=1, axis2=2)
+                for r, (matrix, scores) in enumerate(zip(distances, hits), start):
+                    rows.append(
+                        {
+                            "line": line.name,
+                            "labels": labels,
+                            "repeat": r,
+                            "cells": n,
+                            "distances": matrix.tolist(),
+                            "hits": scores.tolist(),
+                        }
+                    )
         print(f"{data.case} {line.name}: {len(labels)} perturbations scored", flush=True)
     np.savez_compressed(dest / "draws.npz", **dict(plans.values()))
     atomic_json_save(rows, dest / "scores.json")

@@ -30,24 +30,23 @@ requires a GPU with compute capability 7.5 or later.
 
 ## Pop-FM experiments
 
-The scripts and commands below implement the previous two-experiment design.
-The new series reuses the experiment numbers. Update the tasks to match the
-new protocols before running them.
-
-Each task can start in an empty workspace. Choose either task first. Each one
-prepares data, trains any missing models, selects the best validation checkpoint,
-then evaluates it. Neither entry point reads the other experiment's directory.
+Every task can run from an empty workspace. It prepares its data, trains any
+missing models and evaluates the checkpoint with the lowest validation loss.
+Each task only reads its own output directory and the shared private cache.
 
 | Entry point | Models and jobs | Question |
 |---|---|---|
-| `tasks/exp_001.sh` | 18 Pop-FM fits | Does the encoding distinguish a perturbation from its matched control? |
-| `tasks/exp_002.sh` | 18 Pop-FM and 18 pseudobulk fits | How closely do generated samples reproduce the measured distributions? Which features beyond the mean improve? |
+| `tasks/exp_001.sh` | 15 Pop-FM | Can the encoder retrieve an independent sample of the same knockdown? |
+| `tasks/exp_002.sh` | 15 Pop-FM | Are both reconstruction distances within a measured reference bound? |
+| `tasks/exp_003.sh` | 15 Pop-FM and 15 pseudobulk | Which distribution features improve over gene means? |
+| `tasks/exp_004.sh` | 15 Pop-FM and 15 nonlinear mean | How do the two complete encoders compare at similar parameter counts? |
 
-Both use split A, five held-out target folds B1–B5, and seeds 17, 43, 89.
-Both use a fixed random stream per split, cell line, condition and held-out pool.
-The two pools use separate streams, so the first 20 rounds agree between tasks
-even though their total numbers of rounds differ. The evaluation never trains
-a perturbation velocity field.
+The four tasks use five held-out target folds B1–B5 and seeds 17, 43, 89.
+The full series requires 45 distinct fits. A target has one fold across all
+cell lines. Each training perturbation has at least 128 cells. Validation
+and test perturbations need 512. Non-targeting controls use one fixed split.
+The test pools have independent random streams. All tasks share the first
+20 pairs of 128 cells per knockdown. No task trains SC-FM.
 
 ## Node commands
 
@@ -58,11 +57,10 @@ reading data or creating output directories.
 source scripts/_common.sh
 uv sync --locked
 uv run --no-sync python -m pytest -q
-bash tasks/exp_001.sh --list
-bash tasks/exp_002.sh --list
+for i in 1 2 3 4; do bash tasks/exp_00$i.sh --list; done
 ```
 
-After approval, choose the experiment and physical GPU indices. The example
+After registration, choose the experiment and physical GPU indices. The example
 below runs only the selected task. Its report requires all jobs in that task.
 
 ```bash
@@ -72,8 +70,8 @@ bash "tasks/$exp.sh" --report
 uv run --no-sync python scripts/verify_pop_results.py "$exp"
 ```
 
-Use `--case A`, `--fold 2`, `--method pop`, `--method raw` (pseudobulk in
-EXP_002), or `--seed 17` to restrict jobs. Use `--resume` to recover an
+Use `--fold 2`, `--method pop`, `--method raw` (EXP_003),
+`--method nonlinear` (EXP_004), or `--seed 17` to restrict jobs. Use `--resume` to recover an
 interrupted run with matching settings. Completed jobs are skipped. Workers
 lock job directories across the shared checkout. The shell wrapper also
 accepts `--daemon`. Pass `--prepare` to prepare inputs alone.
@@ -81,7 +79,7 @@ accepts `--daemon`. Pass `--prepare` to prepare inputs alone.
 ## Data and weights
 
 The raw sources and split settings are in
-`configs/preprocess/pop_fm_shared6836.yaml`. Both task configurations
+`configs/preprocess/pop_fm_shared6836.yaml`. All task configurations
 inherit `configs/base/pop_validation.yaml`. The first launch builds normalized
 expression matrices in `/sketch/chenjiahe26/pop_fm`. Pass `--cache PATH`
 to use a private node-local directory with space for about 22 GB of matrices.
@@ -98,7 +96,7 @@ uv run --no-sync python scripts/stage_pop_cache.py unpack --experiment exp_001 -
 ```
 
 The private cache in `outputs/.pop_fm/` stores reusable split metadata and
-model fits. Either task can populate it. The training key includes the dataset
+model fits. Any task can populate it. The training key includes the dataset
 identity, case, method, seed, model and training configuration, population size,
 and training code. Each task copies the selected weights, training history and
 split metadata into its own output directory. Checksums and validation losses
@@ -111,7 +109,7 @@ without a relative validation MSE decrease exceeding 0.1% halve the learning
 rate. Twenty such epochs trigger early stopping once the minimum is reached.
 The lowest validation MSE across all epochs selects the saved weights.
 
-In each run, `history.json` records validation R and three SW2 distances every
+In each run, `history.json` records validation Recall@1 and three SW2 distances every
 five epochs and on the stopping epoch. After restoring the selected weights,
 the same fixed validation samples and noise are used to compute `best_monitor`
 in `fit.json`. These diagnostics use 32 cells per sample and four draws.
@@ -123,22 +121,32 @@ Use `outputs/<experiment>/summary/summary.json` for decisions and the CSV files
 for raw and aggregated values. Reports validate draws against the held-out
 pools, check model selection and require a full set of scores.
 
-* EXP_001 computes R at 16, 32, 64 and 128 cells over 100 rounds. Only the
-  128-cell result on B determines the decision. The lower bound of the 95%
-  interval must exceed zero. Undefined denominators appear in `undefined.csv`.
-* EXP_002 uses 20 rounds of 128 cells. Both Pop-FM SW2 distances to the input
-  and independent sample must be at most the observed split-half distance.
+* EXP_001 computes Recall@1 for nested samples of 16, 32, 64 and 128
+  cells over 100 rounds. Test the 128-cell score against chance with 9,999
+  candidate label permutations within folds and lines. The confidence
+  interval describes the gap. Non-targeting controls are excluded.
+* EXP_002 compares generated cells to X and Y. In each replicate, draw C
+  from the remaining cells in both pools. Average each distance, then
+  take the larger mean. The 950th of 1,000 sorted real maxima defines the
+  threshold. See `reference.csv` for all replicates. For each knockdown
+  `references.npz` stores C positions within ascending pool indices by
+  round, replicate, side and cell, plus both corresponding SW2 distances.
+* EXP_003 and EXP_004 use identical X, Y and noise in each paired round.
   For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
-  `intervals.csv` reports paired Pop-FM minus pseudobulk differences.
-  A negative upper 95% bound supports a smaller error. See `skipped_corr.csv`
-  for rounds with no eligible reference gene pairs.
+  `intervals.csv` reports Pop-FM minus baseline. A negative upper 95%
+  bound supports a smaller Pop-FM error on that metric. A positive lower
+  bound favors the baseline. See `skipped_corr.csv` for rounds with no
+  eligible reference gene pairs.
 * Interval estimates resample whole target genes 2,000 times, preserving
   equal weighting of the three cell lines. Control reconstructions are
   reported separately.
 
 From the development machine, use `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
-or select `exp_002`. Copy both `outputs/<experiment>/` and `logs/<experiment>/`.
+for each registered ID. Copy both `outputs/<experiment>/` and `logs/<experiment>/`.
 The reusable cache is unnecessary for verifying downloaded reports.
+Run `python scripts/verify_pop_results.py exp_001` for each task. Once all four
+are available, `python scripts/verify_pop_series.py` checks the shared data,
+weights, samples and generation noise across tasks.
 
 The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently

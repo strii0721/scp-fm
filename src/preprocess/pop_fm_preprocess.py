@@ -191,10 +191,16 @@ def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
     output.mkdir(parents=True, exist_ok=True)
     cache = Path(spec["output_root"])
     cases = cfg["cases"]
-    assert cases == ["A"] + [f"B{i + 1}" for i in range(spec["folds"])]
+    assert cases == [f"B{i + 1}" for i in range(spec["folds"])]
     lines, shared, missing = metadata(cfg)
     print(f"Aligned {len(shared)} genes. Missing target IDs, using checked symbols: {missing}")
     mapping, by_line = assign_folds([line["counts"] for line in lines], spec)
+    if "expected_folds" in spec:
+        sizes = np.bincount(list(mapping.values()), minlength=len(cases))
+        if not np.array_equal(by_line, spec["expected_folds"]) or not np.all(
+            sizes == spec["targets_per_fold"]
+        ):
+            raise ValueError(f"Unexpected eligible counts {by_line}, group sizes {sizes}")
     if not np.all(by_line):
         raise ValueError("Fold without an eligible target for at least one cell line")
     first = dict(zip(lines[0]["genes"], lines[0]["names"]))
@@ -211,14 +217,14 @@ def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
         labels = line["labels"]
         assignments = partition(labels, line["batches"], mapping, spec, l)
         audits = audit(labels, assignments, mapping, spec, cfg["cells"])
-        if len(audits[0]["candidates"]) != spec["expected_candidates"][l]:
+        candidates = [len(a["candidates"]) - 1 for a in audits]
+        if not np.array_equal(candidates, by_line[:, l]):
             raise ValueError(f"Unexpected number of candidates for {line['name']}")
         print(
             line["name"],
             [
                 (
                     a["training_conditions"],
-                    a["training_replacement"],
                     a["validation_conditions"],
                     len(a["candidates"]),
                 )
@@ -236,7 +242,8 @@ def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
         )
         row_hash = checksum(line_dir / "rows.npz")
         np.savez_compressed(
-            line_dir / "batch_counts.npz", **batch_counts(labels, line["batches"], assignments, spec)
+            line_dir / "batch_counts.npz",
+            **batch_counts(labels, line["batches"], assignments, spec),
         )
         pdata = {
             "name": line["name"],
@@ -257,6 +264,20 @@ def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
             pdata["statistics"][case] = {"sha256": checksum(path), "explained": fraction}
             print(f"{line['name']} {case}: PCA explained variance {fraction:.4f}", flush=True)
         manifest["datasets"].append(pdata)
+    if "expected_training" in spec:
+        training = [
+            sum(p["reports"][case]["training_conditions"] - 1 for p in manifest["datasets"])
+            for case in cases
+        ]
+        tested = {
+            label
+            for p in manifest["datasets"]
+            for a in p["reports"].values()
+            for label in a["candidates"]
+            if label != spec["control_label"]
+        }
+        if training != spec["expected_training"] or len(tested) != spec["expected_targets"]:
+            raise ValueError(f"Unexpected training counts {training}, test targets {len(tested)}")
     manifest["data_id"] = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     atomic_json_save(manifest, output / "manifest.json")
     return manifest

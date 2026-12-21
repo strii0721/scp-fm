@@ -33,5 +33,5 @@ def verify(experiment):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=["exp_001", "exp_002"])
+    parser.add_argument("experiment", choices=["exp_001", "exp_002", "exp_003", "exp_004"])
     verify(parser.parse_args().experiment)

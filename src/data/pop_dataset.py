@@ -19,10 +19,10 @@ def verified_matrix(path, size, mtime, expected):
     return np.load(path, mmap_mode="r")
 
 
-def sample_rows(pool, n, rng, *, allow_replacement):
-    if not len(pool) or (len(pool) < n and not allow_replacement):
+def sample_rows(pool, n, rng):
+    if len(pool) < n:
         raise ValueError(f"Cannot draw {n} cells from {len(pool)} rows")
-    return rng.choice(pool, size=n, replace=(len(pool) < n))
+    return rng.choice(pool, size=n, replace=False)
 
 
 class CellLine:
@@ -45,7 +45,6 @@ class CellLine:
         if checksum(self.stats_path) != entry["statistics"][case]["sha256"]:
             raise ValueError("Train-only statistics mismatch")
         self.train, self.valid, self.test = [], {}, {}
-        self.validation_control = None
         order = np.argsort(labels, kind="stable")
         targets, starts, sizes = np.unique(labels[order], return_index=True, return_counts=True)
         for t, pos, count in zip(targets, starts, sizes):
@@ -57,10 +56,7 @@ class CellLine:
             if count < self.threshold:
                 continue
             val = ids[code == VAL]
-            # In B the held-out control is used only for validation diagnostics.
-            if t == self.control:
-                self.validation_control = val
-            if len(val) and (case == "A" or t != self.control):
+            if len(val):
                 self.valid[str(t)] = val
             if (code == POOL).any():
                 self.test[str(t)] = (ids[code == POOL], ids[code == EVAL])
@@ -95,7 +91,7 @@ class RealData:
             line = self.lines[rng.integers(len(self.lines))]
             groups = getattr(line, split)
             pool = groups[rng.integers(len(groups))]
-            ids = sample_rows(pool, self.cells, rng, allow_replacement=True)
+            ids = sample_rows(pool, self.cells, rng)
             np.take(line.x, ids, axis=0, out=out, mode="clip")
         return result
 
@@ -120,6 +116,8 @@ def sampling_plan(data, cfg):
     ev = cfg["evaluation"]
     for li, line in enumerate(data.lines):
         for j, label in enumerate(sorted(line.test)):
+            if ev["task"] == "latent" and label == cfg["preprocess"]["control_label"]:
+                continue
             stream = [ev["seed"], data.case_index, li, j]
             ids = sample_pair(line.test[label], cfg["cells"], ev["repeats"], stream)
             yield line, label, f"line{li}_condition{j}", ids

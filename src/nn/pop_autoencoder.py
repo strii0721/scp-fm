@@ -43,7 +43,12 @@ class PopAutoencoder(nn.Module):
             )
         elif method in {"raw", "nonlinear"}:
             self.encoder = MeanEncoder(
-                gene_dim, centers + 1, width, hidden, layers, method == "nonlinear"
+                gene_dim,
+                centers + 1,
+                width,
+                c.get("nonlinear_hidden_dim", hidden),
+                layers,
+                method == "nonlinear",
             )
         else:
             raise ValueError(f"Unknown population representation: {method}")

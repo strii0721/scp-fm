@@ -13,11 +13,11 @@ from src.evaluation import pop_fm_eval as reconstruction
 from src.evaluation.pop_fm_eval import (
     ERRORS,
     compare,
+    comparison_report,
     evaluate,
     features,
     paired_intervals,
-    real_report,
-    sw2_decision,
+    rms,
 )
 from src.evaluation.pop_stats import group_average, target_bootstrap
 
@@ -37,9 +37,9 @@ def test_five_metrics_match_direct_calculations():
     stats = identity_stats()
     a, b = features(u, stats), features(v, stats)
     actual = compare(a, b)
-    assert set(actual) == {"sw2", *ERRORS}
+    assert set(actual) == set(ERRORS)
     diff = np.sort(u, axis=1) - np.sort(v, axis=1)
-    np.testing.assert_allclose(actual["sw2"], np.sqrt(np.mean(diff**2)))
+    np.testing.assert_allclose(rms(a["projections"] - b["projections"]), np.sqrt(np.mean(diff**2)))
     np.testing.assert_allclose(
         actual["centered_sw2"], np.sqrt(np.mean((diff - diff.mean(axis=1, keepdims=True)) ** 2))
     )
@@ -79,19 +79,46 @@ def test_individual_intervals_and_joint_distance_decision():
     for metric, d in zip(ERRORS, [-1, 2, 0, None]):
         valid = d is not None
         condition["pop_" + metric] = 2 + d if valid else None
-        condition["raw_" + metric] = 2 if valid else None
+        condition["baseline_" + metric] = 2 if valid else None
         condition["delta_" + metric] = d
-    paired, samples = paired_intervals([condition], ["line"], {"bootstrap": 20, "seed": 42})
+    paired, samples = paired_intervals([condition], ["line"], {"bootstrap": 20, "seed": 42}, "raw")
     assert paired["centered_sw2"]["estimate"] == -1
     assert paired["centered_sw2"]["conclusion"] == "pop"
-    assert paired["variance_mae"]["conclusion"] == "pseudobulk"
+    assert paired["variance_mae"]["conclusion"] == "raw"
     assert paired["zero_mae"]["conclusion"] == "inconclusive"
     assert paired["corr_rmse"]["conclusion"] == "not_estimable"
     assert "corr_rmse" not in samples
-    values = {"generated_input_sw2": 2, "generated_holdout_sw2": 1, "observed_sw2": 1}
-    result = sw2_decision(values)
-    assert not result["input_ok"] and result["holdout_ok"] and not result["both_ok"]
-    assert sw2_decision(dict(values, generated_input_sw2=1))["both_ok"]
+
+
+def test_reference_quantile_and_max_after_averaging():
+    from src.evaluation.pop_reference import threshold
+
+    real = np.column_stack([np.arange(1, 1001), np.zeros(1000)])
+    model = np.mean([[1900, 0], [0, 1900]], axis=0)
+    result = threshold(model, real, 0.95)
+    assert result["tau"] == result["t_model"] == 950
+    assert result["supported"]
+    assert not threshold([950, 951], real, 0.95)["supported"]
+    assert not threshold([951, 950], real, 0.95)["supported"]
+
+
+def test_reference_disjoint_and_independent():
+    from src.data.pop_dataset import sample_pair
+    from src.evaluation.pop_reference import reference_positions, validate_positions
+
+    pools = (np.arange(256), np.arange(256, 513))
+    ids = sample_pair(pools, 128, 3, [23])
+    positions = reference_positions(pools, ids, 6, [20])
+    validate_positions(positions, pools, ids, 6)
+    np.testing.assert_array_equal(positions, reference_positions(pools, ids, 6, [20]))
+    assert not np.array_equal(positions, reference_positions(pools, ids, 6, [21]))
+    for r in range(3):
+        for b in range(6):
+            c = np.concatenate([pools[s][positions[r, b, s]] for s in [0, 1]])
+            assert len(set(c)) == 128 and not np.intersect1d(c, ids[:, r]).size
+    positions[0, 0, 0, 0] = ids[0, 0, 0]
+    with pytest.raises(ValueError, match="overlap"):
+        validate_positions(positions, pools, ids, 6)
 
 
 class Decoder(torch.nn.Module):
@@ -124,7 +151,9 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
         reconstruction, "sampling_plan", lambda *_: [(line, "target", "sample", ids)]
     )
     cfg = {
+        "preprocess": {"control_label": "ctrl"},
         "evaluation": {
+            "task": "comparison",
             "repeats": 2,
             "ode_steps": 30,
             "ode_method": "heun",
@@ -150,21 +179,20 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
             with np.load(dest / "draws.npz") as draws:
                 np.testing.assert_array_equal(draws["sample"], ids)
         assert torch.equal(*noise)
-    real_report(cfg, root, tmp_path, manifest=manifest)
+    comparison_report(cfg, root, tmp_path, manifest=manifest)
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["records"] == 4
-    assert summary["sw2"]["both_ok"]
-    assert summary["sw2"]["generated_input_sw2"] == 0
+    assert "sw2" not in summary
     assert summary["skipped_corr_rounds"] == 1  # No double count over methods or seeds.
     assert summary["paired"]["corr_rmse"]["ci"] == [0, 0]
     assert set(summary["paired"]) == set(ERRORS)
     with (tmp_path / "conditions.csv").open() as file:
         (row,) = csv.DictReader(file)
     assert float(row["delta_corr_rmse"]) == 0
-    assert row["pop_variance_mae"] == row["raw_variance_mae"]
+    assert row["pop_variance_mae"] == row["baseline_variance_mae"]
     path = dest / "scores.json"
     scores = json.loads(path.read_text())
     scores[0]["noise_hash"] = "altered"
     path.write_text(json.dumps(scores))
     with pytest.raises(ValueError, match="Unpaired"):
-        real_report(cfg, root, tmp_path, manifest=manifest)
+        comparison_report(cfg, root, tmp_path, manifest=manifest)

@@ -1,4 +1,4 @@
-"""Both task configurations work from empty directories in either order."""
+"""Each task works independently and can reuse a verified compatible fit."""
 
 import json
 from pathlib import Path
@@ -33,7 +33,17 @@ def load(name):
 def test_official_settings():
     a, jobs_a = load("exp_001")
     b, jobs_b = load("exp_002")
-    assert len(jobs_a) == 18 and len(jobs_b) == 36
+    d, jobs_d = load("exp_003")
+    e, jobs_e = load("exp_004")
+    assert list(map(len, [jobs_a, jobs_b, jobs_d, jobs_e])) == [15, 15, 30, 30]
+    assert len(set(jobs_a + jobs_b + jobs_d + jobs_e)) == 45
+    assert a["evaluation"]["permutations"] == 9999
+    assert b["evaluation"]["reference"]["repeats"] == 1000
+    assert b["evaluation"]["reference"]["quantile"] == 0.95
+    assert all(x["cases"] == [f"B{i}" for i in range(1, 6)] for x in (a, b, d, e))
+    assert all(x["model"] == a["model"] and x["train"] == a["train"] for x in (b, d, e))
+    assert d["methods"] == ["pop", "raw"]
+    assert e["methods"] == ["pop", "nonlinear"]
     assert a["train"] == b["train"]
     train = a["train"]
     assert train["epochs"] * train["steps_per_epoch"] == 50000
@@ -44,7 +54,7 @@ def test_official_settings():
     assert a["evaluation"]["sizes"] == [16, 32, 64, 128]
     assert a["evaluation"]["repeats"] == 100 and b["evaluation"]["repeats"] == 20
     assert a["evaluation"]["seed"] == b["evaluation"]["seed"]
-    assert {job[-1] for job in jobs_b} == {"pop", "raw"}
+    assert {job[-1] for job in jobs_b} == {"pop"}
     k = training_key(a, jobs_a[0], "data")
     assert k == training_key(b, jobs_a[0], "data")
     assert k != training_key(a, jobs_a[0], "other")
@@ -63,29 +73,35 @@ def test_independent_prefixes_both_pools():
 
 
 def fixture_input(path):
-    # A tiny, artificial table with two folds. No actual study or GPU inputs.
+    # A tiny, artificial table with three folds. No actual study or GPU inputs.
     with h5py.File(path, "w") as f:
-        f["X"] = np.random.default_rng(1).integers(0, 10, size=(60, 7))
+        f["X"] = np.random.default_rng(1).integers(0, 10, size=(160, 7))
         f["var/gene_id"] = np.array([f"gene_{i}" for i in range(7)], dtype="S")
-        labels = np.repeat(["non-targeting", "p1", "p2"], 20).astype("S")
+        labels = np.repeat(
+            ["non-targeting", "p1", "p2", "p3", "p4", "p5", "p6"], [40] + [20] * 6
+        ).astype("S")
         f["obs/gene"] = labels
         f["obs/gene_id"] = labels
-        f["obs/cell_barcode"] = np.array([f"row{i}" for i in range(60)], dtype="S")
-        f["obs/gem_group"] = np.full(60, b"g")
+        f["obs/cell_barcode"] = np.array([f"row{i}" for i in range(160)], dtype="S")
+        f["obs/gem_group"] = np.full(160, b"g")
 
 
 def mini_config(name, tmp_path):
     cfg, _ = load(name)
     cfg["runtime"]["output_root"] = str(tmp_path / "outputs")
-    cfg.update(cells=4, cases=["A", "B1", "B2"], seeds=[11])
+    cfg.update(cells=4, cases=["B1", "B2", "B3"], seeds=[11])
     cfg["preprocess"].update(
         output_root=str(tmp_path / "matrices"),
+        train_min_cells=4,
         target_min_cells=18,
         split_ratios=[0.2, 0.2, 0.3, 0.3],
-        folds=2,
+        folds=3,
         datasets=[{"name": "testline", "raw_path": str(tmp_path / "toy.h5")}],
         expected_genes=7,
-        expected_candidates=[3],
+        expected_targets=6,
+        expected_training=[2, 2, 2],
+        expected_folds=[[2], [2], [2]],
+        targets_per_fold=2,
     )
     cfg["train"].update(
         epochs=1,
@@ -97,21 +113,29 @@ def mini_config(name, tmp_path):
     )
     cfg["train"]["monitor"].update(cells=2, repeats=2, ode_steps=2)
     cfg["model"].update(
-        num_centers=2, latent_dim=8, enc_hidden_dim=8, dec_model_dim=8, dec_layers=1, dec_heads=2
+        num_centers=2,
+        nonlinear_hidden_dim=5,
+        latent_dim=8,
+        enc_hidden_dim=8,
+        dec_model_dim=8,
+        dec_layers=1,
+        dec_heads=2,
     )
     ev = cfg["evaluation"]
     ev.update(genes=4, components=2, directions=3, bootstrap=10, batch_size=2)
     if name == "exp_001":
-        ev.update(sizes=[2, 4], repeats=3)
+        ev.update(sizes=[2, 4], repeats=3, permutations=99)
     else:
         ev.update(repeats=2, ode_steps=2)
+    if name == "exp_002":
+        ev["reference"].update(repeats=10, batch_size=3)
     return cfg
 
 
-@pytest.mark.parametrize("first", ["exp_001", "exp_002"])
+@pytest.mark.parametrize("first", ["exp_001", "exp_002", "exp_003", "exp_004"])
 def test_standalone_reports_from_empty_workspace(first, tmp_path):
     fixture_input(tmp_path / "toy.h5")
-    second = "exp_001" if first == "exp_002" else "exp_002"
+    second = "exp_002" if first == "exp_001" else "exp_001"
     saved = {}
     for name in (first, second):
         cfg = mini_config(name, tmp_path)
@@ -126,7 +150,7 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                 history = json.loads((dest / "history.json").read_text())
                 assert history[-1]["stop_reason"] == "max_epochs"
                 assert "generated_holdout_sw2" in history[-1]["monitor"]
-                assert "R" in history[-1]["monitor"]
+                assert "recall_at_1" in history[-1]["monitor"]
                 record = json.loads((dest / "fit.json").read_text())
                 assert record["best_monitor"] == history[-1]["monitor"]
                 if method == "pop":
@@ -136,14 +160,21 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                         saved[case] = (record, ids)
                     else:
                         assert saved[case][0] == record
-                        for k, arr in ids.items():
+                        for k in ids.keys() & saved[case][1].keys():
+                            arr = ids[k]
                             np.testing.assert_array_equal(arr, saved[case][1][k])
         summarize(cfg, root)
         report = json.loads((root.parent / "summary/summary.json").read_text())
         if name == "exp_001":
-            assert report["primary"]["metric"] == "R"
+            assert report["test"]["cells"] == 4 and len(report["overall"]) == 2
+            assert report["records"] == 36
+            assert all(entry["chance"] == 0.5 for entry in report["overall"])
+        elif name == "exp_002":
+            assert report["sw2"]["rank"] == 10 and report["conditions"] == 6
+            assert len(report["controls"]) == 1 and "paired" not in report
         else:
-            assert "both_ok" in report["sw2"] and len(report["paired"]) == 4
+            assert "sw2" not in report and len(report["paired"]) == 4
+            assert report["baseline"] == cfg["methods"][1]
         # Neither the next task nor the verifier can consult the first task's files.
         if name == first:
             root.parent.rename(tmp_path / "isolated")

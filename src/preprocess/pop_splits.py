@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
-
 import numpy as np
 
 TRAIN, VAL, POOL, EVAL, UNUSED = range(5)
@@ -75,71 +73,72 @@ def assign_folds(counts, spec):
 
 
 def partition(symbols, batches, fold_map, spec, line):
-    """Return a row-indexed [split,cell] array. Non-test small targets never enter a test pool."""
+    """One row per held-out target fold. Only control cells are split across roles."""
     rng = np.random.default_rng([spec["split_seed"], line])
     k = spec["folds"]
-    splits = np.full((k + 1, len(symbols)), UNUSED, dtype=np.uint8)
+    splits = np.full((k, len(symbols)), UNUSED, dtype=np.uint8)
     order = np.argsort(symbols, kind="stable")
     labels, start, sizes_all = np.unique(symbols[order], return_index=True, return_counts=True)
     for label, pos, count in zip(labels, start, sizes_all):
         idx = order[pos : pos + count]
-        subset = stratify(batches[idx], sizes(count, spec["split_ratios"]), rng)
-        splits[0, idx] = subset
         if label == spec["control_label"]:
-            splits[1:, idx] = subset
+            splits[:, idx] = stratify(batches[idx], sizes(count, spec["split_ratios"]), rng)
             continue
-        test_fold = fold_map[label]
-        splits[1:, idx] = TRAIN
-        splits[1 + (test_fold - 1) % k, idx] = VAL
+        if count < spec["train_min_cells"]:
+            continue
+        test = fold_map[label]
+        validation = (test - 1) % k
+        splits[:, idx] = TRAIN
+        splits[test, idx] = splits[validation, idx] = UNUSED
         if count >= spec["target_min_cells"]:
             half = stratify(batches[idx], [count // 2, count - count // 2], rng)
-            splits[1 + test_fold, idx] = POOL + half
-        else:
-            splits[1 + test_fold, idx] = UNUSED
+            splits[test, idx] = POOL + half
+            splits[validation, idx] = VAL
     return splits
 
 
 def audit(symbols, splits, fold_map, spec, cells):
-    """Fail if any held-out target can leak across cells/lines or a pool is undersized."""
-    counts = Counter(symbols)
-    order = np.argsort(symbols, kind="stable")
-    labels, starts = np.unique(symbols[order], return_index=True)
-    reports = []
+    """Check the exact role of every cell, including excluded small perturbations."""
     k = spec["folds"]
+    if splits.shape != (k, len(symbols)) or k < 3:
+        raise ValueError("Invalid number of folds or cells")
+    order = np.argsort(symbols, kind="stable")
+    labels, starts, counts = np.unique(symbols[order], return_index=True, return_counts=True)
+    reports = []
     for i, split in enumerate(splits):
         report = {
             "row_counts": np.bincount(split, minlength=5).tolist(),
             "candidates": {},
             "training_conditions": 0,
-            "training_replacement": 0,
-            "validation_replacement": 0,
             "validation_conditions": 0,
         }
-        for label, pos in zip(labels, starts):
-            n = counts[label]
+        for label, pos, n in zip(labels, starts, counts):
             idx = order[pos : pos + n]
             group = split[idx]
-            a, b, c, d, _ = np.bincount(group, minlength=5)
-            eligible = n >= spec["target_min_cells"]
+            actual = np.bincount(group, minlength=5)
+            a, b, c, d, _ = actual
+            expected = np.zeros(5, dtype=int)
             if label == spec["control_label"]:
-                assert np.array_equal(group, splits[0, idx])
-            elif i:
+                if not np.array_equal(group, splits[0, idx]):
+                    raise ValueError("Control cell IDs differ between folds")
+                expected[:4] = sizes(n, spec["split_ratios"])
+            else:
                 fold = fold_map[label]
-                if fold == i - 1:
-                    assert not a and not b
-                    assert (c + d == n) if eligible else np.all(group == UNUSED)
-                elif fold == i % k:
-                    assert b == n
+                if fold == i and n >= spec["target_min_cells"]:
+                    expected[POOL], expected[EVAL] = n // 2, n - n // 2
+                elif fold == (i + 1) % k and n >= spec["target_min_cells"]:
+                    expected[VAL] = n
+                elif fold not in (i, (i + 1) % k) and n >= spec["train_min_cells"]:
+                    expected[TRAIN] = n
                 else:
-                    assert a == n
-            if a:
-                report["training_conditions"] += 1
-                report["training_replacement"] += int(a < cells)
-            if b and eligible and (not i or label != spec["control_label"]):
-                report["validation_conditions"] += 1
-                report["validation_replacement"] += int(b < cells)
-            if eligible and (c or d):
-                assert min(c, d) >= cells
+                    expected[UNUSED] = n
+            if not np.array_equal(actual, expected):
+                raise ValueError(f"Fold B{i + 1} {label}: {actual} != {expected}")
+            if any(0 < count < cells for count in actual[:4]):
+                raise ValueError(f"Undersized group B{i + 1} {label}")
+            report["training_conditions"] += int(a > 0)
+            report["validation_conditions"] += int(b > 0)
+            if c and d:
                 report["candidates"][str(label)] = [int(a), int(b), int(c), int(d)]
         reports.append(report)
     return reports

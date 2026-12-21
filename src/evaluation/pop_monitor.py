@@ -7,7 +7,7 @@ import torch
 
 from src.data.pop_dataset import sample_pair
 from src.evaluation.pop_fm_eval import DISTANCES, projections, rms
-from src.evaluation.pop_latent import distances, encode_pairs
+from src.evaluation.pop_latent import distance_matrix, encode_pairs, nearest_weights
 
 
 def _check_pool(pool, spec, name):
@@ -27,7 +27,7 @@ def _perturbations(line):
 def check_monitor_pools(data, spec):
     """Check the same controls and perturbations used by monitor before optimization."""
     for line in data.lines:
-        _check_pool(line.validation_control, spec, f"{line.name}/{line.control}")
+        _check_pool(line.valid[line.control], spec, f"{line.name}/{line.control}")
         for label in _perturbations(line):
             _check_pool(line.valid[label], spec, f"{line.name}/{label}")
 
@@ -40,59 +40,48 @@ def validation_pairs(pool, spec, stream):
     return sample_pair(halves, spec["cells"], spec["repeats"], [*stream, 1])
 
 
-def _mean(rows, field):
-    values = [row[field] for row in rows if row[field] is not None]
-    return float(np.mean(values)) if values else None
-
-
 @torch.inference_mode()
 def monitor(model, data, spec, device):
-    """Average over fixed pairs, then perturbations within each line, then lines."""
+    """Monitor retrieval on knockdowns. Report control distances separately."""
     model.eval()
     n = spec["cells"]
-    lines = []
-    undefined = []
+    lines, controls = [], []
     for li, line in enumerate(data.lines):
         stream = [spec["seed"], data.case_index, li]
-        control_ids = validation_pairs(line.validation_control, spec, [*stream, 0])
-        control = encode_pairs(model.encoder, line, control_ids, [n], device)[n]
         with np.load(line.stats_path) as stored:
             axes = {key: stored[key] for key in ("mean", "components", "directions")}
-        rows = []
-        for j, label in enumerate(_perturbations(line), 1):
-            ids = validation_pairs(line.valid[label], spec, [*stream, j])
-            pairs = encode_pairs(model.encoder, line, ids, [n], device)[n]
-            d = distances(*pairs, control)
-            w, cross = (float(d[key].mean()) for key in ("W", "D"))
-            if not np.isfinite([w, cross]).all():
-                raise FloatingPointError(f"Invalid validation distances for {line.name}/{label}")
-            if w == 0:
-                undefined.append([line.name, label])
-            x, y = line.x[ids[0]], line.x[ids[1]]
-            noise = np.random.default_rng([*stream, j, 2]).standard_normal(
-                x.shape, dtype=np.float32
+        labels = _perturbations(line)
+        ids, noises, pairs = [], [], []
+        for j, label in enumerate([*labels, line.control]):
+            plan = validation_pairs(line.valid[label], spec, [*stream, j])
+            ids.append(plan)
+            if label != line.control:
+                pairs.append(encode_pairs(model.encoder, line, plan, [n], device)[n])
+            noises.append(
+                np.random.default_rng([*stream, j, 2]).standard_normal(
+                    (spec["repeats"], n, line.x.shape[-1]), dtype=np.float32
+                )
             )
-            generated = model.reconstruct_from_population(
-                torch.from_numpy(x).to(device),
-                n,
-                spec["ode_steps"],
-                spec["ode_method"],
-                noise=torch.from_numpy(noise).to(device),
-            )
-            px, py = projections(x, axes), projections(y, axes)
-            pred = projections(generated.cpu().numpy(), axes)
-            rows.append(
-                {
-                    "R": (cross - w) / w if w else None,
-                    "generated_input_sw2": float(rms(pred - px).mean()),
-                    "generated_holdout_sw2": float(rms(pred - py).mean()),
-                    "observed_sw2": float(rms(px - py).mean()),
-                }
-            )
-        lines.append({key: _mean(rows, key) for key in ("R", *DISTANCES)})
-
-    result = {key: _mean(lines, key) for key in DISTANCES}
-    # Do not silently drop a whole line when its latent distances are undefined.
-    result["R"] = None if any(row["R"] is None for row in lines) else _mean(lines, "R")
-    result["undefined_R"] = undefined
+        a, b = (torch.stack([p[side] for p in pairs], dim=1) for side in range(2))
+        weights = nearest_weights(distance_matrix(a, b).cpu().numpy())
+        recall = float(weights.diagonal(axis1=1, axis2=2).mean())
+        x, y = line.x[np.concatenate(ids, axis=1)]
+        pred = model.reconstruct_from_population(
+            torch.from_numpy(x).to(device),
+            n,
+            spec["ode_steps"],
+            spec["ode_method"],
+            noise=torch.from_numpy(np.concatenate(noises)).to(device),
+        )
+        px, py, pg = (projections(batch, axes) for batch in (x, y, pred.cpu().numpy()))
+        scores = {
+            "generated_input_sw2": rms(pg - px),
+            "generated_holdout_sw2": rms(pg - py),
+            "observed_sw2": rms(px - py),
+        }
+        cut = len(labels) * spec["repeats"]
+        lines.append({"recall_at_1": recall, **{k: v[:cut].mean() for k, v in scores.items()}})
+        controls.append({k: v[cut:].mean() for k, v in scores.items()})
+    result = {k: float(np.mean([row[k] for row in lines])) for k in ("recall_at_1", *DISTANCES)}
+    result["control"] = {k: float(np.mean([row[k] for row in controls])) for k in DISTANCES}
     return result

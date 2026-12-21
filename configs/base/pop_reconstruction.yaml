@@ -1,0 +1,5 @@
+_base_: pop_validation.yaml
+evaluation:
+  repeats: 20
+  ode_steps: 30
+  ode_method: heun

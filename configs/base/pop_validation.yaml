@@ -2,11 +2,12 @@ _base_:
   - ../preprocess/pop_fm_shared6836.yaml
   - pop_fm_model.yaml
 
-cases: [A, B1, B2, B3, B4, B5]
+cases: [B1, B2, B3, B4, B5]
 
 model:
   dec_param_mode: v_skip
   normalize_keys: false
+  nonlinear_hidden_dim: 476
 
 seeds: [17, 43, 89]
 cells: 128

@@ -6,14 +6,18 @@ preprocess:
   batch_col: gem_group
   barcode_col: cell_barcode
   control_label: non-targeting
-  target_min_cells: 700
+  train_min_cells: 128
+  target_min_cells: 512
   split_seed: 6427
   split_ratios: [0.30, 0.10, 0.30, 0.30]
   folds: 5
   cp10k_target_sum: 10000.0
   chunk_size: 4096
   expected_genes: 6836
-  expected_candidates: [19, 16, 7]
+  targets_per_fold: 479
+  expected_folds: [[5, 4, 5], [5, 5, 5], [5, 5, 4], [5, 5, 4], [6, 4, 4]]
+  expected_training: [1242, 1236, 1204, 1214, 1233]
+  expected_targets: 55
   pca_iterations: 7
   pca_oversamples: 50
   datasets:

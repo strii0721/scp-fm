@@ -25,11 +25,11 @@ def parse_args():
     p.add_argument("--gpus", help="comma-separated physical GPU indices")
     p.add_argument(
         "--case",
-        choices=["A", "B1", "B2", "B3", "B4", "B5"],
+        choices=["B1", "B2", "B3", "B4", "B5"],
     )
     p.add_argument("--fold", type=int, choices=range(1, 6))
     p.add_argument("--seed", type=int)
-    p.add_argument("--method", choices=["pop", "raw"])
+    p.add_argument("--method", choices=["pop", "raw", "nonlinear"])
     p.add_argument("--resume", action="store_true", help="resume matching configurations only")
     p.add_argument(
         "--prepare", action="store_true", help="build real data cache and train-only statistics"
@@ -52,7 +52,17 @@ def config(args):
         cfg["preprocess"]["output_root"] = str(args.cache)
     cfg["runtime"]["resume"] = args.resume
     ev = cfg["evaluation"]
-    spec = {"exp_001": ("latent", ["pop"]), "exp_002": ("reconstruction", ["pop", "raw"])}
+    spec = {
+        "exp_001": ("latent", ["pop"]),
+        "exp_002": ("reconstruction", ["pop"]),
+        "exp_003": ("comparison", ["pop", "raw"]),
+        "exp_004": ("comparison", ["pop", "nonlinear"]),
+    }
+    pp = cfg["preprocess"]
+    if cfg["cases"] != [f"B{i + 1}" for i in range(pp["folds"])] or (
+        pp["train_min_cells"] < cfg["cells"] or pp["target_min_cells"] < 4 * cfg["cells"]
+    ):
+        raise ValueError("Invalid held-out target groups or cell thresholds")
     if spec.get(cfg["runtime"]["exp_name"]) != (ev["task"], cfg["methods"]):
         raise ValueError("Unexpected task or method list")
     if min(ev["repeats"], ev["bootstrap"], ev["batch_size"]) < 1:
@@ -61,6 +71,16 @@ def config(args):
         sizes = ev["sizes"]
         if not sizes or sizes != sorted(set(sizes)) or sizes[0] < 1 or sizes[-1] != cfg["cells"]:
             raise ValueError("Sample sizes must increase up to the training population size")
+        if ev["permutations"] < 1 or not 0 < ev["alpha"] < 1:
+            raise ValueError("Invalid permutation test")
+    if ev["task"] == "reconstruction":
+        ref = ev["reference"]
+        if (
+            cfg["cells"] % 2
+            or min(ref["repeats"], ref["batch_size"]) < 1
+            or not 0 < ref["quantile"] <= 1
+        ):
+            raise ValueError("Invalid real reference settings")
     return cfg
 
 
@@ -93,8 +113,18 @@ def identity(cfg, job):
     if "preprocess" in stable:
         stable["preprocess"] = {k: v for k, v in stable["preprocess"].items() if k != "output_root"}
     scorer = "pop_latent" if cfg["evaluation"]["task"] == "latent" else "pop_fm_eval"
-    evaluation_code = code_id(f"evaluation/{scorer}.py", "data/pop_dataset.py")
+    files = [f"evaluation/{scorer}.py", "data/pop_dataset.py"]
+    if cfg["evaluation"]["task"] == "reconstruction":
+        files.append("evaluation/pop_reference.py")
+    evaluation_code = code_id(*files)
     return digest((stable, job, evaluation_code))
+
+
+def artifacts(cfg):
+    names = ["draws.npz", "scores.json"]
+    if cfg["evaluation"]["task"] == "reconstruction":
+        names.extend(["references.npz", "validation_check.json"])
+    return names
 
 
 def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
@@ -141,7 +171,7 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
         evaluate(model, data, cfg, seed, dest, device)
     record.update(
         fit=source,
-        files={name: checksum(dest / name) for name in ("draws.npz", "scores.json")},
+        files={name: checksum(dest / name) for name in artifacts(cfg)},
         ended=time.time(),
         peak_mib=torch.cuda.max_memory_allocated(device) / 2**20 if gpu_name else None,
     )
