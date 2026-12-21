@@ -1,4 +1,4 @@
-"""Run registered stage-one experiments, one independent model per selected GPU."""
+"""Run registered stage-one experiments, one model per selected GPU at a time."""
 
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ def parse_args():
     p.add_argument("--config", required=True)
     p.add_argument("--gpus", help="comma-separated physical GPU indices")
     p.add_argument(
-        "--case", choices=["state", "correlation", "shape", "variance", "A", "B1", "B2", "B3", "B4", "B5"]
+        "--case",
+        choices=["state", "correlation", "shape", "variance", "A", "B1", "B2", "B3", "B4", "B5"],
     )
     p.add_argument("--fold", type=int, choices=range(1, 6))
     p.add_argument("--seed", type=int)
@@ -52,6 +53,13 @@ def config(args):
     if args.cache:
         cfg["preprocess"]["output_root"] = str(args.cache)
     cfg["runtime"]["resume"] = args.resume
+    if "source" in cfg or cfg["runtime"]["exp_name"] in {"exp_003", "exp_004"}:
+        from src.cli.eval_frozen_pop import validate_config
+
+        if args.smoke or args.prepare:
+            raise ValueError("Frozen evaluations have no preprocessing, training or smoke mode")
+        validate_config(cfg)
+        return cfg
     smoke = cfg.pop("smoke_overrides")
     if args.smoke:
         cfg["train"].update(smoke["train"])
@@ -65,7 +73,8 @@ def tasks(cfg, args):
         job
         for job in itertools.product(cfg["cases"], cfg["seeds"], cfg["methods"])
         if all(
-            value is None or key == value for key, value in zip(job, [args.case, args.seed, args.method])
+            value is None or key == value
+            for key, value in zip(job, [args.case, args.seed, args.method])
         )
     ]
     if not jobs:
@@ -145,6 +154,10 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu):
 
 def work(cfg, jobs):
     output, logs = paths(cfg)
+    if "source" in cfg:
+        from src.cli.eval_frozen_pop import evaluate_one as execute
+    else:
+        execute = train_one
     gpu = os.environ["CUDA_VISIBLE_DEVICES"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     for job in jobs:
@@ -166,7 +179,8 @@ def work(cfg, jobs):
                     raise ValueError(f"Conflicting completed job {name}")
                 continue
             if previous.exists() and (
-                not cfg["runtime"]["resume"] or json.loads(previous.read_text())["fingerprint"] != fp
+                not cfg["runtime"]["resume"]
+                or json.loads(previous.read_text())["fingerprint"] != fp
             ):
                 raise ValueError(f"Unfinished job {name}, use --resume with matching settings")
             print(f"{gpu} starting {name}", flush=True)
@@ -176,7 +190,7 @@ def work(cfg, jobs):
                 contextlib.redirect_stderr(stream),
             ):
                 try:
-                    train_one(cfg, job, dest, revision, fp, gpu)
+                    execute(cfg, job, dest, revision, fp, gpu)
                 except BaseException:
                     traceback.print_exc()
                     raise
@@ -191,6 +205,10 @@ def main():
 
         return prepare(cfg)
     if args.report:
+        if "source" in cfg:
+            from src.cli.eval_frozen_pop import report
+
+            return report(cfg, paths(cfg)[0])
         from src.cli.eval_pop_fm import summarize
 
         return summarize(cfg, paths(cfg)[0])

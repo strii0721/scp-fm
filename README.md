@@ -2,7 +2,7 @@
 
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
-The two validation tasks in this checkout cover the first stage only.
+The Pop-FM validation tasks in this checkout cover the first stage only.
 The experiment registry is `experiments.md` in the research workspace.
 Register each study and its short checks before launching them on a compute node.
 
@@ -55,6 +55,49 @@ optimizer checkpoints periodically and retain the best validation weights
 after successful scoring. Each worker records the commit ID, device, seed,
 effective configuration, parameter counts, training history and metrics.
 Short runs use separate directories and validation samples.
+
+## Frozen Pop-FM evaluation
+
+The two experiments in the current Pop-FM proposal use one set of weights.
+EXP_001 and EXP_002 remain historical runs. EXP_003 and EXP_004 read the
+formal EXP_002 best checkpoints, split manifest and preprocessed expression
+cache. Neither task trains a model. Both reject `--prepare` and `--smoke`.
+
+After approval, run the latent comparison first. Check its report before
+starting reconstruction. Both tasks support the same `--gpus`, `--cache`,
+`--case`, `--fold`, `--method`, `--seed` and `--resume` flags as EXP_002.
+An interrupted evaluation restarts only its incomplete jobs. Reports require
+the full set of 54 jobs, regardless of the worker filters.
+
+```bash
+bash tasks/exp_003.sh --gpus 0,1
+bash tasks/exp_003.sh --report
+bash tasks/exp_004.sh --gpus 0,1
+bash tasks/exp_004.sh --report
+```
+
+- EXP_003 draws 100 pairs per condition. A pair contains one sample from each
+  held-out pool. Each ordered sample supplies its 16, 32, 64 and 128 cell prefixes.
+  All methods and seeds reuse the same indices and per-column permutation streams.
+  Only the encoder sees the cells. The reference for each treatment is the
+  non-targeting control within the same cell line and split.
+- EXP_004 checks the source checkpoint and draw hashes, verifies the IDs against
+  the pools and uses the first 20 unmodified pairs of size 128. Only the input
+  sample reaches the encoder. The reference sample is used for scoring only.
+- Each job records provenance, indices and scores. The reports verify coverage
+  and write CSV tables, bootstrap samples, `summary.json` and `sources.json`.
+  Copy each result tree with `bash scripts/fetch_results.sh NAME-host exp_003 --verify`
+  or the corresponding command for EXP_004. Keep all row indices private.
+
+In EXP_003, `within` is the squared Frobenius distance between two same-condition
+codes. `W` averages the treatment and control distances. `D` averages the two
+cross-pool treatment-to-control distances. `R` is the mean of `D-W` divided by
+the mean of `W`. For 128 cells, `H` is the mean squared length of the two
+changes after shuffling genes independently. `T` is their mean inner product
+divided by the mean within-condition distance. Empty cells denote inapplicable
+or undefined values. `undefined.csv` identifies zero denominators. The primary
+interval resamples whole target genes on split B and uses the same eligible
+conditions for all three methods.
 
 ## Data and results
 

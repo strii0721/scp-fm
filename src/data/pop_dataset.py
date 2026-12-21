@@ -66,6 +66,10 @@ class CellLine:
         assert len(self.validation) == audit["validation_conditions"] > 0
         assert set(self.test) == set(audit["candidates"])
 
+    def background_indices(self, n, rng):
+        choices = rng.integers(len(self.train), size=n)
+        return [self.train[i][rng.integers(len(self.train[i]))] for i in choices]
+
     def evaluation_indices(self, target, n, repeats, rng, smoke):
         """Return input, reference and background indices. Short runs use validation rows only."""
         if smoke:
@@ -78,8 +82,7 @@ class CellLine:
         for _ in range(repeats):
             inputs.append(sample_rows(pool, n, rng, allow_replacement=smoke))
             references.append(sample_rows(evaluation, n, rng, allow_replacement=smoke))
-            choices = rng.integers(len(self.train), size=n)
-            background.append([self.train[i][rng.integers(len(self.train[i]))] for i in choices])
+            background.append(self.background_indices(n, rng))
         return np.asarray([inputs, references, background])
 
 

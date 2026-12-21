@@ -72,7 +72,9 @@ def compare(u, v):
     mask = v["pairs"]
     count = mask.sum(axis=1)
     ss = (((u["corr"] - v["corr"]) ** 2) * mask).sum(axis=1)
-    result["corr_rmse"] = np.sqrt(np.divide(ss, count, out=np.full_like(ss, np.nan), where=count > 0))
+    result["corr_rmse"] = np.sqrt(
+        np.divide(ss, count, out=np.full_like(ss, np.nan), where=count > 0)
+    )
     result.update(constant_fraction=u["constant"], reference_constant_fraction=v["constant"])
     return result
 
@@ -83,7 +85,7 @@ def mean_valid(values):
 
 
 @torch.inference_mode()
-def evaluate(model, data, cfg, seed, dest, device):
+def evaluate(model, data, cfg, seed, dest, device, *, paired_draws=None):
     """Allow only X and fresh Gaussian noise through the model, never Y or its labels."""
     model.eval()
     ev = cfg["evaluation"]
@@ -98,7 +100,15 @@ def evaluate(model, data, cfg, seed, dest, device):
             stream = [ev["seed"], seed, data.case_index, li, j, int(cfg["smoke"])]
             rng = np.random.default_rng(stream + [10])
             z_rng = np.random.default_rng(stream + [20])
-            ids = line.evaluation_indices(label, n, repeats, rng, cfg["smoke"])
+            if paired_draws is None:
+                ids = line.evaluation_indices(label, n, repeats, rng, cfg["smoke"])
+            else:
+                # EXP_004: X and Y are the exact original draws from EXP_003.
+                original = paired_draws[key][:, :repeats]
+                if original.shape != (2, repeats, n):
+                    raise ValueError(f"Invalid paired sample shape for {key}")
+                background = [line.background_indices(n, rng) for _ in range(repeats)]
+                ids = np.stack([*original, background])
             draws[key] = ids
             digest = hashlib.sha256(ids.tobytes())
             for start in range(0, repeats, ev["batch_size"]):
@@ -130,7 +140,8 @@ def evaluate(model, data, cfg, seed, dest, device):
                     values = compare(feat[u], feat[v])
                     for r in range(len(x)):
                         metrics = {
-                            k: (float(a[r]) if np.isfinite(a[r]) else None) for k, a in values.items()
+                            k: (float(a[r]) if np.isfinite(a[r]) else None)
+                            for k, a in values.items()
                         }
                         if metrics["sw2"] is None:
                             raise FloatingPointError("Non-finite SW2")
@@ -203,7 +214,7 @@ def paired_bootstrap(condition_rows, repetitions, seed):
     }
 
 
-def real_report(cfg, root: Path, dest: Path):
+def real_report(cfg, root: Path, dest: Path, *, manifest=None):
     from src.cli.eval_pop_fm import write_csv
 
     rows, matches = [], {}
@@ -222,7 +233,9 @@ def real_report(cfg, root: Path, dest: Path):
                     if (
                         method in match
                         or check[0] != previous[0]
-                        or not np.allclose(check[1:], previous[1:], rtol=1e-5, atol=2e-6, equal_nan=True)
+                        or not np.allclose(
+                            check[1:], previous[1:], rtol=1e-5, atol=2e-6, equal_nan=True
+                        )
                     ):
                         raise ValueError(f"Unpaired or duplicated score {key}")
                     match[method] = check
@@ -232,7 +245,8 @@ def real_report(cfg, root: Path, dest: Path):
         raise ValueError("Incomplete method coverage")
     reps = cfg["evaluation"]["repeats"]
     if not cfg["smoke"]:
-        manifest = json.loads((root.parent / "data/manifest.json").read_text())
+        if manifest is None:
+            manifest = json.loads((root.parent / "data/manifest.json").read_text())
         expected = {
             (case, seed, entry["name"], target, rep, comparison)
             for case in cfg["cases"]

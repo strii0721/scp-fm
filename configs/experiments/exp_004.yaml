@@ -1,0 +1,8 @@
+_base_: ../base/pop_frozen.yaml
+runtime:
+  exp_name: exp_004
+paired_config: configs/experiments/exp_003.yaml
+evaluation:
+  repeats: 20
+  ode_steps: 30
+  ode_method: heun
