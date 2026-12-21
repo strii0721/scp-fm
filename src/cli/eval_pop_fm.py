@@ -52,11 +52,14 @@ def expected_draws(cfg, directory, manifest, case):
 
 def verify_job(cfg, path, job, data_id):
     record = json.loads((path / "done.json").read_text())
+    expected_key = training_key(cfg, job, data_id)
+    if cfg["model"].get("version", 1) == 1 and record["fit"]["key"] != expected_key:
+        expected_key = training_key(cfg, job, data_id, archived_revision=record["fit"]["revision"])
     if (
         tuple(record["job"]) != job
         or record["fingerprint"] != identity(cfg, job)
         or record["data_id"] != data_id
-        or record["fit"] != verify_fit(path, cfg["train"], training_key(cfg, job, data_id))
+        or record["fit"] != verify_fit(path, cfg["train"], expected_key)
     ):
         raise ValueError(f"Stale task or model in {path}")
     for name in artifacts(cfg):

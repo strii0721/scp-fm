@@ -71,7 +71,7 @@ def verify(experiment, *, write_job_table=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=["exp_001", "exp_002", "exp_003", "exp_004"])
+    parser.add_argument("experiment", choices=[f"exp_{i:03}" for i in range(1, 9)])
     parser.add_argument(
         "--job-table", action="store_true", help="check worker logs and export job_times.csv"
     )

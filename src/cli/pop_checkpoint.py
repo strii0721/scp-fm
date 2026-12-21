@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 import shutil
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import torch
@@ -16,9 +20,25 @@ from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.io import atomic_json_save
 
 
-def training_key(cfg, job, data_id):
+@lru_cache(maxsize=16)
+def _recorded_code(revision, files):
+    """Rebuild historical fingerprints only when auditing archived v1 scores."""
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Expected a full git revision")
+    repo = Path(__file__).resolve().parents[2]
+    return digest(
+        {
+            name: hashlib.sha256(
+                subprocess.check_output(["git", "show", f"{revision}:src/{name}"], cwd=repo)
+            ).hexdigest()
+            for name in files
+        }
+    )
+
+
+def training_key(cfg, job, data_id, *, archived_revision=None):
     # Never use a task name, test rounds or scores as a source of training state.
-    code = code_id(
+    files = (
         "cli/pop_checkpoint.py",
         "cli/run_pop_fm_val.py",
         "cli/train_pop_ae.py",
@@ -30,6 +50,17 @@ def training_key(cfg, job, data_id):
         "nn/baselines.py",
         "nn/flow_decoder.py",
         "nn/pop_encoder.py",
+    )
+    if cfg["model"].get("version") == 2:
+        files += (
+            "data/pop_v2.py",
+            "nn/pop_v2_encoder.py",
+            "nn/rank_decoder.py",
+            "nn/pop_v2.py",
+            "evaluation/pop_v2_monitor.py",
+        )
+    code = (
+        code_id(*files) if archived_revision is None else _recorded_code(archived_revision, files)
     )
     return digest([code, data_id, job, cfg["train"], cfg["model"], cfg["cells"]])
 
@@ -56,6 +87,18 @@ def verify_fit(path, spec, key, *, filename="fit.json"):
     record = json.loads((path / filename).read_text())
     history = json.loads((path / "history.json").read_text())
     reason = stop_reason(history, spec)
+    if spec.get("selection") == "reconstruction":
+
+        def objective(row):
+            return max(row["generated_input_sw2"], row["generated_holdout_sw2"])
+
+        if any(r["validation"] != objective(r["monitor"]) for r in history) or not math.isclose(
+            objective(record["best_monitor"]),
+            record["best"]["validation"],
+            rel_tol=1e-4,
+            abs_tol=1e-6,
+        ):
+            raise ValueError(f"Incorrect selection objective at {path}")
     if (
         record["key"] != key
         or not reason

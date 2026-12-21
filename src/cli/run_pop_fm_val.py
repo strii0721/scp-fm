@@ -58,6 +58,11 @@ def config(args):
         "exp_003": ("comparison", ["pop", "raw"]),
         "exp_004": ("comparison", ["pop", "nonlinear"]),
     }
+    v2 = cfg["model"].get("version") == 2
+    if v2:
+        spec = {f"exp_{i:03}": pair for i, pair in enumerate(spec.values(), start=5)}
+        if cfg["train"].get("selection") != "reconstruction":
+            raise ValueError("Version two uses reconstruction selection")
     pp = cfg["preprocess"]
     if cfg["cases"] != [f"B{i + 1}" for i in range(pp["folds"])] or (
         pp["train_min_cells"] < cfg["cells"] or pp["target_min_cells"] < 4 * cfg["cells"]
@@ -143,7 +148,14 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
         torch.cuda.reset_peak_memory_stats(device)
     data = RealData(cfg, case)
     torch.manual_seed(seed)
-    model = PopAutoencoder(data.gene_dim, cfg["model"], method).to(device)
+    if cfg["model"].get("version") == 2:
+        from src.data.pop_v2 import training_features
+        from src.nn.pop_v2 import PopulationV2
+
+        features = training_features(data, cfg, device)
+        model = PopulationV2(data.gene_dim, cfg["model"], method, features).to(device)
+    else:
+        model = PopAutoencoder(data.gene_dim, cfg["model"], method).to(device)
     record = {
         "job": job,
         "gpu": gpu,

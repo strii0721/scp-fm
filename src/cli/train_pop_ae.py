@@ -54,7 +54,7 @@ def check_schedule(spec):
 
 
 def stop_reason(history, spec):
-    """Recompute from validation MSE alone, including when resuming or verifying a fit."""
+    """Recompute from the configured validation objective alone, including when resuming or verifying a fit."""
     reference = float("inf")
     wait = 0
     for epoch, row in enumerate(history, 1):
@@ -78,21 +78,30 @@ def stop_reason(history, spec):
     return None
 
 
-def batches(data, split, count, size, seed, device):
+def batches(data, split, count, size, seed, device, paired=False):
     """Overlap CPU sampling of one batch with GPU work. No concurrent use of the RNG."""
     rng = np.random.default_rng(seed)
     with ThreadPoolExecutor(max_workers=1) as pool:
 
         def fetch():
-            a = torch.from_numpy(data.batch(split, size, rng))
-            return a.pin_memory() if device.type == "cuda" and a.numel() > 100000 else a
+            if paired:
+                from src.data.pop_v2 import paired_batch
+
+                arrays = paired_batch(data, size, rng)
+            else:
+                arrays = (data.batch(split, size, rng),)
+            return tuple(
+                a.pin_memory() if device.type == "cuda" and a.numel() > 100000 else a
+                for a in map(torch.from_numpy, arrays)
+            )
 
         future = pool.submit(fetch)
         for i in range(count):
             x = future.result()
             if i + 1 < count:
                 future = pool.submit(fetch)
-            yield x.to(device, non_blocking=True)
+            values = tuple(v.to(device, non_blocking=True) for v in x)
+            yield values if paired else values[0]
 
 
 def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
@@ -102,6 +111,13 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     if spec["lambda_cons"] != 0:
         raise ValueError("Independent validation requires lambda_cons=0")
     steps, epochs = spec["steps_per_epoch"], spec["epochs"]
+    selection = None
+    if spec.get("selection") == "reconstruction":
+        from src.evaluation.pop_v2_monitor import Validation
+
+        if spec["monitor"]["every"] != 1 or spec["monitor"]["cells"] != cfg["cells"]:
+            raise ValueError("Each epoch requires a full-size validation score")
+        selection = Validation(data, cfg, device)
     opt = torch.optim.AdamW(
         model.parameters(),
         lr=spec["lr"],
@@ -151,7 +167,18 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         model.train()
         noise = torch.Generator(device=device).manual_seed(seed + 1000 * (epoch + 1))
         total = torch.zeros(3, device=device)
-        train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
+        if selection is not None:
+            component_sums = torch.zeros(len(model.loss_names), device=device)
+            mmd_steps = 0
+        train = batches(
+            data,
+            "train",
+            steps,
+            spec["batch_size"],
+            [seed, 0, epoch, 31],
+            device,
+            paired=selection is not None,
+        )
         for i, x in enumerate(train):
             step = epoch * steps + i + 1
             if step <= spec["warmup_steps"]:
@@ -160,8 +187,20 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
             lr = opt.param_groups[0]["lr"]
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                dec, orth = model.losses(x, noise)
-                loss = dec + spec["lambda_orth"] * orth
+                if selection is not None:
+                    model.encoder.dense = step <= spec["warmup_steps"]
+                    loss_spec = spec["loss"]
+                    joint = (
+                        epoch + 1 >= loss_spec["mmd_start_epoch"]
+                        and step % loss_spec["mmd_every"] == 0
+                    )
+                    loss, components = model.paired_losses(x, noise, loss_spec, joint)
+                    component_sums.add_(components)
+                    mmd_steps += int(joint)
+                    dec, orth = loss, loss.new_zeros(())
+                else:
+                    dec, orth = model.losses(x, noise)
+                    loss = dec + spec["lambda_orth"] * orth
             loss.backward()
             grad = torch.nn.utils.clip_grad_norm_(model.parameters(), spec["grad_clip"])
             opt.step()
@@ -171,14 +210,20 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
 
         # Fixed validation batches, times and noise across epochs and methods.
         model.eval()
-        val = torch.zeros((), device=device)
-        val_n = spec["validation_batches"]
-        noise = torch.Generator(device=device).manual_seed(seed + 701)
-        with torch.inference_mode():
-            for x in batches(data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device):
-                val += model.losses(x, noise)[0]
         train_dec, orth_mean, grad_norm = (total / steps).tolist()
-        val = float(val / val_n)
+        if selection is not None:
+            measurements = selection(model)
+            val = max(measurements["generated_input_sw2"], measurements["generated_holdout_sw2"])
+        else:
+            val = torch.zeros((), device=device)
+            val_n = spec["validation_batches"]
+            noise = torch.Generator(device=device).manual_seed(seed + 701)
+            with torch.inference_mode():
+                for x in batches(
+                    data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device
+                ):
+                    val += model.losses(x, noise)[0]
+            val = float(val / val_n)
         if not np.isfinite([train_dec, orth_mean, grad_norm, val]).all():
             raise FloatingPointError(f"Invalid training statistics at epoch {epoch + 1}")
         row = {
@@ -200,7 +245,19 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         )
         reason = stop_reason(history, spec)
         row["stop_reason"] = reason
-        if (epoch + 1) % spec["monitor"]["every"] == 0 or reason:
+        if selection is not None:
+            row.pop("orthogonal")
+            raw = component_sums.tolist()
+            row["components"] = {
+                k: v / (max(mmd_steps, 1) if k == "mmd" else steps)
+                for k, v in zip(model.loss_names, raw, strict=True)
+            }
+            row["mmd_steps"] = mmd_steps
+            row["monitor"] = measurements
+            if not np.isfinite(raw).all():
+                raise FloatingPointError("Invalid training loss")
+            print(f"epoch={epoch + 1} validation monitor={measurements}", flush=True)
+        elif (epoch + 1) % spec["monitor"]["every"] == 0 or reason:
             row["monitor"] = monitor(model, data, spec["monitor"], device)
             print(f"epoch={epoch + 1} validation monitor={row['monitor']}", flush=True)
         if val < best_val:
@@ -236,6 +293,17 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     atomic_torch_save(best_state, best)
     model.load_state_dict(best_state)
     best_row = min(history, key=lambda row: row["validation"])
-    best_monitor = monitor(model, data, spec["monitor"], device)
+    best_monitor = (
+        selection(model, calibrate=False)
+        if selection is not None
+        else monitor(model, data, spec["monitor"], device)
+    )
+    if selection is not None and not math.isclose(
+        max(best_monitor["generated_input_sw2"], best_monitor["generated_holdout_sw2"]),
+        best_row["validation"],
+        rel_tol=1e-4,
+        abs_tol=1e-6,
+    ):
+        raise ValueError("Restored checkpoint does not reproduce its validation distance")
     print(f"best_epoch={best_row['epoch']} validation monitor={best_monitor}", flush=True)
     return best_row, best_monitor
