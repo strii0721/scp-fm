@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
-import hashlib
 import itertools
 import json
 import os
@@ -16,6 +15,7 @@ import time
 import traceback
 from pathlib import Path
 
+from src.cli.preprocess import code_id, digest, prepare, read_manifest
 from src.utils.config import load_config, save_effective_config
 
 
@@ -25,19 +25,18 @@ def parse_args():
     p.add_argument("--gpus", help="comma-separated physical GPU indices")
     p.add_argument(
         "--case",
-        choices=["state", "correlation", "shape", "variance", "A", "B1", "B2", "B3", "B4", "B5"],
+        choices=["A", "B1", "B2", "B3", "B4", "B5"],
     )
     p.add_argument("--fold", type=int, choices=range(1, 6))
     p.add_argument("--seed", type=int)
-    p.add_argument("--method", choices=["pop", "nonlinear", "raw"])
-    p.add_argument("--smoke", action="store_true")
+    p.add_argument("--method", choices=["pop", "raw"])
     p.add_argument("--resume", action="store_true", help="resume matching configurations only")
     p.add_argument(
         "--prepare", action="store_true", help="build real data cache and train-only statistics"
     )
     p.add_argument("--report", action="store_true", help="summarize a complete set of runs")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("--cache", type=Path, help="node-local cache for EXP_002")
+    p.add_argument("--cache", type=Path, help="node-local cache for the Pop-FM expression matrices")
     p.add_argument("--list", action="store_true")
     args = p.parse_args()
     if args.case and args.fold:
@@ -49,22 +48,19 @@ def parse_args():
 
 def config(args):
     cfg = load_config(args.config)
-    cfg["smoke"] = args.smoke
     if args.cache:
         cfg["preprocess"]["output_root"] = str(args.cache)
     cfg["runtime"]["resume"] = args.resume
-    if "source" in cfg or cfg["runtime"]["exp_name"] in {"exp_003", "exp_004"}:
-        from src.cli.eval_frozen_pop import validate_config
-
-        if args.smoke or args.prepare:
-            raise ValueError("Frozen evaluations have no preprocessing, training or smoke mode")
-        validate_config(cfg)
-        return cfg
-    smoke = cfg.pop("smoke_overrides")
-    if args.smoke:
-        cfg["train"].update(smoke["train"])
-        cfg["evaluation"].update(smoke["evaluation"])
-        cfg["seeds"] = cfg["seeds"][:1]
+    ev = cfg["evaluation"]
+    spec = {"exp_001": ("latent", ["pop"]), "exp_002": ("reconstruction", ["pop", "raw"])}
+    if spec.get(cfg["runtime"]["exp_name"]) != (ev["task"], cfg["methods"]):
+        raise ValueError("Unexpected task or method list")
+    if min(ev["repeats"], ev["bootstrap"], ev["batch_size"]) < 1:
+        raise ValueError("Positive evaluation sizes required")
+    if ev["task"] == "latent":
+        sizes = ev["sizes"]
+        if not sizes or sizes != sorted(set(sizes)) or sizes[0] < 1 or sizes[-1] != cfg["cells"]:
+            raise ValueError("Sample sizes must increase up to the training population size")
     return cfg
 
 
@@ -84,8 +80,7 @@ def tasks(cfg, args):
 
 def paths(cfg):
     r = cfg["runtime"]
-    tag = "smoke" if cfg["smoke"] else "runs"
-    return tuple(Path(r[k]) / r["exp_name"] / tag for k in ("output_root", "log_root"))
+    return tuple(Path(r[k]) / r["exp_name"] / "runs" for k in ("output_root", "log_root"))
 
 
 def job_id(job):
@@ -97,31 +92,27 @@ def identity(cfg, job):
     stable = {k: v for k, v in cfg.items() if k not in ("runtime", "gpus")}
     if "preprocess" in stable:
         stable["preprocess"] = {k: v for k, v in stable["preprocess"].items() if k != "output_root"}
-    return hashlib.sha256(json.dumps((stable, job), sort_keys=True).encode()).hexdigest()
+    scorer = "pop_latent" if cfg["evaluation"]["task"] == "latent" else "pop_fm_eval"
+    evaluation_code = code_id(f"evaluation/{scorer}.py", "data/pop_dataset.py")
+    return digest((stable, job, evaluation_code))
 
 
-def train_one(cfg, job, dest, revision, fingerprint, gpu):
+def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
     import torch
 
-    from src.cli.train_pop_ae import fit
+    from src.cli.pop_checkpoint import checkpoint
+    from src.data.pop_dataset import RealData
     from src.nn.pop_autoencoder import PopAutoencoder
+    from src.preprocess.pop_fm_preprocess import checksum
     from src.utils.io import atomic_json_save
 
     case, seed, method = job
-    device = torch.device("cuda:0")
-    gpu_name = torch.cuda.get_device_name(device)
-    torch.cuda.reset_peak_memory_stats(device)
-    torch.manual_seed(seed + 1000000 * int(cfg["smoke"]))
-    if cfg["runtime"]["exp_name"] == "exp_001":
-        from src.data.simulation import Simulation
-        from src.evaluation.simulation import evaluate
-
-        data = Simulation(cfg, case)
-    else:
-        from src.data.pop_dataset import RealData
-        from src.evaluation.pop_fm_eval import evaluate
-
-        data = RealData(cfg, case)
+    device = torch.device(device)
+    gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else None
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    data = RealData(cfg, case)
+    torch.manual_seed(seed)
     model = PopAutoencoder(data.gene_dim, cfg["model"], method).to(device)
     record = {
         "job": job,
@@ -134,30 +125,35 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu):
         "torch": str(torch.__version__),
         "encoder_parameters": sum(p.numel() for p in model.encoder.parameters()),
         "decoder_parameters": sum(p.numel() for p in model.decoder.parameters()),
-        "data_id": getattr(data, "data_id", "simulation"),
+        "data_id": data.data_id,
     }
     print(record, flush=True)
     save_effective_config(cfg, dest / "config.yaml")
     atomic_json_save(record, dest / "started.json")
-    best = fit(model, data, cfg, seed, dest, device, fingerprint)
-    metric = evaluate(model, data, cfg, seed, dest, device)
+    source = checkpoint(model, data, cfg, job, dest, device, revision)
+    if cfg["evaluation"]["task"] == "latent":
+        from src.evaluation.pop_latent import evaluate
+
+        evaluate(model.encoder, data, cfg, dest, device)
+    else:
+        from src.evaluation.pop_fm_eval import evaluate
+
+        evaluate(model, data, cfg, seed, dest, device)
     record.update(
-        best=best,
-        metric=metric,
+        fit=source,
+        files={name: checksum(dest / name) for name in ("draws.npz", "scores.json")},
         ended=time.time(),
-        peak_mib=torch.cuda.max_memory_allocated(device) / 2**20,
+        peak_mib=torch.cuda.max_memory_allocated(device) / 2**20 if gpu_name else None,
     )
     atomic_json_save(record, dest / "done.json")
-    (dest / "resume.pt").unlink(missing_ok=True)
-    print(f"Finished {job}: {metric}", flush=True)
+    print(f"Finished {job}", flush=True)
 
 
 def work(cfg, jobs):
+    from src.cli.eval_pop_fm import verify_job
+
     output, logs = paths(cfg)
-    if "source" in cfg:
-        from src.cli.eval_frozen_pop import evaluate_one as execute
-    else:
-        execute = train_one
+    data_id = read_manifest(output.parent / "data")["data_id"]
     gpu = os.environ["CUDA_VISIBLE_DEVICES"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     for job in jobs:
@@ -175,8 +171,7 @@ def work(cfg, jobs):
             done = dest / "done.json"
             previous = dest / "started.json"
             if done.exists():
-                if json.loads(done.read_text())["fingerprint"] != fp:
-                    raise ValueError(f"Conflicting completed job {name}")
+                verify_job(cfg, dest, job, data_id)
                 continue
             if previous.exists() and (
                 not cfg["runtime"]["resume"]
@@ -190,7 +185,7 @@ def work(cfg, jobs):
                 contextlib.redirect_stderr(stream),
             ):
                 try:
-                    execute(cfg, job, dest, revision, fp, gpu)
+                    train_one(cfg, job, dest, revision, fp, gpu)
                 except BaseException:
                     traceback.print_exc()
                     raise
@@ -198,17 +193,12 @@ def work(cfg, jobs):
 
 
 def main():
+    os.umask(0o077)
     args = parse_args()
     cfg = config(args)
     if args.prepare:
-        from src.cli.preprocess import prepare
-
         return prepare(cfg)
     if args.report:
-        if "source" in cfg:
-            from src.cli.eval_frozen_pop import report
-
-            return report(cfg, paths(cfg)[0])
         from src.cli.eval_pop_fm import summarize
 
         return summarize(cfg, paths(cfg)[0])
@@ -221,6 +211,7 @@ def main():
     gpus = (args.gpus or "").split(",")
     if not all(g.isdigit() for g in gpus) or len(set(gpus)) != len(gpus):
         raise ValueError("Specify distinct GPU indices via --gpus 0,1")
+    prepare(cfg)
     procs = []
     for gpu in gpus[: len(jobs)]:
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpu, CUDA_DEVICE_ORDER="PCI_BUS_ID")

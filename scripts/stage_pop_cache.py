@@ -14,8 +14,6 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import yaml
-
 
 def verified(path, digest):
     if not path.is_file():
@@ -58,43 +56,26 @@ def stage_one(row, archive, local, pack):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("direction", choices=["pack", "unpack"])
+    parser.add_argument("--experiment", required=True, choices=("exp_001", "exp_002"))
     parser.add_argument("--cache", required=True, type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    root = Path("outputs/exp_002/data")
-    index = root / "cache_index.json"
-    # Once every matrix has its own checksum, staging and per-fold PCA can overlap.
-    # Training still requires the complete split manifest and rechecks every hash.
-    if args.direction == "pack":
-        spec = yaml.safe_load((root / "config.yaml").read_text())["preprocess"]
-        rows = []
-        for item in spec["datasets"]:
-            stamp = json.loads((args.cache / (item["name"] + ".json")).read_text())
-            if stamp["identity"]["name"] != item["name"]:
-                raise ValueError("Mismatched expression metadata")
-            rows.append({"name": item["name"], "sha256": stamp["sha256"]})
-    else:
-        rows = json.loads(index.read_text())
-    if (root / "manifest.json").exists():
-        datasets = json.loads((root / "manifest.json").read_text())["datasets"]
-        if rows != [{"name": d["name"], "sha256": d["sha256"]} for d in datasets]:
-            raise ValueError("Matrix index disagrees with the training manifest")
+    root = Path("outputs") / args.experiment / "data"
+    datasets = json.loads((root / "manifest.json").read_text())["datasets"]
+    rows = [{"name": d["name"], "sha256": d["sha256"]} for d in datasets]
     key = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
-    archive = Path.home() / ".cache" / "scp-fm" / "exp_002" / key
+    archive = Path.home() / ".cache" / "scp-fm" / "pop_fm" / key
     for path in (archive, args.cache):
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not path.is_dir() or path.stat().st_uid != os.getuid():
             raise ValueError(f"Expected user-owned cache: {path}")
     with ThreadPoolExecutor(max_workers=3) as pool:
         jobs = [
-            pool.submit(stage_one, row, archive, args.cache, args.direction == "pack") for row in rows
+            pool.submit(stage_one, row, archive, args.cache, args.direction == "pack")
+            for row in rows
         ]
         for job in jobs:
             job.result()
-    if args.direction == "pack":
-        temp = index.with_suffix(".tmp")
-        temp.write_text(json.dumps(rows, indent=2))
-        temp.replace(index)
 
 
 if __name__ == "__main__":

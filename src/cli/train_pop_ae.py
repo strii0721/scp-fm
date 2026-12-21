@@ -62,7 +62,10 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         raise ValueError("Independent validation requires lambda_cons=0")
     steps, epochs = spec["steps_per_epoch"], spec["epochs"]
     opt = torch.optim.AdamW(
-        model.parameters(), lr=spec["lr"], weight_decay=spec["weight_decay"], fused=device.type == "cuda"
+        model.parameters(),
+        lr=spec["lr"],
+        weight_decay=spec["weight_decay"],
+        fused=device.type == "cuda",
     )
     amp = spec["bf16"] and device.type == "cuda" and torch.cuda.is_bf16_supported()
     history = []
@@ -82,14 +85,15 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         # No optimizer state from which to resume; start afresh from the same seed.
         print("No matching optimization state, restarting from epoch one.", flush=True)
 
-    seed_offset = int(cfg["smoke"]) * 1000000
-    print(f"epochs={epochs} steps={steps} batch={spec['batch_size']} bf16={amp} start={len(history) + 1}")
+    print(
+        f"epochs={epochs} steps={steps} batch={spec['batch_size']} bf16={amp} start={len(history) + 1}"
+    )
     for epoch in range(len(history), epochs):
         start = time.monotonic()
         model.train()
-        noise = torch.Generator(device=device).manual_seed(seed + seed_offset + 1000 * (epoch + 1))
+        noise = torch.Generator(device=device).manual_seed(seed + 1000 * (epoch + 1))
         total = torch.zeros(3, device=device)
-        train = batches(data, "train", steps, spec["batch_size"], [seed, seed_offset, epoch, 31], device)
+        train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
         for i, x in enumerate(train):
             lr = learning_rate(epoch * steps + i, epochs * steps, spec)
             for group in opt.param_groups:
@@ -109,11 +113,9 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         model.eval()
         val = torch.zeros((), device=device)
         val_n = spec["validation_batches"]
-        noise = torch.Generator(device=device).manual_seed(seed + seed_offset + 701)
+        noise = torch.Generator(device=device).manual_seed(seed + 701)
         with torch.inference_mode():
-            for x in batches(
-                data, "validation", val_n, spec["batch_size"], [seed, seed_offset, 74], device
-            ):
+            for x in batches(data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device):
                 val += model.losses(x, noise)[0]
         train_dec, orth_mean, grad_norm = (total / steps).tolist()
         val = float(val / val_n)

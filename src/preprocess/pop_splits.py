@@ -1,4 +1,4 @@
-"""Deterministic cell-level and target-level partitions for EXP_002."""
+"""Deterministic cell-level and target-level partitions for Pop-FM."""
 
 from __future__ import annotations
 

@@ -1,142 +1,170 @@
-"""Check evaluation against direct calculations, including constant genes and unequal lines."""
+"""Check §4.3 reconstruction scores, paired sampling, and target-level inference."""
 
-from __future__ import annotations
+import csv
+import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
 
-from src.data.pop_dataset import CellLine, RealData, sample_rows
+from src.cli.run_pop_fm_val import job_id
+from src.evaluation import pop_fm_eval as reconstruction
 from src.evaluation.pop_fm_eval import (
+    ERRORS,
     compare,
     evaluate,
     features,
-    group_average,
-    paired_bootstrap,
+    paired_intervals,
     real_report,
+    sw2_decision,
 )
-from src.nn.pop_autoencoder import PopAutoencoder
+from src.evaluation.pop_stats import group_average, target_bootstrap
 
 
-def test_comparison_matches_direct_sw_and_pearson():
-    u = np.array([[[0, 1, 0], [2, 1, 2], [4, 1, 0], [6, 1, 3]]], dtype="f")
-    v = np.array([[[0, 1, 9], [1, 3, 9], [2, 5, 9], [3, 7, 9]]], dtype="f")
-    stats = {
-        "selected": [0, 1, 2],
+def identity_stats():
+    return {
+        "selected": np.arange(3),
         "mean": np.array([1, 1, 2]),
         "components": np.eye(3),
         "directions": np.eye(3),
     }
+
+
+def test_five_metrics_match_direct_calculations():
+    u = np.array([[[0, 1, 0], [2, 1, 2], [4, 1, 0], [6, 1, 3]]], dtype="f")
+    v = np.array([[[0, 1, 9], [1, 3, 9], [2, 5, 9], [3, 7, 9]]], dtype="f")
+    stats = identity_stats()
     a, b = features(u, stats), features(v, stats)
     actual = compare(a, b)
-    expect = np.sqrt(((np.sort(u, axis=1) - np.sort(v, axis=1)) ** 2).mean())
-    np.testing.assert_allclose(actual["sw2"], expect)
+    assert set(actual) == {"sw2", *ERRORS}
+    diff = np.sort(u, axis=1) - np.sort(v, axis=1)
+    np.testing.assert_allclose(actual["sw2"], np.sqrt(np.mean(diff**2)))
+    np.testing.assert_allclose(
+        actual["centered_sw2"], np.sqrt(np.mean((diff - diff.mean(axis=1, keepdims=True)) ** 2))
+    )
+    # In the reference only genes 0, 1 vary. Their correlation is 1 vs 0 in U.
     np.testing.assert_allclose(actual["corr_rmse"], 1.0)
-    np.testing.assert_allclose(actual["constant_fraction"], 1 / 3)
-    np.testing.assert_allclose(actual["zero_mae"], np.mean(abs((u == 0).mean(1) - (v == 0).mean(1))))
-    np.testing.assert_allclose(actual["variance_mae"], np.mean(abs(u.var(1, ddof=1) - v.var(1, ddof=1))))
+    np.testing.assert_allclose(
+        actual["zero_mae"], np.mean(abs((u == 0).mean(1) - (v == 0).mean(1)))
+    )
+    np.testing.assert_allclose(
+        actual["variance_mae"], np.mean(abs(u.var(1, ddof=1) - v.var(1, ddof=1)))
+    )
     np.testing.assert_allclose(compare(features(u + 3, stats), a)["centered_sw2"], 0, atol=1e-8)
     assert np.isnan(compare(a, features(v * 0, stats))["corr_rmse"]).all()
-    assert compare(a, features(u[:, ::-1], stats))["sw2"][0] == 0
 
 
-def test_target_bootstrap_equal_weight_across_lines():
-    rows = []
-    for target, line, delta in [("shared", "a", 2), ("other", "a", 4), ("shared", "b", 1)]:
-        for method, score in [("pop", 5 + delta), ("nonlinear", 5)]:
-            rows.append(
-                {
-                    "split": "B",
-                    "line": line,
-                    "condition": target,
-                    "control": False,
-                    "method": method,
-                    "comparison": "generated_holdout",
-                    "sw2": score,
-                }
-            )
-    out = paired_bootstrap(rows, 2000, 42)
-    assert out["n_conditions"] == 3 and out["n_targets"] == 2
-    assert out["sw2_pop_minus_nonlinear"] == 2
-    assert set(out["bootstrap"]) == {1.5, 2.0}
-    assert out["resampled_empty_lines"] > 0
-    assert group_average(rows, ["line"], ["sw2"])[0]["sw2"] == 6.5
+def test_shared_target_resampled_as_a_unit_with_equal_line_weight():
+    rows = [
+        {"condition": "shared", "line": "a", "d": 2},
+        {"condition": "other", "line": "a", "d": 4},
+        {"condition": "shared", "line": "b", "d": 1},
+    ]
+    result = target_bootstrap(rows, "d", ["a", "b"], 2000, 42)
+    assert result["n_conditions"] == 3 and result["n_targets"] == 2
+    assert result["estimate"] == 2
+    assert set(result["bootstrap"]) == {1.5, 2.0}
+    assert result["resampled_empty_lines"] > 0
+    with pytest.raises(ValueError, match="Duplicate"):
+        target_bootstrap(rows + [rows[0]], "d", ["a", "b"], 10, 42)
+    with pytest.raises(ValueError, match="Missing"):
+        target_bootstrap(rows[:-1], "d", ["a", "b"], 10, 42)
+    assert group_average([{"d": 1}, {"d": None}], [], ["d"]) == [{"d": 1}]
+    assert group_average([{"d": None}], [], ["d"]) == [{"d": None}]
 
 
-def test_full_pairing_and_splits(tmp_path):
-    rng = np.random.default_rng(25)
-    line = CellLine.__new__(CellLine)
-    line.name = "example"
-    line.x = rng.normal(size=(100, 8)).astype("f")
-    line.control = "ctrl"
-    line.stats_path = tmp_path / "stats.npz"
-    np.savez(
-        line.stats_path,
-        selected=np.arange(4),
-        components=np.eye(8)[:3],
-        mean=np.zeros(8),
-        directions=np.eye(3),
+def test_individual_intervals_and_joint_distance_decision():
+    condition = {"condition": "target", "line": "line"}
+    for metric, d in zip(ERRORS, [-1, 2, 0, None]):
+        valid = d is not None
+        condition["pop_" + metric] = 2 + d if valid else None
+        condition["raw_" + metric] = 2 if valid else None
+        condition["delta_" + metric] = d
+    paired, samples = paired_intervals([condition], ["line"], {"bootstrap": 20, "seed": 42})
+    assert paired["centered_sw2"]["estimate"] == -1
+    assert paired["centered_sw2"]["conclusion"] == "pop"
+    assert paired["variance_mae"]["conclusion"] == "pseudobulk"
+    assert paired["zero_mae"]["conclusion"] == "inconclusive"
+    assert paired["corr_rmse"]["conclusion"] == "not_estimable"
+    assert "corr_rmse" not in samples
+    values = {"generated_input_sw2": 2, "generated_holdout_sw2": 1, "observed_sw2": 1}
+    result = sw2_decision(values)
+    assert not result["input_ok"] and result["holdout_ok"] and not result["both_ok"]
+    assert sw2_decision(dict(values, generated_input_sw2=1))["both_ok"]
+
+
+class Decoder(torch.nn.Module):
+    """Record the only arguments seen by a decoder and return its input as a control."""
+
+    def __init__(self):
+        super().__init__()
+        self.noise = []
+
+    def reconstruct_from_population(self, x, n, steps, method, noise):
+        assert steps == 30 and method == "heun" and n == 4
+        assert torch.max(x) < 4  # No holdout cell ever enters the decoder.
+        self.noise.append(noise.clone())
+        return x
+
+
+def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
+    # The first holdout draw has no variable gene pair, the second has three.
+    x = np.repeat(np.arange(4, dtype="f")[:, None], 3, axis=1)
+    line = SimpleNamespace(
+        name="example",
+        control="ctrl",
+        stats_path=tmp_path / "stats.npz",
+        x=np.concatenate([x, x * 0 + 4, x + 4]),
     )
-    line.valid = {"val": np.arange(20, 23)}
-    line.validation = list(line.valid.values())
-    line.test = {"target": (np.arange(23, 50), np.arange(50, 100))}
-    line.train = [np.arange(0, 10), np.arange(10, 20)]
-    data = RealData.__new__(RealData)
-    data.lines, data.cells, data.case_index, data.case = [line], 8, 1, "B1"
-    data.gene_dim = 8
-    with pytest.raises(ValueError):
-        sample_rows(line.valid["val"], 8, rng, allow_replacement=False)
-    batches = data.batch("validation", 3, rng)
-    assert batches.shape == (3, 8, 8)
-    assert len(np.unique(batches.reshape(-1, 8), axis=0)) <= 3
-    x, y, background = line.evaluation_indices("target", 8, 20, rng, False)
-    assert not np.intersect1d(x, y).size
-    assert all(np.unique(draw).size == 8 for draw in np.concatenate([x, y]))
-    assert background.max() < 20
+    np.savez(line.stats_path, **identity_stats())
+    data = SimpleNamespace(cells=4, case="B1", case_index=1)
+    ids = np.array([[[0, 1, 2, 3]] * 2, [[4, 5, 6, 7], [8, 9, 10, 11]]])
+    monkeypatch.setattr(
+        reconstruction, "sampling_plan", lambda *_: [(line, "target", "sample", ids)]
+    )
     cfg = {
         "evaluation": {
-            "repeats": 4,
-            "ode_steps": 2,
+            "repeats": 2,
+            "ode_steps": 30,
             "ode_method": "heun",
             "seed": 21,
             "bootstrap": 40,
-            "batch_size": 3,
+            "batch_size": 1,
         },
-        "methods": ["pop", "nonlinear", "raw"],
-        "cells": 8,
-        "seeds": [17],
+        "methods": ["pop", "raw"],
+        "cells": 4,
+        "seeds": [17, 43],
         "cases": ["B1"],
-        "smoke": True,
     }
-    from src.cli.run_pop_fm_val import job_id
-
+    manifest = {"datasets": [{"name": line.name, "reports": {"B1": {"candidates": ["target"]}}}]}
     root = tmp_path / "jobs"
-    for method in cfg["methods"]:
-        m = PopAutoencoder(
-            8,
-            {
-                "num_centers": 2,
-                "latent_dim": 8,
-                "enc_hidden_dim": 8,
-                "dec_model_dim": 8,
-                "dec_heads": 2,
-                "dec_layers": 1,
-                "dec_param_mode": "v_skip",
-            },
-            method,
-        )
-        dest = root / job_id(("B1", 17, method))
-        dest.mkdir(parents=True)
-        assert evaluate(m, data, cfg, 17, dest, torch.device("cpu")) > 0
-    real_report(cfg, root, tmp_path)
-    import json
-
+    for seed in cfg["seeds"]:
+        noise = []
+        for method in cfg["methods"]:
+            model = Decoder()
+            dest = root / job_id(("B1", seed, method))
+            dest.mkdir(parents=True)
+            evaluate(model, data, cfg, seed, dest, torch.device("cpu"))
+            noise.append(torch.cat(model.noise))
+            with np.load(dest / "draws.npz") as draws:
+                np.testing.assert_array_equal(draws["sample"], ids)
+        assert torch.equal(*noise)
+    real_report(cfg, root, tmp_path, manifest=manifest)
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["records"] == 4 * 4 * 3
-    assert summary["primary"]["n_targets"] == 1
+    assert summary["records"] == 4
+    assert summary["sw2"]["both_ok"]
+    assert summary["sw2"]["generated_input_sw2"] == 0
+    assert summary["skipped_corr_rounds"] == 1  # No double count over methods or seeds.
+    assert summary["paired"]["corr_rmse"]["ci"] == [0, 0]
+    assert set(summary["paired"]) == set(ERRORS)
+    with (tmp_path / "conditions.csv").open() as file:
+        (row,) = csv.DictReader(file)
+    assert float(row["delta_corr_rmse"]) == 0
+    assert row["pop_variance_mae"] == row["raw_variance_mae"]
     path = dest / "scores.json"
     scores = json.loads(path.read_text())
-    scores[0]["paired_hash"] = "altered"
+    scores[0]["noise_hash"] = "altered"
     path.write_text(json.dumps(scores))
     with pytest.raises(ValueError, match="Unpaired"):
-        real_report(cfg, root, tmp_path)
+        real_report(cfg, root, tmp_path, manifest=manifest)

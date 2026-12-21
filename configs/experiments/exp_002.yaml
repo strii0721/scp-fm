@@ -1,18 +1,9 @@
-_base_:
-  - ../preprocess/pop_fm_shared6836.yaml
-  - ../base/pop_validation.yaml
+_base_: ../base/pop_validation.yaml
 runtime:
   exp_name: exp_002
-methods: [pop, nonlinear, raw]
-cases: [A, B1, B2, B3, B4, B5]
-train:
-  epochs: 50
-  steps_per_epoch: 250
-  validation_batches: 12
+methods: [pop, raw]
 evaluation:
+  task: reconstruction
   repeats: 20
-  components: 50
-  directions: 256
-  genes: 200
   ode_steps: 30
   ode_method: heun

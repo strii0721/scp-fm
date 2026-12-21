@@ -1,14 +1,21 @@
-"""Aggregate complete, matched Pop-FM jobs. Never silently drop a failed seed."""
+"""Verify a complete experiment and summarize it without external runs or a GPU."""
+
+from __future__ import annotations
 
 import csv
 import itertools
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
+from src.cli.pop_checkpoint import training_key, verify_fit
+from src.cli.preprocess import data_settings, digest, read_manifest
 from src.cli.run_pop_fm_val import identity, job_id
-from src.evaluation.simulation import interval, ratio
+from src.data.pop_dataset import sampling_plan
+from src.preprocess.pop_fm_preprocess import checksum
+from src.preprocess.pop_splits import EVAL, POOL
 from src.utils.io import atomic_json_save
 
 
@@ -20,67 +27,66 @@ def write_csv(path: Path, rows: list[dict]):
         writer.writerows(rows)
 
 
-def simulation_report(cfg, root, dest):
-    rows, paired = [], []
-    for case, seed in itertools.product(cfg["cases"], cfg["seeds"]):
-        paths = {m: root / job_id((case, seed, m)) for m in cfg["methods"]}
-        arrays = {}
-        for method, path in paths.items():
-            report = json.loads((path / "scores.json").read_text())
-            with np.load(path / "rounds.npz") as archive:
-                arrays[method] = dict(archive)
-            for scenario in ("test", "null"):
-                for item in ["model", "raw"] if method == "pop" else ["model"]:
-                    rows.append(
-                        dict(
-                            case=case,
-                            seed=seed,
-                            scenario=scenario,
-                            method=method if item == "model" else "raw",
-                            fixed_distance=report.get("fixed", {}).get(item),
-                            **report[f"{scenario}_{item}"],
-                        )
-                    )
-        for scenario in ("test", "null"):
-            key = scenario + "_raw"
-            np.testing.assert_array_equal(arrays["pop"][key], arrays["nonlinear"][key])
-            a, b = [arrays[m][scenario + "_model"] for m in ("pop", "nonlinear")]
-            n = cfg["evaluation"]["repeats"]
-            assert a.shape == b.shape == (n, 2)
-            rng = np.random.default_rng([cfg["evaluation"]["seed"], seed, int(cfg["smoke"]), 91])
-            idx = rng.integers(n, size=(cfg["evaluation"]["bootstrap"], n))
-            diff = float(ratio(a) - ratio(b))
-            paired.append(
-                {
-                    "case": case,
-                    "seed": seed,
-                    "scenario": scenario,
-                    "R_pop_minus_nonlinear": diff if np.isfinite(diff) else None,
-                    "ci": interval(ratio(a[idx]) - ratio(b[idx])),
-                }
-            )
-    write_csv(dest / "metrics.csv", rows)
-    write_csv(dest / "paired.csv", paired)
-    atomic_json_save({"scores": rows, "paired": paired}, dest / "summary.json")
+def expected_draws(cfg, directory, manifest, case):
+    """Rebuild the test pools from saved indices, without opening expression matrices."""
+    idx = manifest["cases"].index(case)
+    lines = []
+    for row in manifest["datasets"]:
+        path = directory / row["name"] / "rows.npz"
+        if checksum(path) != row["row_hash"]:
+            raise ValueError(f"Changed source indices: {path}")
+        with np.load(path) as saved:
+            labels, split = saved["labels"], saved["splits"][idx]
+        test = {}
+        for target in row["reports"][case]["candidates"]:
+            ids = np.flatnonzero(labels == target)
+            test[target] = (ids[split[ids] == POOL], ids[split[ids] == EVAL])
+        lines.append(SimpleNamespace(test=test))
+    data = SimpleNamespace(lines=lines, case_index=idx)
+    return {k: ids for _, _, k, ids in sampling_plan(data, cfg)}
 
 
-def summarize(cfg, root):
-    dest = root.parent / ("smoke_summary" if cfg["smoke"] else "summary")
-    dest.mkdir(exist_ok=True, parents=True)
+def verify_job(cfg, path, job, data_id):
+    record = json.loads((path / "done.json").read_text())
+    if (
+        tuple(record["job"]) != job
+        or record["fingerprint"] != identity(cfg, job)
+        or record["data_id"] != data_id
+        or record["fit"] != verify_fit(path, cfg["train"], training_key(cfg, job, data_id))
+    ):
+        raise ValueError(f"Stale task or model in {path}")
+    for name in ("draws.npz", "scores.json"):
+        if checksum(path / name) != record["files"][name]:
+            raise ValueError(f"File changed: {path / name}")
+    return record
+
+
+def summarize(cfg, root, dest=None):
+    directory = root.parent / "data"
+    manifest = read_manifest(directory)
+    if (directory / "settings.sha256").read_text() != digest(data_settings(cfg)):
+        raise ValueError("Preprocessing settings have changed")
     records = []
-    for job in itertools.product(cfg["cases"], cfg["seeds"], cfg["methods"]):
-        path = root / job_id(job) / "done.json"
-        record = json.loads(path.read_text())
-        if record["fingerprint"] != identity(cfg, job):
-            raise ValueError(f"Config mismatch for {path}")
-        records.append(record)
-    if len({r["data_id"] for r in records}) != 1:
-        raise ValueError("Different preprocessing versions")
-    atomic_json_save(records, dest / "training.json")
-    if cfg["runtime"]["exp_name"] == "exp_001":
-        simulation_report(cfg, root, dest)
+    for case in cfg["cases"]:
+        expected = expected_draws(cfg, directory, manifest, case)
+        for seed, method in itertools.product(cfg["seeds"], cfg["methods"]):
+            job = case, seed, method
+            path = root / job_id(job)
+            records.append(verify_job(cfg, path, job, manifest["data_id"]))
+            with np.load(path / "draws.npz") as saved:
+                if set(saved.files) != set(expected) or any(
+                    not np.array_equal(saved[key], ids) for key, ids in expected.items()
+                ):
+                    raise ValueError(f"Inconsistent evaluation draws in {path}")
+    dest = dest or root.parent / "summary"
+    dest.mkdir(exist_ok=True, parents=True)
+    if cfg["evaluation"]["task"] == "latent":
+        from src.evaluation.latent_report import latent_report
+
+        latent_report(cfg, root, dest, manifest)
     else:
         from src.evaluation.pop_fm_eval import real_report
 
-        real_report(cfg, root, dest)
-    print(f"Aggregated {len(records)} runs in {dest}")
+        real_report(cfg, root, dest, manifest=manifest)
+    atomic_json_save(records, dest / "training.json")
+    print(f"Verified and aggregated {len(records)} runs in {dest}")

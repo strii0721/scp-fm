@@ -1,4 +1,4 @@
-"""EXP_002: train from memory-mapped cells, read test pools only for final scoring."""
+"""Pop-FM: train from memory-mapped cells, read test pools only for final scoring."""
 
 from __future__ import annotations
 
@@ -66,25 +66,6 @@ class CellLine:
         assert len(self.validation) == audit["validation_conditions"] > 0
         assert set(self.test) == set(audit["candidates"])
 
-    def background_indices(self, n, rng):
-        choices = rng.integers(len(self.train), size=n)
-        return [self.train[i][rng.integers(len(self.train[i]))] for i in choices]
-
-    def evaluation_indices(self, target, n, repeats, rng, smoke):
-        """Return input, reference and background indices. Short runs use validation rows only."""
-        if smoke:
-            pool = evaluation = self.valid[target]
-        else:
-            pool, evaluation = self.test[target]
-            if np.intersect1d(pool, evaluation).size:
-                raise ValueError("Evaluation pools overlap")
-        inputs, references, background = [], [], []
-        for _ in range(repeats):
-            inputs.append(sample_rows(pool, n, rng, allow_replacement=smoke))
-            references.append(sample_rows(evaluation, n, rng, allow_replacement=smoke))
-            background.append(self.background_indices(n, rng))
-        return np.asarray([inputs, references, background])
-
 
 class RealData:
     def __init__(self, cfg, case):
@@ -113,3 +94,28 @@ class RealData:
             ids = sample_rows(pool, self.cells, rng, allow_replacement=True)
             np.take(line.x, ids, axis=0, out=out, mode="clip")
         return result
+
+
+def sample_pair(pools, n, repeats, stream):
+    """Separate random streams keep both pools' prefixes stable across repeat counts."""
+    left, right = pools
+    if any(len(np.unique(p)) != len(p) or len(p) < n for p in pools):
+        raise ValueError("Need enough unique cells in each held-out pool")
+    if np.intersect1d(left, right).size:
+        raise ValueError("Input and evaluation pools overlap")
+    ids = np.empty((2, repeats, n), dtype=np.int64)
+    for side, pool in enumerate((left, right)):
+        rng = np.random.default_rng([*stream, side])
+        for r in range(repeats):
+            ids[side, r] = rng.choice(pool, n, replace=False)
+    return ids
+
+
+def sampling_plan(data, cfg):
+    """Reproduce ordered pairs without reading any other experiment's files."""
+    ev = cfg["evaluation"]
+    for li, line in enumerate(data.lines):
+        for j, label in enumerate(sorted(line.test)):
+            stream = [ev["seed"], data.case_index, li, j]
+            ids = sample_pair(line.test[label], cfg["cells"], ev["repeats"], stream)
+            yield line, label, f"line{li}_condition{j}", ids

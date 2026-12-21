@@ -4,7 +4,7 @@ SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
 The experiment registry is `experiments.md` in the research workspace.
-Register each study and its short checks before launching them on a compute node.
+Register each study before launching it on a compute node.
 
 ## Development
 
@@ -21,121 +21,100 @@ to refresh it. Pass `--live` for a read-only usage check. A mount of `/`
 means that `/sketch` shares the root volume. The installed PyTorch wheel
 requires a GPU with compute capability 7.5 or later.
 
+## Pop-FM experiments
+
+Each task can start in an empty workspace. Choose either task first. Each one
+prepares data, trains any missing models, selects the best validation checkpoint,
+then evaluates it. Neither entry point reads the other experiment's directory.
+
+| Entry point | Models and jobs | Question |
+|---|---|---|
+| `tasks/exp_001.sh` | 18 Pop-FM fits | Does the encoding distinguish a perturbation from its matched control? |
+| `tasks/exp_002.sh` | 18 Pop-FM and 18 pseudobulk fits | How closely do generated samples reproduce the measured distributions? Which features beyond the mean improve? |
+
+Both use split A, five held-out target folds B1–B5, and seeds 17, 43, 89.
+Both use a fixed random stream per split, cell line, condition and held-out pool.
+The two pools use separate streams, so the first 20 rounds agree between tasks
+even though their total numbers of rounds differ. The evaluation never trains
+a perturbation velocity field.
+
 ## Node commands
 
-Use the configured login alias and work in `~/Projects/scp-fm`. These examples
-use physical GPU indices. Check current usage before choosing cards.
+Work in `~/Projects/scp-fm` on a compute node. List jobs without training,
+reading data or creating output directories.
 
 ```bash
 source scripts/_common.sh
 uv sync --locked
-uv run --no-sync python -m pytest -q tests/test_pop_*.py
+uv run --no-sync python -m pytest -q
 bash tasks/exp_001.sh --list
-bash tasks/exp_001.sh --smoke --gpus 0
-bash tasks/exp_001.sh --smoke --report
-bash tasks/exp_001.sh --gpus 0,1
-bash tasks/exp_001.sh --report
-uv run --no-sync python scripts/verify_pop_results.py exp_001
-uv run --no-sync python scripts/plot_pop_fm_results.py exp_001
-
-bash tasks/exp_002.sh --prepare
-bash tasks/exp_002.sh --smoke --gpus 0
-bash tasks/exp_002.sh --smoke --report
-bash tasks/exp_002.sh --gpus 0,1
-bash tasks/exp_002.sh --report
-uv run --no-sync python scripts/verify_pop_results.py exp_002
-uv run --no-sync python scripts/plot_pop_fm_results.py exp_002
+bash tasks/exp_002.sh --list
 ```
 
-A worker claims one independent fit at a time under a file lock. Pass
-`--case state`, `--case A`, `--fold 2` (B2), `--method pop` or `--seed 17`
-to restrict jobs. Completed runs with matching settings are skipped.
-Use `--resume` only to recover matching interrupted runs. Workers save
-optimizer checkpoints periodically and retain the best validation weights
-after successful scoring. Each worker records the commit ID, device, seed,
-effective configuration, parameter counts, training history and metrics.
-Short runs use separate directories and validation samples.
-
-## Frozen Pop-FM evaluation
-
-The two experiments in the current Pop-FM proposal use one set of weights.
-EXP_001 and EXP_002 remain historical runs. EXP_003 and EXP_004 read the
-formal EXP_002 best checkpoints, split manifest and preprocessed expression
-cache. Neither task trains a model. Both reject `--prepare` and `--smoke`.
-
-After approval, run the latent comparison first. Check its report before
-starting reconstruction. Both tasks support the same `--gpus`, `--cache`,
-`--case`, `--fold`, `--method`, `--seed` and `--resume` flags as EXP_002.
-An interrupted evaluation restarts only its incomplete jobs. Reports require
-the full set of 54 jobs, regardless of the worker filters.
+After approval, choose the experiment and physical GPU indices. The example
+below runs only the selected task. Its report requires all jobs in that task.
 
 ```bash
-bash tasks/exp_003.sh --gpus 0,1
-bash tasks/exp_003.sh --report
-bash tasks/exp_004.sh --gpus 0,1
-bash tasks/exp_004.sh --report
+exp=exp_002
+bash "tasks/$exp.sh" --gpus 0,1
+bash "tasks/$exp.sh" --report
+uv run --no-sync python scripts/verify_pop_results.py "$exp"
 ```
 
-- EXP_003 draws 100 pairs per condition. A pair contains one sample from each
-  held-out pool. Each ordered sample supplies its 16, 32, 64 and 128 cell prefixes.
-  All methods and seeds reuse the same ordered cell indices.
-  Only the encoder sees the cells. The reference for each treatment is the
-  non-targeting control within the same cell line and split.
-- EXP_004 checks the source checkpoint and draw hashes, verifies the IDs against
-  the pools and uses the first 20 pairs of size 128. Only the input
-  sample reaches the encoder. The reference sample is used for scoring only.
-- Each job records provenance, indices and scores. The reports verify coverage
-  and write CSV tables, bootstrap samples, `summary.json` and `sources.json`.
-  Copy each result tree with `bash scripts/fetch_results.sh NAME-host exp_003 --verify`
-  or the corresponding command for EXP_004. Keep all row indices private.
+Use `--case A`, `--fold 2`, `--method pop`, `--method raw` (pseudobulk in
+EXP_002), or `--seed 17` to restrict jobs. Use `--resume` to recover an
+interrupted run with matching settings. Completed jobs are skipped. Workers
+lock job directories across the shared checkout. The shell wrapper also
+accepts `--daemon`. Pass `--prepare` to prepare inputs alone.
 
-In EXP_003, `within` is the squared Frobenius distance between two same-condition
-codes. `W` averages the treatment and control distances. `D` averages the two
-cross-pool treatment-to-control distances. `R` is the mean of `D-W` divided by
-the mean of `W`. For 128 cells, `order_max_abs` records the maximum absolute
-change in any code coordinate when reversing the order of whole cells.
-Each summary retains the worst such error. Empty cells denote inapplicable
-or undefined values. `undefined.csv` identifies zero denominators. The primary
-interval resamples whole target genes on split B and uses the same eligible
-conditions for all three methods.
+## Data and weights
 
-## Data and results
-
-The shared YAML in `configs/base/` is inherited by task-specific files in
-`configs/experiments/`. The raw paths and partition settings are in
-`configs/preprocess/pop_fm_shared6836.yaml`. Preprocessing keeps one
-row-aligned expression matrix per cell line on local storage and writes
-split assignments, barcodes, train-only PCA fits and checksums into
-`outputs/exp_002/data/`. The score code checks those files before use.
-Keep this directory private. Neither results nor logs are tracked by Git.
-
-If another node needs the same data, run the first command on the source
-and the second on the target. These commands use private shared storage
-for compressed matrices and verify the uncompressed content. Set
-`--cache PATH` on the task if the target uses a different local path.
-For temporary storage prefer a private node-local disk directory with enough
-free space for 22 GB of matrices. A memory-backed cache under `/dev/shm` may
-be removed when the login session ends. Keep that session open from staging
-through training or use a persistent cache under `/sketch`.
+The raw sources and split settings are in
+`configs/preprocess/pop_fm_shared6836.yaml`. Both task configurations
+inherit `configs/base/pop_validation.yaml`. The first launch builds normalized
+expression matrices in `/sketch/chenjiahe26/pop_fm`. Pass `--cache PATH`
+to use a private node-local directory with space for about 22 GB of matrices.
+If the target node lacks access to the raw sources, stage the cache after
+preparation on the source node. The following commands use the same task on
+both nodes, with a separate local cache path if needed.
 
 ```bash
-uv run --no-sync python scripts/stage_pop_cache.py pack --cache /sketch/chenjiahe26/exp_002
-uv run --no-sync python scripts/stage_pop_cache.py unpack --cache /sketch/chenjiahe26/exp_002
+# Source node
+bash tasks/exp_001.sh --prepare
+uv run --no-sync python scripts/stage_pop_cache.py pack --experiment exp_001 --cache /sketch/chenjiahe26/pop_fm
+# Target node
+uv run --no-sync python scripts/stage_pop_cache.py unpack --experiment exp_001 --cache /sketch/chenjiahe26/pop_fm
 ```
 
-EXP_001 trains two learned representations for four simulated distributions
-and three seeds. The raw expression mean is computed on the same batches.
-EXP_002 fits three representations with the same velocity decoder across
-one cell split and five target folds, each with three seeds. The test input
-is the measured population under the condition being reconstructed.
-A separate observed sample is reserved for scoring. The generated values
-are in log-normalized expression space.
+The private cache in `outputs/.pop_fm/` stores reusable split metadata and
+model fits. Either task can populate it. The training key includes the dataset
+identity, case, method, seed, model and training configuration, population size,
+and training code. Each task copies the selected weights, training history and
+split metadata into its own output directory. Checksums and validation losses
+are checked on reuse. Keep all matrices, cell indices and weights private.
 
-Results go to `outputs/exp_NNN/{runs,summary}` and `logs/exp_NNN/`.
-The summary command enforces complete paired results. On the development
-machine run `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
-or the same command for `exp_002`. During training, use `--finished-only`
-to avoid reading weights still being replaced.
+## Reports
+
+Use `outputs/<experiment>/summary/summary.json` for decisions and the CSV files
+for raw and aggregated values. Reports validate draws against the held-out
+pools, check model selection and require a full set of scores.
+
+* EXP_001 computes R at 16, 32, 64 and 128 cells over 100 rounds. Only the
+  128-cell result on B determines the decision. The lower bound of the 95%
+  interval must exceed zero. Undefined denominators appear in `undefined.csv`.
+* EXP_002 uses 20 rounds of 128 cells. Both Pop-FM SW2 distances to the input
+  and independent sample must be at most the observed split-half distance.
+  For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
+  `intervals.csv` reports paired Pop-FM minus pseudobulk differences.
+  A negative upper 95% bound supports a smaller error. See `skipped_corr.csv`
+  for rounds with no eligible reference gene pairs.
+* Interval estimates resample whole target genes 2,000 times, preserving
+  equal weighting of the three cell lines. Control reconstructions are
+  reported separately.
+
+From the development machine, use `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
+or select `exp_002`. Copy both `outputs/<experiment>/` and `logs/<experiment>/`.
+The reusable cache is unnecessary for verifying downloaded reports.
 
 The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently
