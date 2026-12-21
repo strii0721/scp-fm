@@ -14,6 +14,7 @@ from src.cli.run_pop_fm_val import identity, job_id, paths, train_one
 from src.data.pop_v2 import training_pair
 from src.nn.pop_v2 import PopulationV2, random_ranks
 from src.nn.pop_v2_encoder import Layout
+from src.nn.pop_v2_restore import load_population_v2
 from src.nn.rank_decoder import quantile_moments, quantile_sample
 
 
@@ -160,6 +161,13 @@ def test_all_v2_tasks_end_to_end(tmp_path):
                     m["generated_holdout_sw2"], m["generated_input_sw2"]
                 )
                 assert f["best"]["mmd_steps"] == 1
+                reloaded = load_population_v2(dest)
+                assert not reloaded.training and not any(
+                    p.requires_grad for p in reloaded.parameters()
+                )
+                assert reloaded.encoder.method == method
+                out = reloaded.reconstruct_from_population(torch.rand(1, 4, 7), 3, num_steps=2)
+                assert out.shape == (1, 3, 7) and torch.isfinite(out).all()
         summarize(cfg, root)
         assert (root.parent / "summary/summary.json").is_file()
     assert len(hashes) == 9
