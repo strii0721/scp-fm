@@ -55,16 +55,15 @@ def test_reference_w2_reuses_draws_and_matches_both_cache_paths(large_offset):
     pools = (order[:7], order[7:16])
     ids = sample_pair(pools, 4, 3, [7])
     positions = reference_positions(pools, ids, 11, [9])
-    expected = np.empty((3, 11, 2))
+    expected = np.empty((3, 11, 1))
     for r, plan in enumerate(positions):
         for b, pair in enumerate(plan):
             c = x[np.concatenate([pools[s][pair[s]] for s in range(2)])]
-            for side in range(2):
-                expected[r, b, side] = _brute_force(c, x[ids[side, r]])
+            expected[r, b, 0] = _brute_force(c, x[ids[1, r]])
 
     for batch_size in (1, 3, 11):
         result = reference_w2(x, pools, ids, positions, batch_size)
-        assert result.shape == (3, 11, 2) and result.dtype == np.float64
+        assert result.shape == (3, 11, 1) and result.dtype == np.float64
         np.testing.assert_allclose(result, expected, rtol=1e-13, atol=1e-14)
 
     with pytest.raises(ValueError):

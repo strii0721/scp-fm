@@ -158,7 +158,7 @@ reporting a study.
   credit for aligned encodings shaped `[round, condition, ...]`. Ties share
   one point. The study report uses a shared permutation within each fold
   and cell line.
-* `ReconstructionEvaluator.score(generated, x, y, stats)` returns per-round
+* `ReconstructionEvaluator.score(generated, y=y, stats=stats)` returns per-round
   errors. `evaluate_condition` below also draws real references and returns
   all six decisions for one condition and training seed. Both take expression
   values in the same gene order and normalization used for training.
@@ -186,26 +186,24 @@ saved sampling plan. Use a common seed stream for paired models.
 
 | Score | Space | Compared to |
 |---|---|---|
-| `sw2` | 256 projections of 50 training PCs | X and Y |
-| `w2` | All genes, exact minimum-cost assignment | X and Y |
-| `centered_sw2` | Centered projected distributions | X and Y |
-| `variance_mae` | Sample variances on 200 training-selected genes | X and Y |
-| `zero_mae` | Zero fractions on the same genes | X and Y |
-| `corr_rmse` | Pearson correlations on gene pairs varying in the comparison sample | X and Y |
+| `sw2` | 256 projections of 50 training PCs | Y |
+| `w2` | All genes, exact minimum-cost assignment | Y |
+| `centered_sw2` | Centered projected distributions | Y |
+| `variance_mae` | Sample variances on 200 training-selected genes | Y |
+| `zero_mae` | Zero fractions on the same genes | Y |
+| `corr_rmse` | Pearson correlations on gene pairs varying in the comparison sample | Y |
 
-A single draw of C supplies all six real scores. It uses equal numbers of
-unused cells from the X and Y pools without replacement. For each metric,
-aggregate rounds, seeds, conditions and cell lines in order, keeping the
-replicates separate. The fields `generated_input_<metric>` and
-`generated_holdout_<metric>` measure the errors against X and Y, respectively.
-For all six metrics take the larger of the two final means for the model
-and apply the same rule to each reference replicate. The default upper bound
-`tau` is the 950th of 1,000 sorted reference scores. Each metric passes when
-`t_model <= tau`. A study bound must be computed from the replicates, never
-by averaging condition bounds. Select eligible gene pairs separately in X and Y.
-If either sample has no eligible pairs in a round, exclude that round from
-both correlation means for the model and every reference replicate. If any cell
-line loses all pairs, correlation has a null bound and decision.
+X conditions generation. Only the independent sample Y is used for scoring.
+For each round, exclude the cells in X and Y and sample C without replacement,
+taking half of its cells from each pool. Use the same C for all six metrics.
+Average each `generated_holdout_<metric>` over rounds, seeds, conditions and
+cell lines in order. For each reference replicate, aggregate the errors between
+C and Y in the same order. The default bound `tau` is the 950th of 1,000 sorted
+replicate means. Each metric passes when `t_model <= tau`.
+
+Only Y determines which gene pairs have nonzero variance. A round with no
+eligible pairs is excluded from the model and reference correlation means.
+If any cell line loses all pairs, correlation has a null bound and decision.
 
 ## Reports
 
@@ -221,11 +219,11 @@ pools, check model selection and require a full set of scores.
   `summary.json` under `metrics`. `metric_references.csv` contains the
   replicate scores used for the six bounds. Each run's `references.npz`
   stores positions for C and six arrays per condition with dimensions
-  [round, replicate, 2]. Every metric stores X first and Y second.
-  For compatibility, `overall.csv`, `reference.csv` and the
-  top-level `sw2` entry still describe the original EXP_002 endpoint.
-  Historical runs missing any of the twelve scores require rescoring before
-  they can be evaluated under this rule.
+  [round, replicate, 1]. The single column is the error against Y.
+  For compatibility, `overall.csv`, `reference.csv` and the top-level `sw2`
+  entry report the sliced distance against Y. For archived paired runs,
+  extract the Y scores and reference columns before aggregating. The former
+  maximum and its bound cannot be used as the new score or bound.
 * EXP_003 and EXP_004 use identical X, Y and noise in each paired round.
   For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
   `intervals.csv` reports Pop-FM minus baseline. A negative upper 95%

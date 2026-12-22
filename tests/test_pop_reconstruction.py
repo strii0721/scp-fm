@@ -74,7 +74,7 @@ def test_shared_target_resampled_as_a_unit_with_equal_line_weight():
     assert group_average([{"d": None}], [], ["d"]) == [{"d": None}]
 
 
-def test_individual_intervals_and_joint_distance_decision():
+def test_individual_intervals_for_paired_models():
     condition = {"condition": "target", "line": "line"}
     for metric, d in zip(ERRORS, [-1, 2, 0, None]):
         valid = d is not None
@@ -90,16 +90,17 @@ def test_individual_intervals_and_joint_distance_decision():
     assert "corr_rmse" not in samples
 
 
-def test_reference_quantile_and_max_after_averaging():
+def test_reference_quantile_uses_holdout_mean_and_accepts_equality():
     from src.evaluation.pop_reference import threshold
 
-    real = np.column_stack([np.arange(1, 1001), np.zeros(1000)])
-    model = np.mean([[1900, 0], [0, 1900]], axis=0)
+    real = np.arange(1000, 0, -1)[:, None]
+    model = np.mean([[1900], [0]], axis=0)
     result = threshold(model, real, 0.95)
-    assert result["tau"] == result["t_model"] == 950
+    assert result["rank"] == 950
+    assert result["tau"] == result["t_model"] == result["holdout"] == 950
+    assert "input" not in result
     assert result["supported"]
-    assert not threshold([950, 951], real, 0.95)["supported"]
-    assert not threshold([951, 950], real, 0.95)["supported"]
+    assert not threshold([951], real, 0.95)["supported"]
 
 
 def test_reference_disjoint_and_independent():

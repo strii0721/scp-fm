@@ -80,7 +80,7 @@ def _target(x):
 def _gene_errors(summary, target):
     variance, zero, corr, _ = summary
     var_target, zero_target, corr_target, (i, j) = target
-    # No eligible pairs on this side yields NaN for every C in the round.
+    # No eligible pairs in Y yields NaN for every C in the round.
     return {
         "variance_mae": (variance - var_target).abs().mean(dim=1),
         "zero_mae": (zero - zero_target).abs().mean(dim=1),
@@ -101,13 +101,12 @@ def _cache(expression, pool, axes, device, batch_size):
 def projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size):
     """Batched Torch calculations for the two sliced distances and three gene errors."""
     cache = [_cache(expression, pool, axes, device, batch_size) for pool in pools]
-    fixed = []
-    for side, pool in enumerate(pools):
-        lookup = np.argsort(pool)
-        indices = lookup[np.searchsorted(pool[lookup], ids[side])]
-        fixed.append(cache[side][torch.as_tensor(indices, device=device)])
+    # C draws from both pools. Only Y is a comparison sample.
+    lookup = np.argsort(pools[1])
+    indices = lookup[np.searchsorted(pools[1][lookup], ids[1])]
+    y = cache[1][torch.as_tensor(indices, device=device)]
     dim = axes["directions"].shape[1]
-    ordered = [v[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values for v in fixed]
+    ordered = y[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
     result = {
         metric: torch.empty(
             (*positions.shape[:2], len(columns)), dtype=torch.float64, device=device
@@ -116,36 +115,34 @@ def projected_and_gene_references(expression, pools, ids, positions, axes, devic
         if metric != "w2"
     }
     for r, plan in enumerate(positions):
-        targets = [_target(v[r : r + 1, :, dim:]) for v in fixed]
+        target = _target(y[r : r + 1, :, dim:])
         indices = torch.as_tensor(plan.astype(np.int64), device=device)
         for start in range(0, len(plan), batch_size):
             section = slice(start, start + batch_size)
             c = torch.cat([cache[s][indices[section, s]] for s in range(2)], dim=1)
             proj = c[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
-            # Reuse projections and correlation matrices of C across both sides.
+            delta = proj - ordered[r]
+            result["sw2"][r, section, 0] = delta.square().mean(dim=(1, 2)).sqrt()
+            centered = delta - delta.mean(dim=2, keepdim=True)
+            result["centered_sw2"][r, section, 0] = centered.square().mean(dim=(1, 2)).sqrt()
             summary = _gene_summary(c[:, :, dim:])
-            for side, target in enumerate(targets):
-                delta = proj - ordered[side][r]
-                result["sw2"][r, section, side] = delta.square().mean(dim=(1, 2)).sqrt()
-                centered = delta - delta.mean(dim=2, keepdim=True)
-                result["centered_sw2"][r, section, side] = centered.square().mean(dim=(1, 2)).sqrt()
-                for metric, values in _gene_errors(summary, target).items():
-                    result[metric][r, section, side] = values
+            for metric, values in _gene_errors(summary, target).items():
+                result[metric][r, section, 0] = values
     return {name: v.cpu().numpy() for name, v in result.items()}
 
 
 def reference_scores(expression, pools, ids, positions, axes, device, batch_size):
-    """Return [round, replicate, X/Y] for every metric using the same C draws."""
+    """Return [round, replicate, 1] for C versus Y on each shared draw."""
     scores = projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size)
     scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
     return scores
 
 
 def threshold(model_means, reference_means, quantile):
-    """Take the larger of the two means for the model and for each real replicate."""
+    """Use the mean error against Y and the empirical quantile of matched C-to-Y means."""
     model, real = (np.asarray(v, dtype=float) for v in (model_means, reference_means))
-    if model.shape != (2,) or real.ndim != 2 or real.shape[1:] != model.shape:
-        raise ValueError("Expected X and Y score columns per replicate")
+    if model.shape != (1,) or real.ndim != 2 or real.shape[1:] != model.shape:
+        raise ValueError("Expected a single Y score column per replicate")
     if (
         not len(real)
         or not 0 < quantile <= 1
@@ -153,11 +150,10 @@ def threshold(model_means, reference_means, quantile):
     ):
         raise ValueError("Invalid model or reference means or quantile")
     rank = math.ceil(len(real) * quantile)
-    tau = float(np.sort(real.max(axis=1))[rank - 1])
-    t_model = float(model.max())
+    tau = float(np.sort(real[:, 0])[rank - 1])
+    t_model = float(model[0])
     return {
-        "input": float(model[0]),
-        "holdout": float(model[1]),
+        "holdout": t_model,
         "t_model": t_model,
         "tau": tau,
         "rank": rank,
@@ -186,8 +182,8 @@ def validation_check(data, cfg, device, dest):
         validate_positions(pos, pools, ids, b)
         measured = reference_scores(line.x, pools, ids, pos, axes, device, ref["batch_size"])
         c = np.concatenate([pools[s][pos[0, :, s]] for s in range(2)], axis=1)
-        x, y = [np.repeat(line.x[side], b, axis=0) for side in ids]
-        scores = ReconstructionEvaluator.score(line.x[c], x, y, axes)
+        y = np.repeat(line.x[ids[1]], b, axis=0)
+        scores = ReconstructionEvaluator.score(line.x[c], y=y, stats=axes)
         errors = {}
         for metric, columns in METRIC_FIELDS.items():
             direct = np.column_stack([scores[k] for k in columns])

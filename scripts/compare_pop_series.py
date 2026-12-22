@@ -76,14 +76,17 @@ def _checked_sw2(archive, group, shape):
     """Verify the complete per-condition scores but only compare SW2 across versions."""
     sw2 = archive[f"{group}_sw2"]
     metrics = REFERENCE_METRICS if f"{group}_w2" in archive.files else ("sw2",)
-    # Earlier six-metric runs stored a Y column only for the last four errors.
+    # Y is the final column in old paired archives and the only column now.
+    width = sw2.shape[-1] if sw2.ndim == 3 else 0
+    if width not in (1, 2) or (width == 1 and len(metrics) == 1):
+        raise ValueError(f"Inconsistent reference distances for {group}")
     error_width = None
     for metric in metrics:
         key = f"{group}_{metric}"
         x = sw2 if metric == "sw2" else archive[key]
         if metric in HOLDOUT_ERRORS and error_width is None:
             error_width = 1 if x.shape == (*shape, 1) else 2
-        columns = error_width if metric in HOLDOUT_ERRORS else 2
+        columns = error_width if width == 2 and metric in HOLDOUT_ERRORS else width
         if x.shape != (*shape, columns):
             raise ValueError(f"Inconsistent reference distances for {key}")
         if metric == "corr_rmse":
@@ -92,7 +95,7 @@ def _checked_sw2(archive, group, shape):
             x = x.transpose(0, 2, 1)[~missing]
         if not np.isfinite(x).all() or (x < 0).any():
             raise ValueError(f"Invalid reference distances for {key}")
-    return sw2
+    return sw2[:, :, -1]
 
 
 def reference_check(old, new):
@@ -172,8 +175,13 @@ def summary_changes(original, current, index):
                 raise ValueError("Different retrieval setup")
             yield difference(f"recall_at_1_{x['cells']}", x["recall_at_1"], y["recall_at_1"])
         elif index == 1:
+            if ("input" in x) != ("input" in y):
+                # The historical maximum and its quantile are different endpoints.
+                yield difference("holdout", x["holdout"], y["holdout"])
+                continue
             for key in ("input", "holdout", "t_model", "tau"):
-                yield difference(key, x[key], y[key])
+                if key in x:
+                    yield difference(key, x[key], y[key])
         else:
             if x["metric"] != y["metric"]:
                 raise ValueError("Different comparison metric")

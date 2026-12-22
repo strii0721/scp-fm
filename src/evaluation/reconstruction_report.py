@@ -12,7 +12,7 @@ from src.evaluation.pop_reference import threshold
 from src.evaluation.pop_stats import group_average
 from src.utils.io import atomic_json_save
 
-CORRELATIONS = METRIC_FIELDS["corr_rmse"]
+CORRELATION = METRIC_FIELDS["corr_rmse"][0]
 
 
 def round_means(metric, model, reference, count):
@@ -27,8 +27,8 @@ def round_means(metric, model, reference, count):
         or any(np.isinf(a).any() or (a < 0).any() for a in (model, reference))
     ):
         raise ValueError(f"Invalid or unpaired {metric} scores")
-    # Use the same rounds for both means, even when only one side lacks valid pairs.
-    valid = ~missing.any(axis=1)
+    # The eligible Y gene pairs apply equally to the model and every C.
+    valid = ~missing[:, 0]
     if not valid.any():
         return None
     return model[valid].mean(axis=0), reference[valid].mean(axis=0)
@@ -37,7 +37,6 @@ def round_means(metric, model, reference, count):
 def unavailable(spec):
     """No eligible gene pairs. A null decision must not be counted as a failure."""
     return {
-        "input": None,
         "holdout": None,
         "t_model": None,
         "tau": None,
@@ -83,11 +82,11 @@ def _read_runs(cfg, root, manifest):
                     if field not in item:
                         raise ValueError(f"Missing reconstruction score {field} in {path}")
                     value = item[field]
-                    if field in CORRELATIONS and value is None:
+                    if field == CORRELATION and value is None:
                         continue
                     if value is None or not np.isfinite(value) or value < 0:
                         raise ValueError(f"Invalid {field} in {path}")
-                missing = tuple(item[field] is None for field in CORRELATIONS)
+                missing = item[CORRELATION] is None
                 identity = case, item["sample_key"], item["draw_hash"], missing
                 if draws.setdefault((*name, r), identity) != identity:
                     raise ValueError(f"Inconsistent samples or missing correlations in {path}")
@@ -143,26 +142,19 @@ def _decisions(conditions, lines, real, spec):
                 {
                     "metric": metric,
                     "replicate": b,
-                    "input": float(score[0]),
-                    "holdout": float(score[1]),
-                    "t_real": float(score.max()),
+                    "holdout": float(score[0]),
+                    "t_real": float(score[0]),
                 }
             )
     return metrics, reference_rows, sw2_lines
 
 
 def reconstruction_report(cfg, root, dest, manifest):
-    """Report each indicator independently and retain the original SW2 tables."""
+    """Report each holdout metric and its matched C-to-Y empirical reference."""
     from src.cli.eval_pop_fm import write_csv
 
     rows, real = _read_runs(cfg, root, manifest)
-    # Preserve both observed values in draws.csv but omit an unpaired round
-    # from the two model averages, exactly as round_means does for the references.
-    paired = [
-        row if all(row[k] is not None for k in CORRELATIONS) else row | dict.fromkeys(CORRELATIONS)
-        for row in rows
-    ]
-    seeds = group_average(paired, ["line", "case", "condition", "seed"], SCORE_FIELDS)
+    seeds = group_average(rows, ["line", "case", "condition", "seed"], SCORE_FIELDS)
     conditions = group_average(seeds, ["line", "condition"], SCORE_FIELDS)
     lines = group_average(conditions, ["line"], SCORE_FIELDS)
     if not lines or {r["line"] for r in lines} != {d["name"] for d in manifest["datasets"]}:
@@ -173,7 +165,7 @@ def reconstruction_report(cfg, root, dest, manifest):
     skipped = [
         {k: row[k] for k in ("case", "line", "condition", "repeat")}
         for row in rows
-        if any(row[k] is None for k in CORRELATIONS) and row["seed"] == cfg["seeds"][0]
+        if row[CORRELATION] is None and row["seed"] == cfg["seeds"][0]
     ]
     sw2_references = [
         {k: v for k, v in r.items() if k != "metric"} for r in references if r["metric"] == "sw2"

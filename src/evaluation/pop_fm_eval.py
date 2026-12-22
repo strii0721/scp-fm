@@ -15,12 +15,9 @@ from src.evaluation.pop_stats import group_average, target_bootstrap
 from src.utils.io import atomic_json_save
 
 ERRORS = ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
+# Training diagnostics remain separate from the reconstruction endpoint.
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
-# Columns for X and Y are kept separate until the final, line-weighted mean.
-METRIC_FIELDS = {
-    metric: (f"generated_input_{metric}", f"generated_holdout_{metric}")
-    for metric in ("sw2", "w2", *ERRORS)
-}
+METRIC_FIELDS = {m: (f"generated_holdout_{m}",) for m in ("sw2", "w2", *ERRORS)}
 SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
 FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
 
@@ -90,36 +87,34 @@ def score_row(scores, index):
 
 
 class ReconstructionEvaluator:
-    """Compare all six metrics to X and Y. Paired model comparisons use four Y errors."""
+    """Compare generated cells to the independent sample Y for every reconstruction metric."""
 
     def __init__(self, cfg):
         self.cfg = cfg
 
     @staticmethod
-    def score(generated, x, y, stats):
-        """Per-draw scores for aligned [round, cell, gene] arrays, before aggregation.
+    def score(generated, x=None, y=None, stats=None):
+        """Score generated populations against Y, with shape [round, cell, gene].
 
-        stats contains the training mean, PCA components, directions and selected genes.
-        W2 always receives all genes. A side without valid reference gene pairs has NaN correlation error.
+        The optional x preserves the previous positional API. Its values are never
+        used for scoring. Only Y defines the eligible pairs for correlation.
         """
         from src.evaluation.pop_w2 import full_w2
 
-        if not (generated.shape == x.shape == y.shape and x.ndim == 3):
-            raise ValueError("Expected matched [round, cell, gene] populations")
-        pred = features(generated, stats)
-        scores = {}
-        for side, cells in enumerate((x, y)):
-            target = features(cells, stats)
-            values = {
-                "sw2": rms(pred["projections"] - target["projections"]),
-                "w2": full_w2(generated, cells),
-                **compare(pred, target),
-            }
-            scores.update({METRIC_FIELDS[name][side]: value for name, value in values.items()})
-        return scores
+        if y is None or stats is None or generated.ndim != 3 or generated.shape != y.shape:
+            raise ValueError("Expected training statistics and matched generated and Y populations")
+        if x is not None and x.shape != generated.shape:
+            raise ValueError("Expected aligned input and generated populations")
+        pred, target = features(generated, stats), features(y, stats)
+        values = {
+            "sw2": rms(pred["projections"] - target["projections"]),
+            "w2": full_w2(generated, y),
+            **compare(pred, target),
+        }
+        return {METRIC_FIELDS[metric][0]: value for metric, value in values.items()}
 
     def reference_plan(self, expression, pools, ids, *, stream):
-        """Draw and validate C once per replicate for both comparisons and all metrics."""
+        """Draw and validate C once per replicate for all six metrics."""
         from src.evaluation.pop_reference import reference_positions, validate_positions
 
         spec = self.cfg["evaluation"]["reference"]
@@ -132,7 +127,7 @@ class ReconstructionEvaluator:
         return positions
 
     def references(self, expression, pools, ids, stats, *, stream, device="cpu"):
-        """Score C on both sides using a shared reference plan."""
+        """Score C against the same Y used to evaluate the generated sample."""
         from src.evaluation.pop_reference import reference_scores
 
         positions = self.reference_plan(expression, pools, ids, stream=stream)
@@ -154,7 +149,7 @@ class ReconstructionEvaluator:
         if ids.ndim != 3 or generated.shape != (*ids.shape[1:], expression.shape[1]):
             raise ValueError("Generated cells must match the recorded draws and gene dimension")
         _, real = self.references(expression, pools, ids, stats, stream=stream, device=device)
-        scores = self.score(generated, expression[ids[0]], expression[ids[1]], stats)
+        scores = self.score(generated, y=expression[ids[1]], stats=stats)
         results = {}
         for metric, columns in METRIC_FIELDS.items():
             model = np.column_stack([scores[c] for c in columns])
@@ -215,7 +210,7 @@ class ReconstructionEvaluator:
                 )
                 y = line.x[ids[1, section]]
                 if absolute:
-                    errors = self.score(generated, x, y, axes)
+                    errors = self.score(generated, y=y, stats=axes)
                 else:
                     errors = compare(features(generated, axes), features(y, axes))
                 for offset in range(len(x)):

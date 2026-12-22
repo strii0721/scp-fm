@@ -49,7 +49,7 @@ def full_w2(u, v):
 
 
 def _round_costs(x, fixed, draws, batch_size):
-    """For large pools only cache cells used this round against the fixed X,Y."""
+    """For large pools only cache cells used this round against the fixed Y."""
     unique, inverse = np.unique(draws, return_inverse=True)
     cells = np.asarray(x[fixed], dtype=np.float64)
     costs = np.empty((len(unique), len(cells)))
@@ -60,7 +60,7 @@ def _round_costs(x, fixed, draws, batch_size):
 
 
 def reference_w2(expression, pools, ids, positions, batch_size):
-    """Score prevalidated draws of C against both X and Y, [round, replicate, side].
+    """Score prevalidated draws of C against Y, returning [round, replicate, 1].
 
     ids are raw cell rows, positions are offsets within their respective pools.
     No reference draws or assignment costs are shared across conditions.
@@ -77,26 +77,23 @@ def reference_w2(expression, pools, ids, positions, batch_size):
         raise ValueError("Invalid reference positions or batch size")
 
     pool = np.concatenate(pools)
-    out = np.empty((*positions.shape[:2], 2), dtype=np.float64)
+    out = np.empty((*positions.shape[:2], 1), dtype=np.float64)
     with threadpool_limits(limits=1, user_api="blas"):
-        # Share a Gram table only if it saves work across rounds and fits the
-        # cost-matrix budget for one batch of paired assignments.
+        # For small pools, cache only costs with cells used in Y across rounds.
+        y_rows = np.unique(ids[1])
         cache = None
-        if len(pool) <= ids.size and len(pool) ** 2 <= batch_size * 2 * n**2:
+        if len(pool) <= ids.size and len(pool) * len(y_rows) <= batch_size * n**2:
             rows = np.sort(pool)
-            cells = np.asarray(expression[rows], dtype=np.float64)
-            cache = _squared_distances(cells, cells)
-            del cells
+            cache = _squared_distances(expression[rows], expression[y_rows])
         for r, plan in enumerate(positions):
-            fixed = ids[:, r].reshape(-1)
+            fixed = ids[1, r]
             draws = np.concatenate([pools[s][plan[:, s]] for s in range(2)], axis=1)
             if cache is None:
                 cost, indices = _round_costs(expression, fixed, draws, batch_size)
             else:
-                cost = cache[np.searchsorted(rows, fixed)].T
+                cost = cache[:, np.searchsorted(y_rows, fixed)]
                 indices = np.searchsorted(rows, draws)
-            for side, matrix in enumerate(np.split(cost, 2, axis=1)):
-                matrix = np.ascontiguousarray(matrix)
-                for b, indices_b in enumerate(indices):
-                    out[r, b, side] = _w2(matrix[indices_b])
+            matrix = np.ascontiguousarray(cost)
+            for b, indices_b in enumerate(indices):
+                out[r, b, 0] = _w2(matrix[indices_b])
     return out
