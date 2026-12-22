@@ -180,6 +180,26 @@ from verified records, independent of launcher messages. Once all four
 are available, `python scripts/verify_pop_series.py` checks the shared data,
 weights, samples and generation noise across tasks.
 
+### Comparing saved Pop-FM scores
+
+After checking the four reports, run `python scripts/compare_pop_series.py`.
+The script checks that the same cells and noise were used across tasks,
+then writes two descriptive tables under each indicated experiment's
+`analysis/` directory. Pass `--dest PATH` for a separate output root.
+
+* EXP_002 `sw2_components.csv` separates the squared SW2 distance to an
+  independent sample into the squared projected mean difference and the
+  squared centered distance. It computes both terms per draw before
+  averaging across conditions and cell lines.
+* EXP_004 `repeated_scores.csv` quantifies differences when the same Pop-FM
+  model is scored in EXP_003 and EXP_004. Archived control rows are excluded.
+
+For another four reports with the same design, `--first N` selects the first
+experiment number. Add `--compare-original` to check the split, sample IDs,
+noise and reference draws against EXP_001–004 and export the changes in
+reported scores. These checks use saved outputs only and do not affect
+model selection or formal decisions.
+
 The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently
 trained weights on its own feature space.
