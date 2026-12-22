@@ -44,7 +44,11 @@ Each task only reads its own output directory and the shared private cache.
 The four tasks use five held-out target folds B1–B5 and seeds 17, 43, 89.
 The full series requires 45 distinct fits. A target has one fold across all
 cell lines. Each training perturbation has at least 128 cells. Validation
-and test perturbations need 512. Non-targeting controls use one fixed split.
+and test perturbations need 512. Across all five folds, the same 30% of
+non-targeting controls enter pretraining and 10% enter validation. The
+remaining 60% are unused. All four tests use held-out knockdowns only.
+The original sampling indices are reserved so that excluding controls leaves
+the knockdown cells, noise and reference samples unchanged.
 The test pools have independent random streams. All tasks share the first
 20 pairs of 128 cells per knockdown. No task trains SC-FM.
 
@@ -143,8 +147,7 @@ pools, check model selection and require a full set of scores.
   bound favors the baseline. See `skipped_corr.csv` for rounds with no
   eligible reference gene pairs.
 * Interval estimates resample whole target genes 2,000 times, preserving
-  equal weighting of the three cell lines. Control reconstructions are
-  reported separately.
+  equal weighting of the three cell lines.
 
 From the development machine, use `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
 for each registered ID. Copy both `outputs/<experiment>/` and `logs/<experiment>/`.

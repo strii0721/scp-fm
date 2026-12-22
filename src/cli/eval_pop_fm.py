@@ -39,14 +39,14 @@ def expected_draws(cfg, directory, manifest, case):
         with np.load(path) as saved:
             labels, split = saved["labels"], saved["splits"][idx]
         test = {}
-        for target in row["reports"][case]["candidates"]:
+        for target in set(row["reports"][case]["candidates"]) - {cfg["preprocess"]["control_label"]}:
             ids = np.flatnonzero(labels == target)
             test[target] = (ids[split[ids] == POOL], ids[split[ids] == EVAL])
         lines.append(SimpleNamespace(name=row["name"], test=test))
     data = SimpleNamespace(lines=lines, case_index=idx)
     return {
         k: (line.name, label, line.test[label], ids)
-        for line, label, k, ids in sampling_plan(data, cfg)
+        for _, line, label, k, ids in sampling_plan(data, cfg)
     }
 
 
@@ -85,13 +85,10 @@ def verify_samples(cfg, path, expected):
         return
     from src.evaluation.pop_reference import validate_positions
 
-    control = cfg["preprocess"]["control_label"]
     with np.load(path / "references.npz") as saved:
-        keys = {k for k, (_, label, _, _) in expected.items() if label != control}
-        if set(saved.files) != {k + s for k in keys for s in ("_positions", "_sw2")}:
+        if set(saved.files) != {k + s for k in expected for s in ("_positions", "_sw2")}:
             raise ValueError(f"Incomplete references in {path}")
-        for k in keys:
-            _, _, pools, ids = expected[k]
+        for k, (_, _, pools, ids) in expected.items():
             validate_positions(
                 saved[k + "_positions"], pools, ids, cfg["evaluation"]["reference"]["repeats"]
             )

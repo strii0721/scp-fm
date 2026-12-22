@@ -161,6 +161,7 @@ def reconstruction_report(cfg, root, dest, manifest):
             (entry["name"], label, r)
             for entry in manifest["datasets"]
             for label in entry["reports"][case]["candidates"]
+            if label != control
             for r in range(ev["repeats"])
         }
         for seed in cfg["seeds"]:
@@ -173,13 +174,12 @@ def reconstruction_report(cfg, root, dest, manifest):
                 raise ValueError(f"Missing or duplicate reconstruction rounds in {path}")
             keys = {}
             for item in scores:
-                if item["control"] != (item["condition"] == control) or any(
+                if item.get("control", False) or any(
                     not np.isfinite(item[f]) or item[f] < 0 for f in fields
                 ):
                     raise ValueError(f"Invalid reconstruction data in {path}")
                 rows.append(dict(case=case, seed=seed, **item))
-                if not item["control"]:
-                    keys[item["sample_key"]] = (item["line"], item["condition"])
+                keys[item["sample_key"]] = (item["line"], item["condition"])
             with np.load(path / "references.npz") as archive:
                 for key, name in keys.items():
                     values = archive[key + "_sw2"]
@@ -192,10 +192,10 @@ def reconstruction_report(cfg, root, dest, manifest):
                     empirical.setdefault(name, []).append(values.mean(axis=0))
     if any(len(x) != len(cfg["seeds"]) for x in empirical.values()):
         raise ValueError("Unexpected number of seeds for reference")
-    seeds = group_average(rows, ["control", "line", "case", "condition", "seed"], fields)
-    conditions = group_average(seeds, ["control", "line", "condition"], fields)
-    lines = group_average(conditions, ["control", "line"], fields)
-    overall = group_average([row for row in lines if not row["control"]], [], fields)[0]
+    seeds = group_average(rows, ["line", "case", "condition", "seed"], fields)
+    conditions = group_average(seeds, ["line", "condition"], fields)
+    lines = group_average(conditions, ["line"], fields)
+    overall = group_average(lines, [], fields)[0]
     line_means = {
         entry["name"]: np.mean(
             [
@@ -229,7 +229,6 @@ def reconstruction_report(cfg, root, dest, manifest):
             "cells": cfg["cells"],
             "sw2": decision,
             "conditions": len(empirical),
-            "controls": [row for row in lines if row["control"]],
         },
         dest / "summary.json",
     )

@@ -12,7 +12,7 @@ from src.cli.eval_pop_fm import summarize
 from src.cli.pop_checkpoint import training_key
 from src.cli.preprocess import prepare
 from src.cli.run_pop_fm_val import config, identity, job_id, paths, tasks, train_one
-from src.data.pop_dataset import sample_pair
+from src.data.pop_dataset import sample_pair, sampling_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,6 +70,26 @@ def test_independent_prefixes_both_pools():
     assert all(len(np.unique(row)) == 128 for row in short.reshape(-1, 128))
     with pytest.raises(ValueError, match="overlap"):
         sample_pair((pools[0], pools[0]), 128, 20, [0])
+
+
+@pytest.mark.parametrize("task", ["latent", "reconstruction", "comparison"])
+def test_only_knockdowns_keep_registered_random_streams(task):
+    pools = (np.arange(10), np.arange(10, 20))
+    lines = [
+        SimpleNamespace(test={"a": pools, "ctrl": None, "z": pools}),
+        SimpleNamespace(test={"z": pools}),
+    ]
+    cfg = {
+        "preprocess": {"control_label": "ctrl"},
+        "cells": 4,
+        "evaluation": {"task": task, "seed": 23, "repeats": 2},
+    }
+    data = SimpleNamespace(case_index=0, lines=lines)
+    plan = list(sampling_plan(data, cfg))
+    assert [(i, name) for i, _, name, _, _ in plan] == [(0, "a"), (2, "z"), (4, "z")]
+    for (_, _, _, key, ids), (li, j) in zip(plan, [(0, 0), (0, 2), (1, 1)], strict=True):
+        assert key == f"line{li}_condition{j}"
+        np.testing.assert_array_equal(ids, sample_pair(pools, 4, 2, [23, 0, li, j]))
 
 
 def fixture_input(path):
@@ -151,6 +171,7 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                 assert history[-1]["stop_reason"] == "max_epochs"
                 assert "generated_holdout_sw2" in history[-1]["monitor"]
                 assert "recall_at_1" in history[-1]["monitor"]
+                assert "control" in history[-1]["monitor"]
                 record = json.loads((dest / "fit.json").read_text())
                 assert record["best_monitor"] == history[-1]["monitor"]
                 if method == "pop":
@@ -160,21 +181,24 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                         saved[case] = (record, ids)
                     else:
                         assert saved[case][0] == record
-                        for k in ids.keys() & saved[case][1].keys():
-                            arr = ids[k]
+                        assert ids.keys() == saved[case][1].keys()
+                        for k, arr in ids.items():
                             np.testing.assert_array_equal(arr, saved[case][1][k])
         summarize(cfg, root)
         report = json.loads((root.parent / "summary/summary.json").read_text())
+        assert "controls" not in report
+        assert "non-targeting" not in (root.parent / "summary/draws.csv").read_text()
         if name == "exp_001":
             assert report["test"]["cells"] == 4 and len(report["overall"]) == 2
             assert report["records"] == 36
             assert all(entry["chance"] == 0.5 for entry in report["overall"])
         elif name == "exp_002":
             assert report["sw2"]["rank"] == 10 and report["conditions"] == 6
-            assert len(report["controls"]) == 1 and "paired" not in report
+            assert report["records"] == 12 and "paired" not in report
         else:
             assert "sw2" not in report and len(report["paired"]) == 4
             assert report["baseline"] == cfg["methods"][1]
+            assert report["records"] == 12 and len(report["overall"]) == 1
         # Neither the next task nor the verifier can consult the first task's files.
         if name == first:
             root.parent.rename(tmp_path / "isolated")

@@ -6,6 +6,12 @@ from pathlib import Path
 import numpy as np
 
 
+def knockdown_scores(folder):
+    """Archived reconstructions also contain separately flagged control rows."""
+    scores = json.loads((folder / "scores.json").read_text())
+    return [row for row in scores if not row.get("control", False)]
+
+
 def verify(root=Path("outputs")):
     tasks = [root / f"exp_{i:03}" for i in range(1, 5)]
     manifests = [json.loads((t / "data/manifest.json").read_text()) for t in tasks]
@@ -35,10 +41,13 @@ def verify(root=Path("outputs")):
                 if any(not np.array_equal(data[k], x) for k, x in prefix.items()):
                     raise ValueError(f"Different retrieval and reconstruction samples in {run}")
                 draws += sum(a.shape[1] for a in prefix.values())
+            scores = knockdown_scores(run)
             paired = {
                 (r["line"], r["condition"], r["repeat"]): (r["draw_hash"], r["noise_hash"])
-                for r in json.loads((run / "scores.json").read_text())
+                for r in scores
             }
+            if len(paired) != len(scores) or len(scores) != sum(a.shape[1] for a in prefix.values()):
+                raise ValueError(f"Unexpected knockdown score count in {run}")
             if common is None:
                 common = paired
             elif common != paired:

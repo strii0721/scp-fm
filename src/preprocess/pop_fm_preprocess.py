@@ -217,7 +217,7 @@ def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
         labels = line["labels"]
         assignments = partition(labels, line["batches"], mapping, spec, l)
         audits = audit(labels, assignments, mapping, spec, cfg["cells"])
-        candidates = [len(a["candidates"]) - 1 for a in audits]
+        candidates = [len(a["candidates"]) for a in audits]
         if not np.array_equal(candidates, by_line[:, l]):
             raise ValueError(f"Unexpected number of candidates for {line['name']}")
         print(
@@ -274,7 +274,6 @@ def preprocess_pop_fm_datasets(cfg: dict[str, Any], output: Path):
             for p in manifest["datasets"]
             for a in p["reports"].values()
             for label in a["candidates"]
-            if label != spec["control_label"]
         }
         if training != spec["expected_training"] or len(tested) != spec["expected_targets"]:
             raise ValueError(f"Unexpected training counts {training}, test targets {len(tested)}")

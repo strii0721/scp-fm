@@ -58,13 +58,13 @@ class CellLine:
             val = ids[code == VAL]
             if len(val):
                 self.valid[str(t)] = val
-            if (code == POOL).any():
+            if t != self.control and (code == POOL).any():
                 self.test[str(t)] = (ids[code == POOL], ids[code == EVAL])
         self.validation = list(self.valid.values())
         audit = entry["reports"][case]
         assert len(self.train) == audit["training_conditions"]
         assert len(self.validation) == audit["validation_conditions"] > 0
-        assert set(self.test) == set(audit["candidates"])
+        assert set(self.test) == set(audit["candidates"]) - {self.control}
 
 
 class RealData:
@@ -112,12 +112,17 @@ def sample_pair(pools, n, repeats, stream):
 
 
 def sampling_plan(data, cfg):
-    """Reproduce ordered pairs without reading any other experiment's files."""
+    """Yield knockdowns only, keeping the original cell, noise and reference streams."""
     ev = cfg["evaluation"]
+    control = cfg["preprocess"]["control_label"]
+    offset = 0
     for li, line in enumerate(data.lines):
-        for j, label in enumerate(sorted(line.test)):
-            if ev["task"] == "latent" and label == cfg["preprocess"]["control_label"]:
+        # Reserve the legacy control index without drawing any control cells.
+        labels = sorted(set(line.test) | {control})
+        for j, label in enumerate(labels):
+            if label == control:
                 continue
             stream = [ev["seed"], data.case_index, li, j]
             ids = sample_pair(line.test[label], cfg["cells"], ev["repeats"], stream)
-            yield line, label, f"line{li}_condition{j}", ids
+            yield offset + j, line, label, f"line{li}_condition{j}", ids
+        offset += len(labels)
