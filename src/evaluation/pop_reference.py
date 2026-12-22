@@ -1,4 +1,4 @@
-"""Matched real-cell draws for all seven reconstruction scores. Only C is resampled."""
+"""Matched real-cell draws for selected reconstruction scores. Only C is resampled."""
 
 from __future__ import annotations
 
@@ -8,9 +8,18 @@ import numpy as np
 import torch
 
 from src.data.pop_dataset import sample_pair
-from src.evaluation.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator, project
-from src.evaluation.pop_w2 import reference_centered_w2, reference_w2
+from src.evaluation.pop_fm_eval import (
+    GENE_METRICS,
+    METRIC_FIELDS,
+    SLICED_METRICS,
+    ReconstructionEvaluator,
+    project,
+    select_metrics,
+)
+from src.evaluation.pop_w2 import reference_mean_distances, reference_w2
 from src.utils.io import atomic_json_save
+
+_BATCHED = frozenset((*SLICED_METRICS, *GENE_METRICS))
 
 
 def reference_positions(pools, ids, repeats, stream):
@@ -29,7 +38,9 @@ def reference_positions(pools, ids, repeats, stream):
         raise ValueError("Reference pools overlap or contain duplicate cells")
     n = ids.shape[-1]
     if n % 2 or ids.shape[0] != 2 or repeats < 1:
-        raise ValueError("Expected two pools, positive repeats and an even population size")
+        raise ValueError(
+            "Expected two pools, positive repeats and an even population size"
+        )
     dtype = np.uint16 if max(map(len, pools)) <= 65536 else np.uint32
     positions = np.empty((ids.shape[1], repeats, 2, n // 2), dtype=dtype)
     for side, pool in enumerate(pools):
@@ -45,7 +56,10 @@ def reference_positions(pools, ids, repeats, stream):
 
 def validate_positions(positions, pools, ids, repeats):
     n = ids.shape[-1]
-    if positions.shape != (ids.shape[1], repeats, 2, n // 2) or positions.dtype.kind != "u":
+    if (
+        positions.shape != (ids.shape[1], repeats, 2, n // 2)
+        or positions.dtype.kind != "u"
+    ):
         raise ValueError("Unexpected reference array")
     for side, pool in enumerate(pools):
         for r, excluded in enumerate(ids[side]):
@@ -58,87 +72,138 @@ def validate_positions(positions, pools, ids, repeats):
                 raise ValueError("Reference overlaps X or Y")
 
 
-def _gene_summary(x):
-    """Batch statistics on selected genes, matching the direct NumPy model scores."""
-    centered = x - x.mean(dim=1, keepdim=True)
-    ss = centered.square().sum(dim=1)
-    varying = x.amax(dim=1) > x.amin(dim=1)
-    norm = ss.masked_fill(~varying, 1).sqrt()
-    unit = (centered / norm[:, None, :]).masked_fill(~varying[:, None, :], 0)
-    corr = unit.transpose(1, 2) @ unit
-    zero = (x == 0).sum(dim=1, dtype=x.dtype) / x.shape[1]
-    return ss / (x.shape[1] - 1), zero, corr, varying
-
-
-def _target(x):
-    variance, zero, corr, varying = _gene_summary(x)
-    valid = varying[0]
-    pairs = torch.triu(valid[:, None] & valid[None, :], diagonal=1).nonzero(as_tuple=True)
-    return variance, zero, corr, pairs
+def _gene_summary(x, metrics, *, target=False):
+    """Compute only the requested statistics on the selected genes."""
+    summary = {}
+    if "zero_mae" in metrics:
+        summary["zero_mae"] = (x == 0).sum(dim=1, dtype=x.dtype) / x.shape[1]
+    if "variance_mae" in metrics or "corr_rmse" in metrics:
+        centered = x - x.mean(dim=1, keepdim=True)
+        ss = centered.square().sum(dim=1)
+        if "variance_mae" in metrics:
+            summary["variance_mae"] = ss / (x.shape[1] - 1)
+        if "corr_rmse" in metrics:
+            varying = x.amax(dim=1) > x.amin(dim=1)
+            norm = ss.masked_fill(~varying, 1).sqrt()
+            unit = (centered / norm[:, None, :]).masked_fill(~varying[:, None, :], 0)
+            summary["corr_rmse"] = unit.transpose(1, 2) @ unit
+            if target:
+                valid = varying[0]
+                pairs = torch.triu(valid[:, None] & valid[None, :], diagonal=1)
+                summary["pairs"] = pairs.nonzero(as_tuple=True)
+    return summary
 
 
 def _gene_errors(summary, target):
-    variance, zero, corr, _ = summary
-    var_target, zero_target, corr_target, (i, j) = target
-    # No eligible pairs in Y yields NaN for every C in the round.
-    return {
-        "variance_mae": (variance - var_target).abs().mean(dim=1),
-        "zero_mae": (zero - zero_target).abs().mean(dim=1),
-        "corr_rmse": (corr[:, i, j] - corr_target[:, i, j]).square().mean(dim=1).sqrt(),
-    }
+    for metric, value in summary.items():
+        if metric == "corr_rmse":
+            i, j = target["pairs"]
+            # No eligible pairs in Y yields NaN for every C in the round.
+            delta = value[:, i, j] - target[metric][:, i, j]
+            yield metric, delta.square().mean(dim=1).sqrt()
+        else:
+            yield metric, (value - target[metric]).abs().mean(dim=1)
 
 
-def _cache(expression, pool, axes, device, batch_size):
-    """Keep projections and selected genes, never a [replicate, cell, all genes] tensor."""
+def _cache(expression, pool, axes, device, batch_size, sliced, genes):
+    """Keep only required projections or genes, preserving double precision."""
     parts = []
     for start in range(0, len(pool), batch_size):
         cells = expression[pool[start : start + batch_size]]
-        parts.append(np.concatenate([project(cells, axes), cells[:, axes["selected"]]], axis=1))
+        columns = []
+        if sliced:
+            columns.append(project(cells, axes))
+        if genes:
+            columns.append(cells[:, axes["selected"]])
+        parts.append(np.concatenate(columns, axis=1, dtype=np.float64))
     return torch.from_numpy(np.concatenate(parts)).to(device)
 
 
 @torch.inference_mode()
-def projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size):
-    """Batched Torch calculations for the two sliced distances and three gene errors."""
-    cache = [_cache(expression, pool, axes, device, batch_size) for pool in pools]
+def projected_and_gene_references(
+    expression, pools, ids, positions, axes, device, batch_size, *, metrics=None
+):
+    """Batched Torch calculations for the selected sliced distances and gene errors."""
+    metrics = select_metrics(metrics)
+    sliced = set(metrics).intersection(SLICED_METRICS)
+    genes = set(metrics).intersection(GENE_METRICS)
+    if not sliced and not genes:
+        return {}
+    cache = [
+        _cache(expression, pool, axes, device, batch_size, sliced, genes)
+        for pool in pools
+    ]
     # C draws from both pools. Only Y is a comparison sample.
     lookup = np.argsort(pools[1])
     indices = lookup[np.searchsorted(pools[1][lookup], ids[1])]
     y = cache[1][torch.as_tensor(indices, device=device)]
-    dim = axes["directions"].shape[1]
-    ordered = y[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
+    dim = axes["directions"].shape[1] if sliced else 0
+    if sliced:
+        ordered = y[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
     result = {
-        metric: torch.empty(
-            (*positions.shape[:2], len(columns)), dtype=torch.float64, device=device
-        )
-        for metric, columns in METRIC_FIELDS.items()
-        if metric not in ("w2", "centered_w2")
+        m: torch.empty((*positions.shape[:2], 1), dtype=torch.float64, device=device)
+        for m in metrics
+        if m in sliced or m in genes
     }
     for r, plan in enumerate(positions):
-        target = _target(y[r : r + 1, :, dim:])
+        if genes:
+            target = _gene_summary(y[r : r + 1, :, dim:], genes, target=True)
         indices = torch.as_tensor(plan.astype(np.int64), device=device)
         for start in range(0, len(plan), batch_size):
             section = slice(start, start + batch_size)
             c = torch.cat([cache[s][indices[section, s]] for s in range(2)], dim=1)
-            proj = c[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
-            delta = proj - ordered[r]
-            result["sw2"][r, section, 0] = delta.square().mean(dim=(1, 2)).sqrt()
-            centered = delta - delta.mean(dim=2, keepdim=True)
-            result["centered_sw2"][r, section, 0] = centered.square().mean(dim=(1, 2)).sqrt()
-            summary = _gene_summary(c[:, :, dim:])
-            for metric, values in _gene_errors(summary, target).items():
-                result[metric][r, section, 0] = values
+            if sliced:
+                proj = c[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
+                delta = proj - ordered[r]
+                if "sw2" in sliced:
+                    result["sw2"][r, section, 0] = (
+                        delta.square().mean(dim=(1, 2)).sqrt()
+                    )
+                if "centered_sw2" in sliced:
+                    centered = delta - delta.mean(dim=2, keepdim=True)
+                    result["centered_sw2"][r, section, 0] = (
+                        centered.square().mean(dim=(1, 2)).sqrt()
+                    )
+            if genes:
+                summary = _gene_summary(c[:, :, dim:], genes)
+                for metric, values in _gene_errors(summary, target):
+                    result[metric][r, section, 0] = values
     return {name: v.cpu().numpy() for name, v in result.items()}
 
 
-def reference_scores(expression, pools, ids, positions, axes, device, batch_size):
+def reference_scores(
+    expression, pools, ids, positions, axes, device, batch_size, *, metrics=None
+):
     """Return [round, replicate, 1] for C versus Y on each shared draw."""
-    scores = projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size)
-    scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
-    scores["centered_w2"] = reference_centered_w2(
-        expression, pools, ids, positions, scores["w2"], batch_size
-    )
-    return scores
+    metrics = select_metrics(metrics)
+    scores = {}
+    if _BATCHED.intersection(metrics):
+        scores.update(
+            projected_and_gene_references(
+                expression,
+                pools,
+                ids,
+                positions,
+                axes,
+                device,
+                batch_size,
+                metrics=metrics,
+            )
+        )
+    if "w2" in metrics or "centered_w2" in metrics:
+        scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
+    if "mean_l2" in metrics or "centered_w2" in metrics:
+        scores.update(
+            reference_mean_distances(
+                expression,
+                pools,
+                ids,
+                positions,
+                batch_size,
+                w2=scores["w2"] if "centered_w2" in metrics else None,
+            )
+        )
+    return {m: scores[m] for m in metrics}
 
 
 def threshold(model_means, reference_means, quantile):
@@ -166,9 +231,10 @@ def threshold(model_means, reference_means, quantile):
     }
 
 
-def validation_check(data, cfg, device, dest):
+def validation_check(data, cfg, device, dest, *, metrics=None):
     """Before test scoring, compare batched reference scores with direct scoring."""
 
+    metrics = select_metrics(metrics)
     ev, n = cfg["evaluation"], data.cells
     ref = ev["reference"]
     checks = []
@@ -178,19 +244,28 @@ def validation_check(data, cfg, device, dest):
         pool = np.random.default_rng(stream).permutation(line.valid[label])
         pools = tuple(np.sort(x) for x in np.split(pool, [len(pool) // 2]))
         ids = sample_pair(pools, n, 1, [*stream, 0])
-        with np.load(line.stats_path) as f:
-            axes = dict(f)
+        axes = None
+        if _BATCHED.intersection(metrics):
+            with np.load(line.stats_path) as f:
+                axes = dict(f)
         b = min(4, ref["repeats"])
         pos = reference_positions(pools, ids, b, [*stream, 1])
         validate_positions(pos, pools, ids, b)
-        measured = reference_scores(line.x, pools, ids, pos, axes, device, ref["batch_size"])
+        measured = reference_scores(
+            line.x, pools, ids, pos, axes, device, ref["batch_size"], metrics=metrics
+        )
         c = np.concatenate([pools[s][pos[0, :, s]] for s in range(2)], axis=1)
         y = np.repeat(line.x[ids[1]], b, axis=0)
-        scores = ReconstructionEvaluator.score(line.x[c], y=y, stats=axes)
+        scores = ReconstructionEvaluator.score(
+            line.x[c], y=y, stats=axes, metrics=metrics
+        )
         errors = {}
-        for metric, columns in METRIC_FIELDS.items():
+        for metric in metrics:
+            columns = METRIC_FIELDS[metric]
             direct = np.column_stack([scores[k] for k in columns])
-            np.testing.assert_allclose(measured[metric][0], direct, rtol=1e-5, atol=2e-6)
+            np.testing.assert_allclose(
+                measured[metric][0], direct, rtol=1e-5, atol=2e-6
+            )
             gap = np.abs(measured[metric][0] - direct)
             errors[metric] = float(np.nanmax(gap)) if np.isfinite(gap).any() else None
         checks.append(
@@ -199,7 +274,9 @@ def validation_check(data, cfg, device, dest):
                 "condition": label,
                 "cells": n,
                 "draws": b,
-                "max_abs_error": max(v for v in errors.values() if v is not None),
+                "max_abs_error": max(
+                    (v for v in errors.values() if v is not None), default=None
+                ),
                 "by_metric": errors,
             }
         )

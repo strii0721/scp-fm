@@ -123,12 +123,11 @@ def _centered_distance(w2, shift2, samples):
     return out
 
 
-def centered_w2(u, v, w2):
-    """Center the complete gene space, using the matched full W2 for each round."""
+def mean_distances(u, v, *, w2=None):
+    """All-gene mean error per round, optionally sharing the shift with centered W2."""
     u, v = np.asarray(u), np.asarray(v)
-    w2 = np.asarray(w2, dtype=np.float64)
-    if u.ndim != 3 or u.shape != v.shape or not u.size or w2.shape != (len(u),):
-        raise ValueError("Expected matching populations and one W2 per round")
+    if u.ndim != 3 or u.shape != v.shape or not u.size:
+        raise ValueError("Expected matching populations [round, cell, gene]")
     # Subtract first to cancel any large common offset. The mean difference
     # is invariant to cell order and does not require a cell correspondence.
     diff = np.stack(
@@ -137,19 +136,32 @@ def centered_w2(u, v, w2):
             for a, b in zip(u, v, strict=True)
         ]
     )
-    return _centered_distance(
-        w2, np.einsum("ij,ij->i", diff, diff), lambda i: (u[i], v[i])
-    )
+    shift2 = np.einsum("ij,ij->i", diff, diff)
+    if not np.isfinite(shift2).all():
+        raise ValueError("Expected finite gene means")
+    result = {"mean_l2": np.sqrt(shift2)}
+    if w2 is not None:
+        w2 = np.asarray(w2, dtype=np.float64)
+        if w2.shape != (len(u),):
+            raise ValueError("Expected one W2 per round")
+        result["centered_w2"] = _centered_distance(w2, shift2, lambda i: (u[i], v[i]))
+    return result
 
 
-def reference_centered_w2(expression, pools, ids, positions, w2, batch_size):
-    """Use the existing C and Y cell IDs and their per-draw, uncentered W2.
+def centered_w2(u, v, w2):
+    """Center the complete gene space, using the matched full W2 for each round."""
+    return mean_distances(u, v, w2=w2)["centered_w2"]
+
+
+def reference_mean_distances(expression, pools, ids, positions, batch_size, *, w2=None):
+    """Compute mean distances for C and Y and optionally center their known W2.
 
     For small pools the squared distance between means is the sum of two
     within-sample mean inner products minus twice the cross-sample mean.
     This avoids materializing a [replicate, cell, gene] tensor.
     """
-    w2 = np.asarray(w2, dtype=np.float64)
+    if w2 is not None:
+        w2 = np.asarray(w2, dtype=np.float64)
     if (
         ids.ndim != 3
         or ids.shape[0] != 2
@@ -159,12 +171,14 @@ def reference_centered_w2(expression, pools, ids, positions, w2, batch_size):
         or not positions.size
         or batch_size < 1
         or positions.shape != (ids.shape[1], positions.shape[1], 2, ids.shape[2] // 2)
-        or w2.shape != (*positions.shape[:2], 1)
+        or (w2 is not None and w2.shape != (*positions.shape[:2], 1))
     ):
         raise ValueError("Expected matched Y, reference draws and W2 scores")
     pool = np.concatenate(pools)
     n = ids.shape[2]
-    result = np.empty_like(w2)
+    result = {"mean_l2": np.empty((*positions.shape[:2], 1), dtype=np.float64)}
+    if w2 is not None:
+        result["centered_w2"] = np.empty_like(w2)
     gram = None
     with threadpool_limits(limits=1, user_api="blas"):
         # Bound the Gram table by the memory of one full expression batch.
@@ -201,12 +215,25 @@ def reference_centered_w2(expression, pools, ids, positions, w2, batch_size):
                     cc = gram[indices[:, :, None], indices[:, None, :]].mean(
                         axis=(1, 2)
                     )
-                    shift2 = np.maximum(
-                        cc + y_norm - 2 * y_dot[indices].mean(axis=1), 0
+                    shift2 = cc + y_norm - 2 * y_dot[indices].mean(axis=1)
+                    # Near-equal means can lose precision in the Gram subtraction.
+                    for j in np.flatnonzero(shift2 <= np.sqrt(np.finfo(float).eps) * (cc + y_norm)):
+                        difference = (expression[pool[indices[j]]] - y).mean(axis=0)
+                        shift2[j] = difference @ difference
+                if not np.isfinite(shift2).all():
+                    raise ValueError("Expected finite reference means")
+                result["mean_l2"][r, block, 0] = np.sqrt(shift2)
+                if w2 is not None:
+                    result["centered_w2"][r, block, 0] = _centered_distance(
+                        w2[r, block, 0],
+                        shift2,
+                        lambda b, idx=indices, target=y: (expression[pool[idx[b]]], target),
                     )
-                result[r, block, 0] = _centered_distance(
-                    w2[r, block, 0],
-                    shift2,
-                    lambda b, idx=indices, target=y: (expression[pool[idx[b]]], target),
-                )
     return result
+
+
+def reference_centered_w2(expression, pools, ids, positions, w2, batch_size):
+    """Center full W2 scores for the stored C and Y draws."""
+    return reference_mean_distances(
+        expression, pools, ids, positions, batch_size, w2=w2
+    )["centered_w2"]

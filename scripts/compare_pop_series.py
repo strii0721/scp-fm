@@ -80,6 +80,8 @@ def _checked_sw2(archive, group, shape):
         metrics = (*metrics, "centered_w2")
         if sw2.shape != (*shape, 1):
             raise ValueError("Expected Y-only reference scores for centered W2")
+    if f"{group}_mean_l2" in archive.files:
+        metrics = (*metrics, "mean_l2")
     # Y is the final column in old paired archives and the only column now.
     width = sw2.shape[-1] if sw2.ndim == 3 else 0
     if width not in (1, 2) or (width == 1 and len(metrics) == 1):
@@ -109,8 +111,9 @@ def reference_check(old, new):
         groups = {key.removesuffix("_positions") for key in a.files if key.endswith("_positions")}
         legacy = {f"{k}_{m}" for k in groups for m in ("positions", "sw2")}
         expanded = {f"{k}_{m}" for k in groups for m in ("positions", *REFERENCE_METRICS)}
-        current = expanded | {f"{k}_centered_w2" for k in groups}
-        if not groups or any(set(s.files) not in (legacy, expanded, current) for s in (a, b)):
+        centered = expanded | {f"{k}_centered_w2" for k in groups}
+        current = centered | {f"{k}_mean_l2" for k in groups}
+        if not groups or any(set(s.files) not in (legacy, expanded, centered, current) for s in (a, b)):
             raise ValueError("Different or incomplete reference groups")
         for group in sorted(groups):
             name = f"{group}_positions"

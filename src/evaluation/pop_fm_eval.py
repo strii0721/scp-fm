@@ -14,12 +14,30 @@ from src.data.pop_dataset import sampling_plan
 from src.evaluation.pop_stats import group_average, target_bootstrap
 from src.utils.io import atomic_json_save
 
-ERRORS = ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
+SLICED_METRICS = ("sw2", "centered_sw2")
+GENE_METRICS = ("variance_mae", "zero_mae", "corr_rmse")
+ERRORS = ("centered_sw2", *GENE_METRICS)
 # Training diagnostics remain separate from the reconstruction endpoint.
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
-METRIC_FIELDS = {m: (f"generated_holdout_{m}",) for m in ("w2", "centered_w2", "sw2", *ERRORS)}
+METRIC_FIELDS = {
+    m: (f"generated_holdout_{m}",)
+    for m in ("w2", "centered_w2", *SLICED_METRICS, "mean_l2", *GENE_METRICS)
+}
 SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
 FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
+
+
+def select_metrics(metrics=None):
+    """Validate requested reconstruction metrics and keep the report column order."""
+    if metrics is None:
+        return tuple(METRIC_FIELDS)
+    names = (metrics,) if isinstance(metrics, str) else tuple(metrics)
+    unknown = [m for m in names if m not in METRIC_FIELDS]
+    if unknown:
+        raise ValueError(f"Unknown reconstruction metrics: {unknown}")
+    if not names or len(set(names)) != len(names):
+        raise ValueError("Choose at least one metric without duplicates")
+    return tuple(m for m in METRIC_FIELDS if m in names)
 
 
 def project(cells, stats):
@@ -34,43 +52,57 @@ def projections(cells, stats):
     return np.sort(project(cells, stats), axis=1)
 
 
-def features(cells, stats):
-    """Compute population-level statistics for the selected genes in expression space."""
+def features(cells, stats, *, metrics=ERRORS):
+    """Compute only the requested PCA and selected-gene statistics."""
+    result = {}
+    if any(m in metrics for m in SLICED_METRICS):
+        result["projections"] = projections(cells, stats)
+    if not any(m in metrics for m in GENE_METRICS):
+        return result
     x = cells[..., stats["selected"]].astype(np.float64)
-    centered = x - x.mean(axis=1, keepdims=True)
-    squared = np.sum(centered**2, axis=1)
-    valid = np.ptp(x, axis=1) > 0
-    unit = centered / np.sqrt(np.where(valid, squared, 1.0))[:, None, :]
-    # A constant generated gene has correlation zero with every other gene.
-    unit *= valid[:, None, :]
-    correlation = unit.transpose(0, 2, 1) @ unit
-    i, j = np.triu_indices(x.shape[-1], k=1)
-    return {
-        "projections": projections(cells, stats),
-        "variance": squared / (x.shape[1] - 1),
-        "zero": np.mean(x == 0, axis=1),
-        "corr": correlation[:, i, j],
-        "pairs": valid[:, i] & valid[:, j],
-    }
+    if "zero_mae" in metrics:
+        result["zero"] = np.mean(x == 0, axis=1)
+    if "variance_mae" in metrics or "corr_rmse" in metrics:
+        centered = x - x.mean(axis=1, keepdims=True)
+        squared = np.sum(centered**2, axis=1)
+        if "variance_mae" in metrics:
+            result["variance"] = squared / (x.shape[1] - 1)
+        if "corr_rmse" in metrics:
+            valid = np.ptp(x, axis=1) > 0
+            unit = centered / np.sqrt(np.where(valid, squared, 1.0))[:, None, :]
+            # A constant generated gene has correlation zero with every other gene.
+            unit *= valid[:, None, :]
+            correlation = unit.transpose(0, 2, 1) @ unit
+            i, j = np.triu_indices(x.shape[-1], k=1)
+            result["corr"] = correlation[:, i, j]
+            result["pairs"] = valid[:, i] & valid[:, j]
+    return result
 
 
 def rms(delta):
     return np.sqrt(np.mean(delta**2, axis=(1, 2)))
 
 
-def compare(generated, reference):
+def compare(generated, reference, *, metrics=ERRORS):
     """The real sample determines the valid gene pairs for this comparison."""
-    delta = generated["projections"] - reference["projections"]
-    # Per-direction shifts commute with sorting, so center after projection.
-    mask = reference["pairs"]
-    n = mask.sum(axis=1)
-    ss = (((generated["corr"] - reference["corr"]) ** 2) * mask).sum(axis=1)
-    return {
-        "centered_sw2": rms(delta - delta.mean(axis=1, keepdims=True)),
-        "variance_mae": np.abs(generated["variance"] - reference["variance"]).mean(axis=1),
-        "zero_mae": np.abs(generated["zero"] - reference["zero"]).mean(axis=1),
-        "corr_rmse": np.sqrt(np.divide(ss, n, out=np.full_like(ss, np.nan), where=n > 0)),
-    }
+    result = {}
+    if any(m in metrics for m in SLICED_METRICS):
+        delta = generated["projections"] - reference["projections"]
+        if "sw2" in metrics:
+            result["sw2"] = rms(delta)
+        if "centered_sw2" in metrics:
+            # Per-direction shifts commute with sorting, so center after projection.
+            result["centered_sw2"] = rms(delta - delta.mean(axis=1, keepdims=True))
+    for key in ("variance", "zero"):
+        metric = f"{key}_mae"
+        if metric in metrics:
+            result[metric] = np.abs(generated[key] - reference[key]).mean(axis=1)
+    if "corr_rmse" in metrics:
+        mask = reference["pairs"]
+        n = mask.sum(axis=1)
+        ss = (((generated["corr"] - reference["corr"]) ** 2) * mask).sum(axis=1)
+        result["corr_rmse"] = np.sqrt(np.divide(ss, n, out=np.full_like(ss, np.nan), where=n > 0))
+    return result
 
 
 def score_row(scores, index):
@@ -93,30 +125,38 @@ class ReconstructionEvaluator:
         self.cfg = cfg
 
     @staticmethod
-    def score(generated, x=None, y=None, stats=None):
+    def score(generated, x=None, y=None, stats=None, *, metrics=None):
         """Score generated populations against Y, with shape [round, cell, gene].
 
         The optional x preserves the previous positional API. Its values are never
         used for scoring. Only Y defines the eligible pairs for correlation.
         """
-        from src.evaluation.pop_w2 import centered_w2, full_w2
+        from src.evaluation.pop_w2 import full_w2, mean_distances
 
-        if y is None or stats is None or generated.ndim != 3 or generated.shape != y.shape:
-            raise ValueError("Expected training statistics and matched generated and Y populations")
+        names = select_metrics(metrics)
+        if y is None or generated.ndim != 3 or generated.shape != y.shape:
+            raise ValueError("Expected matched generated and Y populations")
         if x is not None and x.shape != generated.shape:
             raise ValueError("Expected aligned input and generated populations")
-        pred, target = features(generated, stats), features(y, stats)
-        w2 = full_w2(generated, y)
-        values = {
-            "w2": w2,
-            "centered_w2": centered_w2(generated, y, w2),
-            "sw2": rms(pred["projections"] - target["projections"]),
-            **compare(pred, target),
-        }
-        return {METRIC_FIELDS[metric][0]: value for metric, value in values.items()}
+        values = {}
+        if any(m in names for m in (*SLICED_METRICS, *GENE_METRICS)):
+            if stats is None:
+                raise ValueError("Expected training statistics for selected metrics")
+            pred = features(generated, stats, metrics=names)
+            target = features(y, stats, metrics=names)
+            values.update(compare(pred, target, metrics=names))
+        if "w2" in names or "centered_w2" in names:
+            values["w2"] = full_w2(generated, y)
+        if "mean_l2" in names or "centered_w2" in names:
+            values.update(
+                mean_distances(
+                    generated, y, w2=values.get("w2") if "centered_w2" in names else None
+                )
+            )
+        return {METRIC_FIELDS[m][0]: values[m] for m in names}
 
     def reference_plan(self, expression, pools, ids, *, stream):
-        """Draw and validate C once per replicate for all seven metrics."""
+        """Draw and validate C once per replicate for all requested metrics."""
         from src.evaluation.pop_reference import reference_positions, validate_positions
 
         spec = self.cfg["evaluation"]["reference"]
@@ -128,16 +168,23 @@ class ReconstructionEvaluator:
             raise ValueError("Sample pool outside expression matrix")
         return positions
 
-    def references(self, expression, pools, ids, stats, *, stream, device="cpu"):
+    def references(self, expression, pools, ids, stats=None, *, stream, device="cpu", metrics=None):
         """Score C against the same Y used to evaluate the generated sample."""
         from src.evaluation.pop_reference import reference_scores
 
+        names = select_metrics(
+            self.cfg["evaluation"].get("metrics") if metrics is None else metrics
+        )
         positions = self.reference_plan(expression, pools, ids, stream=stream)
         batch_size = self.cfg["evaluation"]["reference"]["batch_size"]
-        real = reference_scores(expression, pools, ids, positions, stats, device, batch_size)
+        real = reference_scores(
+            expression, pools, ids, positions, stats, device, batch_size, metrics=names
+        )
         return positions, real
 
-    def evaluate_condition(self, generated, expression, pools, ids, stats, *, stream, device="cpu"):
+    def evaluate_condition(
+        self, generated, expression, pools, ids, stats=None, *, stream, device="cpu", metrics=None
+    ):
         """Score one condition and seed from saved [round, cell, gene] predictions.
 
         The two disjoint pools and ids[2, round, cell] index rows of expression.
@@ -150,10 +197,16 @@ class ReconstructionEvaluator:
         spec = self.cfg["evaluation"]["reference"]
         if ids.ndim != 3 or generated.shape != (*ids.shape[1:], expression.shape[1]):
             raise ValueError("Generated cells must match the recorded draws and gene dimension")
-        _, real = self.references(expression, pools, ids, stats, stream=stream, device=device)
-        scores = self.score(generated, y=expression[ids[1]], stats=stats)
+        names = select_metrics(
+            self.cfg["evaluation"].get("metrics") if metrics is None else metrics
+        )
+        _, real = self.references(
+            expression, pools, ids, stats, stream=stream, device=device, metrics=names
+        )
+        scores = self.score(generated, y=expression[ids[1]], stats=stats, metrics=names)
         results = {}
-        for metric, columns in METRIC_FIELDS.items():
+        for metric in names:
+            columns = METRIC_FIELDS[metric]
             model = np.column_stack([scores[c] for c in columns])
             means = round_means(metric, model, real[metric], spec["repeats"])
             results[metric] = (
@@ -162,25 +215,30 @@ class ReconstructionEvaluator:
         return results
 
     @torch.inference_mode()
-    def evaluate(self, model, data, seed, dest, device):
+    def evaluate(self, model, data, seed, dest, device, *, metrics=None):
         """Score a frozen model, storing matched draws for the final report."""
         model.eval()
         cfg = self.cfg
         ev = cfg["evaluation"]
         rows, draws, stats, references = [], {}, {}, {}
         absolute = ev["task"] == "reconstruction"
+        if not absolute and metrics is not None:
+            raise ValueError("Metric selection is only available for reconstruction")
+        names = select_metrics(ev.get("metrics") if metrics is None else metrics)
         if absolute:
             from src.evaluation.pop_reference import validation_check
 
-            validation_check(data, cfg, device, dest)
+            validation_check(data, cfg, device, dest, metrics=names)
         for index, line, label, key, ids in sampling_plan(data, cfg):
             if ids.shape != (2, ev["repeats"], data.cells) or key in draws:
                 raise ValueError(f"Invalid draw plan: {key}")
             draws[key] = ids
-            if line.name not in stats:
+            if line.name not in stats and (
+                not absolute or any(m in names for m in (*SLICED_METRICS, *GENE_METRICS))
+            ):
                 with np.load(line.stats_path) as file:
                     stats[line.name] = dict(file)
-            axes = stats[line.name]
+            axes = stats.get(line.name)
             if absolute:
                 positions, real = self.references(
                     line.x,
@@ -189,6 +247,7 @@ class ReconstructionEvaluator:
                     axes,
                     stream=[ev["seed"], seed, data.case_index, index, 83],
                     device=device,
+                    metrics=names,
                 )
                 references[key + "_positions"] = positions
                 for metric, values in real.items():
@@ -212,7 +271,7 @@ class ReconstructionEvaluator:
                 )
                 y = line.x[ids[1, section]]
                 if absolute:
-                    errors = self.score(generated, y=y, stats=axes)
+                    errors = self.score(generated, y=y, stats=axes, metrics=names)
                 else:
                     errors = compare(features(generated, axes), features(y, axes))
                 for offset in range(len(x)):
@@ -235,13 +294,15 @@ class ReconstructionEvaluator:
         np.savez_compressed(dest / "draws.npz", **draws)
         atomic_json_save(rows, dest / "scores.json")
 
-    def report(self, root, dest, manifest):
+    def report(self, root, dest, manifest, *, metrics=None):
         """Summarize complete runs, preserving the separate paired comparison protocol."""
         if self.cfg["evaluation"]["task"] == "comparison":
+            if metrics is not None:
+                raise ValueError("Metric selection is only available for reconstruction")
             return comparison_report(self.cfg, root, dest, manifest=manifest)
         from src.evaluation.reconstruction_report import reconstruction_report
 
-        return reconstruction_report(self.cfg, root, dest, manifest)
+        return reconstruction_report(self.cfg, root, dest, manifest, metrics=metrics)
 
 
 def evaluate(model, data, cfg, seed, dest, device):

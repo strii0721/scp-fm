@@ -86,12 +86,13 @@ def verify_samples(cfg, path, expected):
             raise ValueError(f"Incorrect sample identity in {path}")
     if cfg["evaluation"]["task"] != "reconstruction":
         return
-    from src.evaluation.pop_fm_eval import METRIC_FIELDS
+    from src.evaluation.pop_fm_eval import select_metrics
     from src.evaluation.pop_reference import validate_positions
 
+    metrics = select_metrics(cfg["evaluation"].get("metrics"))
     with np.load(path / "references.npz") as saved:
         if set(saved.files) != {
-            f"{k}_{metric}" for k in expected for metric in ("positions", *METRIC_FIELDS)
+            f"{k}_{metric}" for k in expected for metric in ("positions", *metrics)
         }:
             raise ValueError(f"Incomplete references in {path}")
         for k, (_, _, pools, ids) in expected.items():

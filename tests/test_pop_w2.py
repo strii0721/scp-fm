@@ -11,6 +11,7 @@ from src.evaluation.pop_w2 import (
     centered_w2,
     full_w2,
     reference_centered_w2,
+    reference_mean_distances,
     reference_w2,
 )
 
@@ -91,17 +92,22 @@ def test_reference_w2_reuses_draws_and_matches_both_cache_paths(large_offset):
     positions = reference_positions(pools, ids, 11, [9])
     expected = np.empty((3, 11, 1))
     centered = np.empty_like(expected)
+    means = np.empty_like(expected)
     for r, plan in enumerate(positions):
         for b, pair in enumerate(plan):
             c = x[np.concatenate([pools[s][pair[s]] for s in range(2)])]
             y = x[ids[1, r]]
             expected[r, b, 0] = _brute_force(c, y)
+            means[r, b, 0] = np.linalg.norm((c.astype(float) - y).mean(axis=0))
             centered[r, b, 0] = _brute_force(_center(c), _center(y))
 
     for batch_size in (1, 3, 16):
         result = reference_w2(x, pools, ids, positions, batch_size)
         assert result.shape == (3, 11, 1) and result.dtype == np.float64
         np.testing.assert_allclose(result, expected, rtol=1e-13, atol=1e-14)
+        mean_only = reference_mean_distances(x, pools, ids, positions, batch_size)
+        assert set(mean_only) == {"mean_l2"}
+        np.testing.assert_allclose(mean_only["mean_l2"], means, rtol=1e-12, atol=1e-13)
         values = reference_centered_w2(x, pools, ids, positions, result, batch_size)
         assert values.shape == (3, 11, 1)
         np.testing.assert_allclose(values, centered, rtol=1e-12, atol=1e-13)

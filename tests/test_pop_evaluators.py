@@ -1,5 +1,6 @@
 """Reusable evaluators, with no model fitting, GPU, or saved experiment outputs."""
 
+import csv
 import json
 
 import numpy as np
@@ -46,7 +47,8 @@ def test_dispatch_and_gene_outside_pca():
     scores = evaluator.score(z, x, x, stats)
     assert set(scores) == set(SCORE_FIELDS)
     for field, values in scores.items():
-        np.testing.assert_allclose(values, 2 if field == "generated_holdout_w2" else 0, atol=1e-12)
+        affected = field in {"generated_holdout_w2", "generated_holdout_mean_l2"}
+        np.testing.assert_allclose(values, 2 if affected else 0, atol=1e-12)
 
 
 def test_centered_w2_per_round_uses_genes_outside_pca_and_selected_genes():
@@ -60,11 +62,71 @@ def test_centered_w2_per_round_uses_genes_outside_pca_and_selected_genes():
     spread = np.array([0, 1, 5])
     pred[..., -1] = shift[:, None] + spread[:, None] * np.array([-1, 1, -1, 1])
     scores = evaluator.score(pred, y=y, stats=stats)
+    np.testing.assert_allclose(scores["generated_holdout_mean_l2"], shift)
     np.testing.assert_allclose(scores["generated_holdout_w2"], np.hypot(shift, spread))
     np.testing.assert_allclose(scores["generated_holdout_centered_w2"], spread, atol=1e-12)
     np.testing.assert_array_equal(scores["generated_holdout_centered_sw2"], 0)
     metrics = evaluator.evaluate_condition(pred, cells, pools, ids, stats, stream=[80])
     assert metrics["centered_w2"]["t_model"] == pytest.approx(spread.mean())
+
+
+def test_mean_l2_only_uses_all_genes_before_averaging(monkeypatch):
+    evaluator, cells, pools, ids, _ = setup_inputs()
+    y = cells[ids[1]]
+    pred = y.copy()
+    # Both shifted genes are outside the selected subset and the PCA basis.
+    pred[..., -2:] += np.array([[3, 4], [0, 0], [5, 12]])[:, None, :]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Mean error requires neither optimal assignment nor PCA")
+
+    monkeypatch.setattr("src.evaluation.pop_w2.linear_sum_assignment", unexpected)
+    monkeypatch.setattr("src.evaluation.pop_fm_eval.project", unexpected)
+    monkeypatch.setattr("src.evaluation.pop_reference.project", unexpected)
+    chosen = ["mean_l2"]
+    scores = evaluator.score(pred, y=y, stats=None, metrics=chosen)
+    assert set(scores) == {"generated_holdout_mean_l2"}
+    np.testing.assert_array_equal(scores["generated_holdout_mean_l2"], [5, 0, 13])
+    pos, refs = evaluator.references(cells, pools, ids, None, stream=[65], metrics=chosen)
+    c = cells[np.concatenate([pools[s][pos[:, :, s]] for s in range(2)], axis=2)]
+    expected = np.linalg.norm(c.mean(axis=2, dtype=float) - y.mean(axis=1)[:, None], axis=-1)
+    assert set(refs) == set(chosen)
+    np.testing.assert_allclose(refs["mean_l2"][..., 0], expected, atol=1e-12)
+    results = evaluator.evaluate_condition(
+        pred, cells, pools, ids, None, stream=[65], metrics=chosen
+    )
+    assert set(results) == set(chosen)
+    assert results["mean_l2"]["t_model"] == 6
+    assert results["mean_l2"]["tau"] == pytest.approx(np.sort(expected.mean(axis=0))[18])
+
+
+@pytest.mark.parametrize("chosen", [[], ["unknown"], ["mean_l2", "mean_l2"]])
+def test_reject_invalid_metric_selection(chosen):
+    evaluator, cells, pools, ids, stats = setup_inputs()
+    x, y = cells[ids]
+    with pytest.raises(ValueError):
+        evaluator.score(x, y=y, stats=stats, metrics=chosen)
+    with pytest.raises(ValueError):
+        evaluator.references(cells, pools, ids, stats, stream=[65], metrics=chosen)
+
+
+def test_metric_subsets_agree_with_full_evaluation():
+    evaluator, cells, pools, ids, stats = setup_inputs()
+    x, y = cells[ids]
+    full = evaluator.score(x, y=y, stats=stats)
+    draws, references = evaluator.references(cells, pools, ids, stats, stream=[80])
+    for chosen in [[m] for m in METRIC_FIELDS] + [["mean_l2", "zero_mae", "centered_sw2"]]:
+        scores = evaluator.score(x, y=y, stats=stats, metrics=chosen)
+        positions, refs = evaluator.references(
+            cells, pools, ids, stats, stream=[80], metrics=chosen
+        )
+        np.testing.assert_array_equal(positions, draws)
+        assert set(scores) == {f"generated_holdout_{name}" for name in chosen}
+        assert set(refs) == set(chosen)
+        for name in chosen:
+            field = f"generated_holdout_{name}"
+            np.testing.assert_allclose(scores[field], full[field], atol=1e-12)
+            np.testing.assert_allclose(refs[name], references[name], atol=1e-12)
 
 
 def test_all_scores_depend_on_y_and_ignore_x():
@@ -78,7 +140,7 @@ def test_all_scores_depend_on_y_and_ignore_x():
     before = evaluator.score(pred, y=y, stats=stats)
     changed_x = evaluator.score(pred, np.zeros_like(x), y, stats)
     changed_y = evaluator.score(pred, x, pred, stats)
-    assert len(before) == len(changed_x) == len(changed_y) == 7
+    assert len(before) == len(changed_x) == len(changed_y) == 8
     for metric, columns in METRIC_FIELDS.items():
         assert columns == (f"generated_holdout_{metric}",)
         (field,) = columns
@@ -103,7 +165,7 @@ def test_reference_values_ignore_excluded_input_cells():
         np.testing.assert_allclose(after[metric], before[metric], atol=1e-12)
 
 
-def test_shared_c_seven_bounds_match_direct_scoring():
+def test_shared_c_eight_bounds_match_direct_scoring():
     evaluator, cells, pools, ids, stats = setup_inputs()
     x, y = cells[ids]
     positions, references = evaluator.references(cells, pools, ids, stats, stream=[80])
@@ -189,6 +251,44 @@ def test_report_skips_only_rounds_with_undefined_y_correlations(tmp_path):
     assert corr["holdout"] == corr["t_model"] == corr["tau"] == 0.25
     assert corr["supported"]
     assert report["metrics"]["variance_mae"]["t_model"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("use_config", [False, True])
+def test_mean_only_report_from_partial_archive(tmp_path, use_config):
+    cfg = load_config("configs/experiments/exp_002.yaml")
+    cfg.update(cases=["B1"], seeds=[17])
+    cfg["evaluation"].update(repeats=2)
+    cfg["evaluation"]["reference"].update(repeats=2)
+    manifest = {"datasets": [{"name": "L", "reports": {"B1": {"candidates": ["g"]}}}]}
+    folder = tmp_path / job_id(("B1", 17, "pop"))
+    folder.mkdir()
+    rows = [
+        {
+            "line": "L",
+            "condition": "g",
+            "sample_key": "k",
+            "draw_hash": str(r),
+            "repeat": r,
+            "generated_holdout_mean_l2": value,
+        }
+        for r, value in enumerate([5.0, 13.0])
+    ]
+    (folder / "scores.json").write_text(json.dumps(rows))
+    np.savez(folder / "references.npz", k_mean_l2=np.array([[[2], [10]], [[14], [8]]]))
+    if use_config:
+        cfg["evaluation"]["metrics"] = ["mean_l2"]
+    report = ReconstructionEvaluator(cfg).report(
+        tmp_path, tmp_path, manifest, metrics=None if use_config else ["mean_l2"]
+    )
+    assert "sw2" not in report and "skipped_corr_rounds" not in report
+    assert set(report["metrics"]) == {"mean_l2"}
+    result = report["metrics"]["mean_l2"]
+    assert result["t_model"] == result["tau"] == 9
+    assert result["supported"]
+    with (tmp_path / "metric_references.csv").open() as f:
+        refs = list(csv.DictReader(f))
+    assert [r["metric"] for r in refs] == ["mean_l2", "mean_l2"]
+    assert [float(r["holdout"]) for r in refs] == [8, 9]
 
 
 def test_equal_line_weights_before_reference_quantile():

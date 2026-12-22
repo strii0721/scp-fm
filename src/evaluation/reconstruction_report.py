@@ -1,4 +1,4 @@
-"""Aggregate paired real and generated scores for all seven reconstruction metrics."""
+"""Aggregate paired real and generated scores for the selected reconstruction metrics."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from src.evaluation.pop_fm_eval import METRIC_FIELDS, SCORE_FIELDS
+from src.evaluation.pop_fm_eval import METRIC_FIELDS, SCORE_FIELDS, select_metrics
 from src.evaluation.pop_reference import threshold
 from src.evaluation.pop_stats import group_average
 from src.utils.io import atomic_json_save
@@ -47,10 +47,11 @@ def unavailable(spec):
     }
 
 
-def _read_runs(cfg, root, manifest):
+def _read_runs(cfg, root, manifest, names):
     """Average rounds within each condition/seed, keeping each C replicate separate."""
     from src.cli.run_pop_fm_val import job_id
 
+    fields = {col for m in names for col in METRIC_FIELDS[m]}
     ev = cfg["evaluation"]
     repeats = ev["repeats"]
     count = ev["reference"]["repeats"]
@@ -78,7 +79,7 @@ def _read_runs(cfg, root, manifest):
                 r = item["repeat"]
                 if item.get("control", False):
                     raise ValueError(f"Unexpected control in {path}")
-                for field in SCORE_FIELDS:
+                for field in fields:
                     if field not in item:
                         raise ValueError(f"Missing reconstruction score {field} in {path}")
                     value = item[field]
@@ -86,18 +87,25 @@ def _read_runs(cfg, root, manifest):
                         continue
                     if value is None or not np.isfinite(value) or value < 0:
                         raise ValueError(f"Invalid {field} in {path}")
-                missing = item[CORRELATION] is None
+                missing = CORRELATION in fields and item[CORRELATION] is None
                 identity = case, item["sample_key"], item["draw_hash"], missing
                 if draws.setdefault((*name, r), identity) != identity:
                     raise ValueError(f"Inconsistent samples or missing correlations in {path}")
-                rows.append(dict(case=case, seed=seed, **item))
+                rows.append(
+                    dict(
+                        case=case,
+                        seed=seed,
+                        **{k: v for k, v in item.items() if k not in SCORE_FIELDS or k in fields},
+                    )
+                )
                 grouped[name][r] = item
             with np.load(path / "references.npz") as archive:
                 for name, batch in grouped.items():
                     key = batch[0]["sample_key"]
                     if any(row["sample_key"] != key for row in batch.values()):
                         raise ValueError(f"Inconsistent sample key in {path}")
-                    for metric, columns in METRIC_FIELDS.items():
+                    for metric in names:
+                        columns = METRIC_FIELDS[metric]
                         model = np.asarray(
                             [[batch[r][col] for col in columns] for r in range(repeats)],
                             dtype=float,
@@ -111,10 +119,11 @@ def _read_runs(cfg, root, manifest):
     return rows, {key: np.mean(values, axis=0) for key, values in real.items()}
 
 
-def _decisions(conditions, lines, real, spec):
+def _decisions(conditions, lines, real, spec, names=tuple(METRIC_FIELDS)):
     """Weight conditions equally within lines and lines equally in the final estimates."""
     metrics, reference_rows, sw2_lines = {}, [], {}
-    for metric, columns in METRIC_FIELDS.items():
+    for metric in names:
+        columns = METRIC_FIELDS[metric]
         line_refs = {}
         for row in lines:
             name = row["line"]
@@ -149,23 +158,25 @@ def _decisions(conditions, lines, real, spec):
     return metrics, reference_rows, sw2_lines
 
 
-def reconstruction_report(cfg, root, dest, manifest):
+def reconstruction_report(cfg, root, dest, manifest, *, metrics=None):
     """Report each holdout metric and its matched C-to-Y empirical reference."""
     from src.cli.eval_pop_fm import write_csv
 
-    rows, real = _read_runs(cfg, root, manifest)
-    seeds = group_average(rows, ["line", "case", "condition", "seed"], SCORE_FIELDS)
-    conditions = group_average(seeds, ["line", "condition"], SCORE_FIELDS)
-    lines = group_average(conditions, ["line"], SCORE_FIELDS)
+    names = select_metrics(cfg["evaluation"].get("metrics") if metrics is None else metrics)
+    fields = tuple(col for m in names for col in METRIC_FIELDS[m])
+    rows, real = _read_runs(cfg, root, manifest, names)
+    seeds = group_average(rows, ["line", "case", "condition", "seed"], fields)
+    conditions = group_average(seeds, ["line", "condition"], fields)
+    lines = group_average(conditions, ["line"], fields)
     if not lines or {r["line"] for r in lines} != {d["name"] for d in manifest["datasets"]}:
         raise ValueError("Incomplete set of evaluation lines")
     metrics, references, sw2_lines = _decisions(
-        conditions, lines, real, cfg["evaluation"]["reference"]
+        conditions, lines, real, cfg["evaluation"]["reference"], names
     )
     skipped = [
         {k: row[k] for k in ("case", "line", "condition", "repeat")}
         for row in rows
-        if row[CORRELATION] is None and row["seed"] == cfg["seeds"][0]
+        if CORRELATION in fields and row[CORRELATION] is None and row["seed"] == cfg["seeds"][0]
     ]
     sw2_references = [
         {k: v for k, v in r.items() if k != "metric"} for r in references if r["metric"] == "sw2"
@@ -177,18 +188,21 @@ def reconstruction_report(cfg, root, dest, manifest):
         ("cell_lines", lines),
         ("metrics", [dict(metric=k, **v) for k, v in metrics.items()]),
         ("metric_references", references),
-        ("overall", [metrics["sw2"]]),
-        ("reference", sw2_references),
     ]:
         write_csv(dest / f"{name}.csv", table)
-    np.savez_compressed(dest / "reference_by_line.npz", **sw2_lines)
+    if "sw2" in metrics:
+        write_csv(dest / "overall.csv", [metrics["sw2"]])
+        write_csv(dest / "reference.csv", sw2_references)
+        np.savez_compressed(dest / "reference_by_line.npz", **sw2_lines)
     summary = {
         "records": len(rows),
         "cells": cfg["cells"],
         "conditions": len(conditions),
-        "sw2": metrics["sw2"],
         "metrics": metrics,
-        "skipped_corr_rounds": len(skipped),
     }
+    if "sw2" in metrics:
+        summary["sw2"] = metrics["sw2"]
+    if "corr_rmse" in metrics:
+        summary["skipped_corr_rounds"] = len(skipped)
     atomic_json_save(summary, dest / "summary.json")
     return summary
