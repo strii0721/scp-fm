@@ -65,12 +65,19 @@ def monitor(model, data, spec, device):
         a, b = (torch.stack([p[side] for p in pairs], dim=1) for side in range(2))
         recall = float(LatentEvaluator.score(a, b).mean())
         x, y = line.x[np.concatenate(ids, axis=1)]
+        gate_args = {}
+        if "gate_seed" in spec:
+            # Hold the final Bernoulli draws fixed without advancing the Gaussian stream.
+            rng = np.random.default_rng([spec["gate_seed"], data.case_index, li, 3])
+            uniform = rng.random(x.shape, dtype=np.float32)
+            gate_args["gate_uniform"] = torch.from_numpy(uniform).to(device)
         pred = model.reconstruct_from_population(
             torch.from_numpy(x).to(device),
             n,
             spec["ode_steps"],
             spec["ode_method"],
             noise=torch.from_numpy(np.concatenate(noises)).to(device),
+            **gate_args,
         )
         px, py, pg = (projections(batch, axes) for batch in (x, y, pred.cpu().numpy()))
         scores = {

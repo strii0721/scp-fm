@@ -81,6 +81,7 @@ class ConditionalFlowDecoder(nn.Module):
         self.num_slots = int(num_centers) + 1
         self.model_dim = int(model_dim)
         self.param_mode = param_mode
+        self.zero_gate = False
 
         self.x_norm = nn.LayerNorm(self.gene_dim)
         self.x_in = nn.Sequential(
@@ -125,7 +126,15 @@ class ConditionalFlowDecoder(nn.Module):
                 nn.Linear(self.model_dim, self.gene_dim),
             )
 
-    def _raw_head(
+    def enable_zero_gate(self) -> None:
+        """Add Bernoulli detection and conditional expression heads to the velocity model."""
+        if self.param_mode == "x1" or self.zero_gate:
+            raise ValueError("Expected a velocity decoder without existing expression heads")
+        self.detection_head = nn.Linear(self.model_dim, self.gene_dim)
+        self.expression_head = nn.Linear(self.model_dim, self.gene_dim)
+        self.zero_gate = True
+
+    def _hidden(
         self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if u.ndim == 1:
@@ -140,17 +149,24 @@ class ConditionalFlowDecoder(nn.Module):
         pop_kv = self.pop_proj(pop_emb) + self.slot_pos
         for blk in self.blocks:
             h = blk(h, pop_kv)
-        h = self.out_norm(h)
+        return self.out_norm(h), t_emb
+
+    def _projection(self, h: torch.Tensor, x_u: torch.Tensor) -> torch.Tensor:
         out = self.out_proj(h)
         if self.param_mode == "v_skip":
             # The input-dependent diagonal term can remove noise outside the
             # column space of the low-dimensional final linear projection.
             out = out + self.velocity_gate(h) * x_u
-        return out, t_emb
+        return out
+
+    def _expression(self, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return detection logits and strictly positive conditional amounts."""
+        return self.detection_head(h), F.softplus(self.expression_head(h))
 
     def predict_x1(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
         """Predict clean terminal expression ``x_1`` given ``(x_u, u, P)``."""
-        out, t_emb = self._raw_head(x_u, u, pop_emb)
+        h, t_emb = self._hidden(x_u, u, pop_emb)
+        out = self._projection(h, x_u)
         if self.param_mode != "x1":
             u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
             return x_u + (1.0 - u_view) * out
@@ -162,8 +178,8 @@ class ConditionalFlowDecoder(nn.Module):
     def forward(self, x_u: torch.Tensor, u: torch.Tensor, pop_emb: torch.Tensor) -> torch.Tensor:
         """Predict single-cell conditional velocity field ``v_psi(x_u, u; P)`` of shape ``(B, M, G)``."""
         if self.param_mode != "x1":
-            out, _ = self._raw_head(x_u, u, pop_emb)
-            return out
+            h, _ = self._hidden(x_u, u, pop_emb)
+            return self._projection(h, x_u)
         x1_hat = self.predict_x1(x_u, u, pop_emb)
         u_view = u[:, None, None] if u.ndim == 1 else u.unsqueeze(-1)
         denom = (1.0 - u_view).clamp_min(1e-2)
@@ -175,7 +191,16 @@ class ConditionalFlowDecoder(nn.Module):
         pop_emb: torch.Tensor,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
-        """Compute linear interpolation flow matching loss on target cells ``x_target``."""
+        """Return the velocity or endpoint loss without the auxiliary gate term."""
+        return self.loss_components(x_target, pop_emb, generator)[0]
+
+    def loss_components(
+        self,
+        x_target: torch.Tensor,
+        pop_emb: torch.Tensor,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Evaluate both losses on the same interpolant, with no Bernoulli sampling."""
         bsz, n_cells, n_genes = x_target.shape
         x_0 = torch.randn(
             (bsz, n_cells, n_genes), device=x_target.device, dtype=x_target.dtype, generator=generator
@@ -186,14 +211,23 @@ class ConditionalFlowDecoder(nn.Module):
 
         if self.param_mode != "x1":
             v_target = x_target - x_0
-            v_pred = self.forward(x_u, u, pop_emb)
-            return F.mse_loss(v_pred, v_target)
+            h, _ = self._hidden(x_u, u, pop_emb)
+            flow = F.mse_loss(self._projection(h, x_u), v_target)
+            if not self.zero_gate:
+                return flow, flow.new_zeros(())
+            logits, amount = self._expression(h)
+            detected = (x_target > 0).to(x_target.dtype)
+            gate = F.binary_cross_entropy_with_logits(logits, detected)
+            # The denominator includes every cell and gene, even when expression is zero.
+            gate = gate + (detected * (amount - x_target).square()).mean()
+            return flow, gate
 
         x1_pred = self.predict_x1(x_u, u, pop_emb)
         # Balanced weighting preserves early/mid trajectory capacity while sharpening endpoint denoising.
         weight = 1.0 + u_view
         per_cell_mse = (x1_pred - x_target).pow(2)
-        return (weight * per_cell_mse).mean()
+        loss = (weight * per_cell_mse).mean()
+        return loss, loss.new_zeros(())
 
     @torch.no_grad()
     def sample(
@@ -204,6 +238,7 @@ class ConditionalFlowDecoder(nn.Module):
         method: str = "heun",
         clamp_nonneg: bool = True,
         noise: torch.Tensor | None = None,
+        gate_uniform: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Generate ``num_cells`` conditionally independent expression profiles from ``pop_emb``."""
         bsz = pop_emb.shape[0]
@@ -212,11 +247,29 @@ class ConditionalFlowDecoder(nn.Module):
             raise ValueError("Expected heun/euler and a positive number of steps")
         if noise is not None and noise.shape != shape:
             raise ValueError("Invalid noise shape")
+        if self.zero_gate:
+            if method != "heun":
+                raise ValueError("The zero gate requires Heun integration")
+            if (
+                gate_uniform is None
+                or gate_uniform.shape != shape
+                or gate_uniform.device != pop_emb.device
+                or not gate_uniform.is_floating_point()
+                or not ((gate_uniform >= 0) & (gate_uniform < 1)).all()
+            ):
+                raise ValueError("Expected independent gate_uniform draws in [0, 1) matching the noise")
+        elif gate_uniform is not None:
+            raise ValueError("gate_uniform requires an enabled zero gate")
         x = noise if noise is not None else torch.randn(shape, device=pop_emb.device, dtype=pop_emb.dtype)
         n_steps = max(1, int(num_steps))
         dt = 1.0 / float(n_steps)
         for step in range(n_steps):
             u0 = torch.full((bsz, num_cells), step * dt, device=pop_emb.device, dtype=pop_emb.dtype)
+            if self.zero_gate and step == n_steps - 1:
+                # Replace the final integration step. The two heads see x at (n-1)/n.
+                h, _ = self._hidden(x, u0, pop_emb)
+                logits, amount = self._expression(h)
+                return torch.where(gate_uniform < logits.sigmoid(), amount, 0.0)
             if self.param_mode == "x1" and step == n_steps - 1:
                 # Exact endpoint projection on final step prevents 1/(1-u) discretization overshoot.
                 x = self.predict_x1(x, u0, pop_emb)

@@ -75,6 +75,20 @@ def _valid_monitor(values):
     )
 
 
+def _valid_gated_losses(row, spec):
+    """Require both decoder terms for selection and the penalty only for training."""
+    for name in ("train_flow", "train_gate", "validation_flow", "validation_gate", "orthogonal"):
+        value = row.get(name)
+        if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+            return False
+    train = row["train_flow"] + row["train_gate"]
+    return (
+        row.get("train") == train
+        and row.get("train_total") == train + spec["lambda_orth"] * row["orthogonal"]
+        and row.get("validation") == row["validation_flow"] + row["validation_gate"]
+    )
+
+
 def verify_fit(path, spec, key, *, filename="fit.json"):
     record = json.loads((path / filename).read_text())
     history = json.loads((path / "history.json").read_text())
@@ -90,6 +104,7 @@ def verify_fit(path, spec, key, *, filename="fit.json"):
             ("monitor" in row)
             != (row["epoch"] % spec["monitor"]["every"] == 0 or row is history[-1])
             or ("monitor" in row and not _valid_monitor(row["monitor"]))
+            or ("gate_seed" in spec["monitor"] and not _valid_gated_losses(row, spec))
             for row in history
         )
         or min(history, key=lambda r: r["validation"]) != record["best"]

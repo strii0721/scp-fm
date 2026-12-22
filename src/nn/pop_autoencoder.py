@@ -52,6 +52,9 @@ class PopAutoencoder(nn.Module):
             )
         else:
             raise ValueError(f"Unknown population representation: {method}")
+        # Initialize the new heads last to preserve both baseline initializations.
+        if c.get("zero_gate", False):
+            self.decoder.enable_zero_gate()
 
     def encode(self, x: torch.Tensor, return_weights: bool = False):
         if return_weights:
@@ -63,14 +66,20 @@ class PopAutoencoder(nn.Module):
     def losses(
         self, cells: torch.Tensor, generator: torch.Generator
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        flow, gate, orth = self.loss_components(cells, generator)
+        return flow + gate, orth
+
+    def loss_components(
+        self, cells: torch.Tensor, generator: torch.Generator
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         population = self.encoder(cells)
-        loss = self.decoder.compute_flow_loss(cells, population, generator)
+        flow, gate = self.decoder.loss_components(cells, population, generator)
         orth = (
             self.encoder.orthogonality_loss()
             if isinstance(self.encoder, PopulationEncoder)
-            else loss.new_zeros(())
+            else flow.new_zeros(())
         )
-        return loss, orth
+        return flow, gate, orth
 
     @torch.no_grad()
     def reconstruct_from_population(
@@ -81,7 +90,8 @@ class PopAutoencoder(nn.Module):
         method: str = "heun",
         clamp_nonneg: bool = True,
         noise: torch.Tensor | None = None,
+        gate_uniform: torch.Tensor | None = None,
     ) -> torch.Tensor:
         return self.decoder.sample(
-            self.encoder(x_pool), num_cells, num_steps, method, clamp_nonneg, noise
+            self.encoder(x_pool), num_cells, num_steps, method, clamp_nonneg, noise, gate_uniform
         )

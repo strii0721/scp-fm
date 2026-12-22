@@ -54,7 +54,7 @@ def check_schedule(spec):
 
 
 def stop_reason(history, spec):
-    """Recompute from validation MSE alone, including when resuming or verifying a fit."""
+    """Recompute from the validation objective, including on resume and verification."""
     reference = float("inf")
     wait = 0
     for epoch, row in enumerate(history, 1):
@@ -95,9 +95,22 @@ def batches(data, split, count, size, seed, device):
             yield x.to(device, non_blocking=True)
 
 
+def _components(model, x, noise, gated):
+    if gated:
+        return model.loss_components(x, noise)
+    flow, orth = model.losses(x, noise)
+    return flow, flow.new_zeros(()), orth
+
+
 def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     spec = cfg["train"]
     check_schedule(spec)
+    gated = cfg["model"].get("zero_gate", False)
+    settings = spec["monitor"]
+    if gated != ("gate_seed" in settings) or (
+        gated and (type(settings["gate_seed"]) is not int or settings["gate_seed"] < 0)
+    ):
+        raise ValueError("Set a non-negative monitor.gate_seed only for the zero gate")
     check_monitor_pools(data, spec["monitor"])
     if spec["lambda_cons"] != 0:
         raise ValueError("Independent validation requires lambda_cons=0")
@@ -150,7 +163,7 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         start = time.monotonic()
         model.train()
         noise = torch.Generator(device=device).manual_seed(seed + 1000 * (epoch + 1))
-        total = torch.zeros(3, device=device)
+        total = torch.zeros(4, device=device)
         train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
         for i, x in enumerate(train):
             step = epoch * steps + i + 1
@@ -160,25 +173,29 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
             lr = opt.param_groups[0]["lr"]
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                dec, orth = model.losses(x, noise)
-                loss = dec + spec["lambda_orth"] * orth
+                flow, gate, orth = _components(model, x, noise, gated)
+                loss = flow + gate + spec["lambda_orth"] * orth
             loss.backward()
             grad = torch.nn.utils.clip_grad_norm_(model.parameters(), spec["grad_clip"])
             opt.step()
-            total += torch.stack((dec.detach(), orth.detach(), grad))
+            total += torch.stack((flow.detach(), gate.detach(), orth.detach(), grad))
             if i == 0 and epoch == 0:
                 print(f"First step loss={loss.item():.6f}, grad={grad.item():.4f}", flush=True)
 
         # Fixed validation batches, times and noise across epochs and methods.
         model.eval()
-        val = torch.zeros((), device=device)
+        validation = torch.zeros(2, device=device)
         val_n = spec["validation_batches"]
         noise = torch.Generator(device=device).manual_seed(seed + 701)
         with torch.inference_mode():
             for x in batches(data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device):
-                val += model.losses(x, noise)[0]
-        train_dec, orth_mean, grad_norm = (total / steps).tolist()
-        val = float(val / val_n)
+                flow, gate, _ = _components(model, x, noise, gated)
+                validation += torch.stack((flow, gate))
+        train_flow, train_gate, orth_mean, grad_norm = (total / steps).tolist()
+        val_flow, val_gate = (validation / val_n).tolist()
+        train_dec = train_flow + train_gate
+        # The orthogonality penalty regularizes training only.
+        val = val_flow + val_gate
         if not np.isfinite([train_dec, orth_mean, grad_norm, val]).all():
             raise FloatingPointError(f"Invalid training statistics at epoch {epoch + 1}")
         row = {
@@ -189,6 +206,14 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
             "grad_norm": grad_norm,
             "lr": lr,
         }
+        if gated:
+            row.update(
+                train_flow=train_flow,
+                train_gate=train_gate,
+                train_total=train_dec + spec["lambda_orth"] * orth_mean,
+                validation_flow=val_flow,
+                validation_gate=val_gate,
+            )
         history.append(row)
         if (epoch + 1) * steps >= spec["warmup_steps"]:
             scheduler.step(val)

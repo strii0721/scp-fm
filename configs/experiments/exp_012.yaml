@@ -1,0 +1,16 @@
+_base_: exp_002.yaml
+runtime:
+  exp_name: exp_012
+model:
+  zero_gate: true
+train:
+  monitor:
+    gate_seed: 12017
+evaluation:
+  # Seed sequences additionally include the fit seed, fold and condition index.
+  gate_seed: 12018
+  paired:
+    data: exp_002/data
+    directory: exp_002/refine
+    # Full gene variance and zero fraction, 200 HVGs for correlations.
+    audit_sha256: 090a19e5827ccc3118fdeeb7e18362ca5ade8f2d896eff6a7eceb5b13d2a608e
