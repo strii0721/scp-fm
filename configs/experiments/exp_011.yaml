@@ -1,0 +1,12 @@
+# Re-score archived checkpoints only. No fitting or model selection.
+_base_: exp_002.yaml
+runtime:
+  exp_name: exp_011
+sources: [exp_002, exp_006, exp_009, exp_010]
+data_id: 87f98db9798b170697fad643fa7f34456a0a1795f88de5bb44d0ef56bdb023dd
+replay:
+  projection_stream: 211
+  # A is an independent replay, not a copy of the original scores.
+  reference_atol: 0.000002
+  overall_atol: 0.0001
+  draw_atol: 0.001
