@@ -70,15 +70,21 @@ def _gene_summary(x):
     return ss / (x.shape[1] - 1), zero, corr, varying
 
 
-def _holdout_errors(x, target, pairs):
-    variance, zero, corr, _ = _gene_summary(x)
-    var_y, zero_y, corr_y, _ = target
-    i, j = pairs
-    # An empty set of valid Y pairs yields NaN for every C in this round.
+def _target(x):
+    variance, zero, corr, varying = _gene_summary(x)
+    valid = varying[0]
+    pairs = torch.triu(valid[:, None] & valid[None, :], diagonal=1).nonzero(as_tuple=True)
+    return variance, zero, corr, pairs
+
+
+def _gene_errors(summary, target):
+    variance, zero, corr, _ = summary
+    var_target, zero_target, corr_target, (i, j) = target
+    # No eligible pairs on this side yields NaN for every C in the round.
     return {
-        "variance_mae": (variance - var_y).abs().mean(dim=1),
-        "zero_mae": (zero - zero_y).abs().mean(dim=1),
-        "corr_rmse": (corr[:, i, j] - corr_y[:, i, j]).square().mean(dim=1).sqrt(),
+        "variance_mae": (variance - var_target).abs().mean(dim=1),
+        "zero_mae": (zero - zero_target).abs().mean(dim=1),
+        "corr_rmse": (corr[:, i, j] - corr_target[:, i, j]).square().mean(dim=1).sqrt(),
     }
 
 
@@ -92,11 +98,8 @@ def _cache(expression, pool, axes, device, batch_size):
 
 
 @torch.inference_mode()
-def reference_scores(expression, pools, ids, positions, axes, device, batch_size):
-    """Return one [round, replicate, column] array per metric on shared draws.
-
-    SW2 and W2 have X and Y columns. The four other errors use only Y.
-    """
+def projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size):
+    """Batched Torch calculations for the two sliced distances and three gene errors."""
     cache = [_cache(expression, pool, axes, device, batch_size) for pool in pools]
     fixed = []
     for side, pool in enumerate(pools):
@@ -113,33 +116,36 @@ def reference_scores(expression, pools, ids, positions, axes, device, batch_size
         if metric != "w2"
     }
     for r, plan in enumerate(positions):
-        y = _gene_summary(fixed[1][r : r + 1, :, dim:])
-        valid = y[-1][0]
-        pairs = torch.triu(valid[:, None] & valid[None, :], diagonal=1).nonzero(as_tuple=True)
+        targets = [_target(v[r : r + 1, :, dim:]) for v in fixed]
         indices = torch.as_tensor(plan.astype(np.int64), device=device)
         for start in range(0, len(plan), batch_size):
             section = slice(start, start + batch_size)
             c = torch.cat([cache[s][indices[section, s]] for s in range(2)], dim=1)
             proj = c[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
-            dx = proj - ordered[0][r]
-            dy = proj - ordered[1][r]
-            result["sw2"][r, section, 0] = dx.square().mean(dim=(1, 2)).sqrt()
-            result["sw2"][r, section, 1] = dy.square().mean(dim=(1, 2)).sqrt()
-            # Center the difference from Y along the sorted cells in each direction.
-            centered = dy - dy.mean(dim=2, keepdim=True)
-            result["centered_sw2"][r, section, 0] = centered.square().mean(dim=(1, 2)).sqrt()
-            for metric, values in _holdout_errors(c[:, :, dim:], y, pairs).items():
-                result[metric][r, section, 0] = values
-    scores = {name: v.cpu().numpy() for name, v in result.items()}
+            # Reuse projections and correlation matrices of C across both sides.
+            summary = _gene_summary(c[:, :, dim:])
+            for side, target in enumerate(targets):
+                delta = proj - ordered[side][r]
+                result["sw2"][r, section, side] = delta.square().mean(dim=(1, 2)).sqrt()
+                centered = delta - delta.mean(dim=2, keepdim=True)
+                result["centered_sw2"][r, section, side] = centered.square().mean(dim=(1, 2)).sqrt()
+                for metric, values in _gene_errors(summary, target).items():
+                    result[metric][r, section, side] = values
+    return {name: v.cpu().numpy() for name, v in result.items()}
+
+
+def reference_scores(expression, pools, ids, positions, axes, device, batch_size):
+    """Return [round, replicate, X/Y] for every metric using the same C draws."""
+    scores = projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size)
     scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
     return scores
 
 
 def threshold(model_means, reference_means, quantile):
-    """Take the maximum, if needed, only after averaging the columns separately."""
+    """Take the larger of the two means for the model and for each real replicate."""
     model, real = (np.asarray(v, dtype=float) for v in (model_means, reference_means))
-    if model.shape not in ((1,), (2,)) or real.ndim != 2 or real.shape[1:] != model.shape:
-        raise ValueError("Expected one or two matching score columns per replicate")
+    if model.shape != (2,) or real.ndim != 2 or real.shape[1:] != model.shape:
+        raise ValueError("Expected X and Y score columns per replicate")
     if (
         not len(real)
         or not 0 < quantile <= 1
@@ -150,8 +156,8 @@ def threshold(model_means, reference_means, quantile):
     tau = float(np.sort(real.max(axis=1))[rank - 1])
     t_model = float(model.max())
     return {
-        "input": float(model[0]) if len(model) == 2 else None,
-        "holdout": float(model[-1]),
+        "input": float(model[0]),
+        "holdout": float(model[1]),
         "t_model": t_model,
         "tau": tau,
         "rank": rank,

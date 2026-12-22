@@ -18,9 +18,8 @@ ERRORS = ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
 # Columns for X and Y are kept separate until the final, line-weighted mean.
 METRIC_FIELDS = {
-    "sw2": DISTANCES[:2],
-    "w2": ("generated_input_w2", "generated_holdout_w2"),
-    **{metric: (metric,) for metric in ERRORS},
+    metric: (f"generated_input_{metric}", f"generated_holdout_{metric}")
+    for metric in ("sw2", "w2", *ERRORS)
 }
 SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
 FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
@@ -63,7 +62,7 @@ def rms(delta):
 
 
 def compare(generated, reference):
-    """Only Y determines the set of valid gene pairs for both methods."""
+    """The real sample determines the valid gene pairs for this comparison."""
     delta = generated["projections"] - reference["projections"]
     # Per-direction shifts commute with sorting, so center after projection.
     mask = reference["pairs"]
@@ -77,8 +76,21 @@ def compare(generated, reference):
     }
 
 
+def score_row(scores, index):
+    """Serialize a draw. Only correlations without eligible gene pairs may be missing."""
+    row = {}
+    for field, values in scores.items():
+        value = float(values[index])
+        if np.isnan(value) and field in ("corr_rmse", *METRIC_FIELDS["corr_rmse"]):
+            value = None
+        elif not np.isfinite(value) or value < 0:
+            raise FloatingPointError(f"Invalid {field} at draw {index}")
+        row[field] = value
+    return row
+
+
 class ReconstructionEvaluator:
-    """Six absolute reconstruction metrics. The paired tasks use only the four Y errors."""
+    """Compare all six metrics to X and Y. Paired model comparisons use four Y errors."""
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -88,28 +100,27 @@ class ReconstructionEvaluator:
         """Per-draw scores for aligned [round, cell, gene] arrays, before aggregation.
 
         stats contains the training mean, PCA components, directions and selected genes.
-        W2 always receives all genes. Missing Y correlations are represented by NaN.
+        W2 always receives all genes. A side without valid reference gene pairs has NaN correlation error.
         """
         from src.evaluation.pop_w2 import full_w2
 
         if not (generated.shape == x.shape == y.shape and x.ndim == 3):
             raise ValueError("Expected matched [round, cell, gene] populations")
-        pred, holdout = features(generated, stats), features(y, stats)
-        return {
-            "generated_input_sw2": rms(pred["projections"] - projections(x, stats)),
-            "generated_holdout_sw2": rms(pred["projections"] - holdout["projections"]),
-            "generated_input_w2": full_w2(generated, x),
-            "generated_holdout_w2": full_w2(generated, y),
-            **compare(pred, holdout),
-        }
+        pred = features(generated, stats)
+        scores = {}
+        for side, cells in enumerate((x, y)):
+            target = features(cells, stats)
+            values = {
+                "sw2": rms(pred["projections"] - target["projections"]),
+                "w2": full_w2(generated, cells),
+                **compare(pred, target),
+            }
+            scores.update({METRIC_FIELDS[name][side]: value for name, value in values.items()})
+        return scores
 
-    def references(self, expression, pools, ids, stats, *, stream, device="cpu"):
-        """Draw C once per replicate and share its rows across all metrics."""
-        from src.evaluation.pop_reference import (
-            reference_positions,
-            reference_scores,
-            validate_positions,
-        )
+    def reference_plan(self, expression, pools, ids, *, stream):
+        """Draw and validate C once per replicate for both comparisons and all metrics."""
+        from src.evaluation.pop_reference import reference_positions, validate_positions
 
         spec = self.cfg["evaluation"]["reference"]
         if spec["batch_size"] < 1 or not 0 < spec["quantile"] <= 1:
@@ -118,9 +129,15 @@ class ReconstructionEvaluator:
         validate_positions(positions, pools, ids, spec["repeats"])
         if any((pool >= len(expression)).any() for pool in pools):
             raise ValueError("Sample pool outside expression matrix")
-        real = reference_scores(
-            expression, pools, ids, positions, stats, device, spec["batch_size"]
-        )
+        return positions
+
+    def references(self, expression, pools, ids, stats, *, stream, device="cpu"):
+        """Score C on both sides using a shared reference plan."""
+        from src.evaluation.pop_reference import reference_scores
+
+        positions = self.reference_plan(expression, pools, ids, stream=stream)
+        batch_size = self.cfg["evaluation"]["reference"]["batch_size"]
+        real = reference_scores(expression, pools, ids, positions, stats, device, batch_size)
         return positions, real
 
     def evaluate_condition(self, generated, expression, pools, ids, stats, *, stream, device="cpu"):
@@ -203,11 +220,7 @@ class ReconstructionEvaluator:
                     errors = compare(features(generated, axes), features(y, axes))
                 for offset in range(len(x)):
                     r = start + offset
-                    measures = {k: float(v[offset]) for k, v in errors.items()}
-                    if np.isnan(measures["corr_rmse"]):
-                        measures["corr_rmse"] = None
-                    if any(v is not None and not np.isfinite(v) for v in measures.values()):
-                        raise FloatingPointError(f"Non-finite error: {key}, round {r}")
+                    measures = score_row(errors, offset)
                     rows.append(
                         {
                             "line": line.name,

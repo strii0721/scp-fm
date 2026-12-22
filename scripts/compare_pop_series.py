@@ -76,15 +76,20 @@ def _checked_sw2(archive, group, shape):
     """Verify the complete per-condition scores but only compare SW2 across versions."""
     sw2 = archive[f"{group}_sw2"]
     metrics = REFERENCE_METRICS if f"{group}_w2" in archive.files else ("sw2",)
+    # Earlier six-metric runs stored a Y column only for the last four errors.
+    error_width = None
     for metric in metrics:
         key = f"{group}_{metric}"
         x = sw2 if metric == "sw2" else archive[key]
-        columns = 1 if metric in HOLDOUT_ERRORS else 2
+        if metric in HOLDOUT_ERRORS and error_width is None:
+            error_width = 1 if x.shape == (*shape, 1) else 2
+        columns = error_width if metric in HOLDOUT_ERRORS else 2
         if x.shape != (*shape, columns):
             raise ValueError(f"Inconsistent reference distances for {key}")
         if metric == "corr_rmse":
-            # Missing valid Y gene pairs remove the entire round for every replicate.
-            x = x[~np.isnan(x).all(axis=(1, 2))]
+            # Each comparison sample determines eligibility across all replicates.
+            missing = np.isnan(x).all(axis=1)
+            x = x.transpose(0, 2, 1)[~missing]
         if not np.isfinite(x).all() or (x < 0).any():
             raise ValueError(f"Invalid reference distances for {key}")
     return sw2

@@ -37,7 +37,7 @@ Each task only reads its own output directory and the shared private cache.
 | Entry point | Models and jobs | Question |
 |---|---|---|
 | `tasks/exp_001.sh` | 15 Pop-FM | Can the encoder retrieve an independent sample of the same knockdown? |
-| `tasks/exp_002.sh` | 15 Pop-FM | Are both reconstruction distances within a measured reference bound? |
+| `tasks/exp_002.sh` | 15 Pop-FM | Which of the six reconstruction scores are within their empirical bounds? |
 | `tasks/exp_003.sh` | 15 Pop-FM and 15 pseudobulk | Which distribution features improve over gene means? |
 | `tasks/exp_004.sh` | 15 Pop-FM and 15 nonlinear mean | How do the two complete encoders compare at similar parameter counts? |
 
@@ -188,20 +188,23 @@ saved sampling plan. Use a common seed stream for paired models.
 |---|---|---|
 | `sw2` | 256 projections of 50 training PCs | X and Y |
 | `w2` | All genes, exact minimum-cost assignment | X and Y |
-| `centered_sw2` | Centered projected distributions | Y |
-| `variance_mae` | Sample variances on 200 training-selected genes | Y |
-| `zero_mae` | Zero fractions on the same genes | Y |
-| `corr_rmse` | Pearson correlations on gene pairs varying in Y | Y |
+| `centered_sw2` | Centered projected distributions | X and Y |
+| `variance_mae` | Sample variances on 200 training-selected genes | X and Y |
+| `zero_mae` | Zero fractions on the same genes | X and Y |
+| `corr_rmse` | Pearson correlations on gene pairs varying in the comparison sample | X and Y |
 
 A single draw of C supplies all six real scores. It uses equal numbers of
 unused cells from the X and Y pools without replacement. For each metric,
 aggregate rounds, seeds, conditions and cell lines in order, keeping the
-replicates separate. For SW2 and W2 take the larger of the two final means
-for both the model and each reference replicate. The default upper bound
+replicates separate. The fields `generated_input_<metric>` and
+`generated_holdout_<metric>` measure the errors against X and Y, respectively.
+For all six metrics take the larger of the two final means for the model
+and apply the same rule to each reference replicate. The default upper bound
 `tau` is the 950th of 1,000 sorted reference scores. Each metric passes when
 `t_model <= tau`. A study bound must be computed from the replicates, never
-by averaging condition bounds. Rounds with no eligible gene pair in Y
-are excluded from both sides of the correlation calculation. If any cell
+by averaging condition bounds. Select eligible gene pairs separately in X and Y.
+If either sample has no eligible pairs in a round, exclude that round from
+both correlation means for the model and every reference replicate. If any cell
 line loses all pairs, correlation has a null bound and decision.
 
 ## Reports
@@ -218,11 +221,11 @@ pools, check model selection and require a full set of scores.
   `summary.json` under `metrics`. `metric_references.csv` contains the
   replicate scores used for the six bounds. Each run's `references.npz`
   stores positions for C and six arrays per condition with dimensions
-  [round, replicate, column]. The X/Y metrics have two columns, the other
-  metrics one. For compatibility, `overall.csv`, `reference.csv` and the
+  [round, replicate, 2]. Every metric stores X first and Y second.
+  For compatibility, `overall.csv`, `reference.csv` and the
   top-level `sw2` entry still describe the original EXP_002 endpoint.
-  Historical runs with only SW2 references need their original revision
-  for full report verification. Additional metrics require a fresh evaluation.
+  Historical runs missing any of the twelve scores require rescoring before
+  they can be evaluated under this rule.
 * EXP_003 and EXP_004 use identical X, Y and noise in each paired round.
   For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
   `intervals.csv` reports Pop-FM minus baseline. A negative upper 95%

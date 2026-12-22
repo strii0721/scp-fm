@@ -57,25 +57,26 @@ def test_reference_positions_and_numeric_gaps(tmp_path):
         reference_check(a, b)
 
 
-def _expanded_draws():
+def _expanded_draws(columns=1):
     scores = {
         "x_positions": np.arange(24).reshape(2, 3, 2, 2),
         "x_sw2": np.ones((2, 3, 2)),
         "x_w2": np.full((2, 3, 2), 2.0),
     }
     for metric in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):
-        scores["x_" + metric] = np.ones((2, 3, 1))
-    scores["x_corr_rmse"][0] = np.nan
+        scores["x_" + metric] = np.ones((2, 3, columns))
+    scores["x_corr_rmse"][0, :, 0] = np.nan
     return scores
 
 
-@pytest.mark.parametrize("left,right", [(False, True), (True, False), (True, True)])
+@pytest.mark.parametrize("left,right", [(0, 1), (1, 0), (1, 1), (0, 2), (1, 2), (2, 1), (2, 2)])
 def test_reference_check_across_formats(tmp_path, left, right):
     paths = tmp_path / "a.npz", tmp_path / "b.npz"
-    for i, expanded in enumerate((left, right)):
-        scores = _expanded_draws()
+    for i, columns in enumerate((left, right)):
+        # Zero is the oldest SW2-only format. Subsequent formats have six metrics.
+        scores = _expanded_draws(columns or 1)
         scores["x_sw2"] += i * 0.125
-        if not expanded:
+        if not columns:
             scores = {k: scores[k] for k in ("x_positions", "x_sw2")}
         np.savez(paths[i], **scores)
     check = reference_check(*paths)
@@ -102,6 +103,16 @@ def test_reference_check_rejects_partial_expanded_archives(tmp_path, metric, inv
         del scores[metric]
     else:
         scores[metric] = invalid
+    np.savez(b, **scores)
+    with pytest.raises(ValueError, match="reference"):
+        reference_check(a, b)
+
+
+def test_two_column_references_reject_a_partially_missing_side(tmp_path):
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    scores = _expanded_draws(2)
+    np.savez(a, **scores)
+    scores["x_corr_rmse"][0, 1, 1] = np.nan
     np.savez(b, **scores)
     with pytest.raises(ValueError, match="reference"):
         reference_check(a, b)

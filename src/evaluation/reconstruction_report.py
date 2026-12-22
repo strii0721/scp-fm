@@ -12,19 +12,23 @@ from src.evaluation.pop_reference import threshold
 from src.evaluation.pop_stats import group_average
 from src.utils.io import atomic_json_save
 
+CORRELATIONS = METRIC_FIELDS["corr_rmse"]
+
 
 def round_means(metric, model, reference, count):
     """Keep paired valid rounds, reducing no other axis (especially not replicates)."""
     width = len(METRIC_FIELDS[metric])
     if model.ndim != 2 or model.shape[1] != width or reference.shape != (len(model), count, width):
         raise ValueError(f"Incomplete {metric} reference")
-    valid = ~np.isnan(model[:, -1])
+    missing = np.isnan(model)
     if (
-        (not valid.all() and metric != "corr_rmse")
-        or not np.isnan(reference[~valid]).all()
-        or any((a < 0).any() or not np.isfinite(a[valid]).all() for a in (model, reference))
+        (missing.any() and metric != "corr_rmse")
+        or (np.isnan(reference) != missing[:, None, :]).any()
+        or any(np.isinf(a).any() or (a < 0).any() for a in (model, reference))
     ):
         raise ValueError(f"Invalid or unpaired {metric} scores")
+    # Use the same rounds for both means, even when only one side lacks valid pairs.
+    valid = ~missing.any(axis=1)
     if not valid.any():
         return None
     return model[valid].mean(axis=0), reference[valid].mean(axis=0)
@@ -76,12 +80,15 @@ def _read_runs(cfg, root, manifest):
                 if item.get("control", False):
                     raise ValueError(f"Unexpected control in {path}")
                 for field in SCORE_FIELDS:
+                    if field not in item:
+                        raise ValueError(f"Missing reconstruction score {field} in {path}")
                     value = item[field]
-                    if field == "corr_rmse" and value is None:
+                    if field in CORRELATIONS and value is None:
                         continue
                     if value is None or not np.isfinite(value) or value < 0:
                         raise ValueError(f"Invalid {field} in {path}")
-                identity = case, item["sample_key"], item["draw_hash"], item["corr_rmse"] is None
+                missing = tuple(item[field] is None for field in CORRELATIONS)
+                identity = case, item["sample_key"], item["draw_hash"], missing
                 if draws.setdefault((*name, r), identity) != identity:
                     raise ValueError(f"Inconsistent samples or missing correlations in {path}")
                 rows.append(dict(case=case, seed=seed, **item))
@@ -115,7 +122,7 @@ def _decisions(conditions, lines, real, spec):
             parts = [
                 real[metric, name, r["condition"]]
                 for r in conditions
-                if r["line"] == name and r[columns[-1]] is not None
+                if r["line"] == name and all(r[col] is not None for col in columns)
             ]
             if parts:
                 line_refs[name] = np.mean(parts, axis=0)
@@ -136,8 +143,8 @@ def _decisions(conditions, lines, real, spec):
                 {
                     "metric": metric,
                     "replicate": b,
-                    "input": float(score[0]) if len(score) == 2 else None,
-                    "holdout": float(score[-1]),
+                    "input": float(score[0]),
+                    "holdout": float(score[1]),
                     "t_real": float(score.max()),
                 }
             )
@@ -149,7 +156,13 @@ def reconstruction_report(cfg, root, dest, manifest):
     from src.cli.eval_pop_fm import write_csv
 
     rows, real = _read_runs(cfg, root, manifest)
-    seeds = group_average(rows, ["line", "case", "condition", "seed"], SCORE_FIELDS)
+    # Preserve both observed values in draws.csv but omit an unpaired round
+    # from the two model averages, exactly as round_means does for the references.
+    paired = [
+        row if all(row[k] is not None for k in CORRELATIONS) else row | dict.fromkeys(CORRELATIONS)
+        for row in rows
+    ]
+    seeds = group_average(paired, ["line", "case", "condition", "seed"], SCORE_FIELDS)
     conditions = group_average(seeds, ["line", "condition"], SCORE_FIELDS)
     lines = group_average(conditions, ["line"], SCORE_FIELDS)
     if not lines or {r["line"] for r in lines} != {d["name"] for d in manifest["datasets"]}:
@@ -160,7 +173,7 @@ def reconstruction_report(cfg, root, dest, manifest):
     skipped = [
         {k: row[k] for k in ("case", "line", "condition", "repeat")}
         for row in rows
-        if row["corr_rmse"] is None and row["seed"] == cfg["seeds"][0]
+        if any(row[k] is None for k in CORRELATIONS) and row["seed"] == cfg["seeds"][0]
     ]
     sw2_references = [
         {k: v for k, v in r.items() if k != "metric"} for r in references if r["metric"] == "sw2"

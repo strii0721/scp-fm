@@ -169,6 +169,9 @@ def check_reconstruction_metrics(report, directory):
         draws = [r for r in refs if r["metric"] == name]
         assert len(draws) == len({r["replicate"] for r in draws}) == score["repeats"] == 10
         assert score["quantile"] == 0.95 and score["rank"] == 10
+        assert score["t_model"] == max(score["input"], score["holdout"])
+        for r in draws:
+            assert float(r["t_real"]) == max(float(r["input"]), float(r["holdout"]))
         values = sorted(float(r["t_real"]) for r in draws)
         assert score["tau"] == pytest.approx(values[score["rank"] - 1])
         assert 0 <= score["tau"] < np.inf and 0 <= score["t_model"] < np.inf
