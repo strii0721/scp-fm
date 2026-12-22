@@ -46,7 +46,25 @@ def test_dispatch_and_gene_outside_pca():
     scores = evaluator.score(z, x, x, stats)
     assert set(scores) == set(SCORE_FIELDS)
     for field, values in scores.items():
-        np.testing.assert_allclose(values, 2 if field.endswith("_w2") else 0, atol=1e-12)
+        np.testing.assert_allclose(values, 2 if field == "generated_holdout_w2" else 0, atol=1e-12)
+
+
+def test_centered_w2_per_round_uses_genes_outside_pca_and_selected_genes():
+    evaluator, cells, pools, ids, stats = setup_inputs()
+    # Only the last gene varies between the populations. It is absent from both
+    # the PCA and gene subset. Its shift and dispersion differ across rounds.
+    cells[:, -1] = 0
+    y = cells[ids[1]]
+    pred = y.copy()
+    shift = np.array([1, 6, 8])
+    spread = np.array([0, 1, 5])
+    pred[..., -1] = shift[:, None] + spread[:, None] * np.array([-1, 1, -1, 1])
+    scores = evaluator.score(pred, y=y, stats=stats)
+    np.testing.assert_allclose(scores["generated_holdout_w2"], np.hypot(shift, spread))
+    np.testing.assert_allclose(scores["generated_holdout_centered_w2"], spread, atol=1e-12)
+    np.testing.assert_array_equal(scores["generated_holdout_centered_sw2"], 0)
+    metrics = evaluator.evaluate_condition(pred, cells, pools, ids, stats, stream=[80])
+    assert metrics["centered_w2"]["t_model"] == pytest.approx(spread.mean())
 
 
 def test_all_scores_depend_on_y_and_ignore_x():
@@ -60,7 +78,7 @@ def test_all_scores_depend_on_y_and_ignore_x():
     before = evaluator.score(pred, y=y, stats=stats)
     changed_x = evaluator.score(pred, np.zeros_like(x), y, stats)
     changed_y = evaluator.score(pred, x, pred, stats)
-    assert len(before) == len(changed_x) == len(changed_y) == 6
+    assert len(before) == len(changed_x) == len(changed_y) == 7
     for metric, columns in METRIC_FIELDS.items():
         assert columns == (f"generated_holdout_{metric}",)
         (field,) = columns
@@ -85,7 +103,7 @@ def test_reference_values_ignore_excluded_input_cells():
         np.testing.assert_allclose(after[metric], before[metric], atol=1e-12)
 
 
-def test_shared_c_six_bounds_match_direct_scoring():
+def test_shared_c_seven_bounds_match_direct_scoring():
     evaluator, cells, pools, ids, stats = setup_inputs()
     x, y = cells[ids]
     positions, references = evaluator.references(cells, pools, ids, stats, stream=[80])

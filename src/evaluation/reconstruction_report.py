@@ -1,4 +1,4 @@
-"""Aggregate paired real and generated scores for all six reconstruction metrics."""
+"""Aggregate paired real and generated scores for all seven reconstruction metrics."""
 
 from __future__ import annotations
 

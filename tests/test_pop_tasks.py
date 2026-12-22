@@ -155,7 +155,7 @@ def mini_config(name, tmp_path):
 
 
 def check_reconstruction_metrics(report, directory):
-    expected = {"sw2", "w2", "centered_sw2", "variance_mae", "zero_mae", "corr_rmse"}
+    expected = {"sw2", "w2", "centered_w2", "centered_sw2", "variance_mae", "zero_mae", "corr_rmse"}
     assert set(report["metrics"]) == expected
     assert report["sw2"] == report["metrics"]["sw2"]
     with (directory / "metrics.csv").open() as f:

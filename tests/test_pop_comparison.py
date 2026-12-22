@@ -73,7 +73,7 @@ def _expanded_draws(columns=1):
 def test_reference_check_across_formats(tmp_path, left, right):
     paths = tmp_path / "a.npz", tmp_path / "b.npz"
     for i, columns in enumerate((left, right)):
-        # Zero is the oldest SW2-only format. Subsequent formats have six metrics.
+        # Zero is the oldest SW2-only format. These two legacy formats have six metrics.
         scores = _expanded_draws(columns or 1)
         scores["x_sw2"] += i * 0.125
         if not columns:
@@ -84,7 +84,7 @@ def test_reference_check_across_formats(tmp_path, left, right):
     assert check["max_abs_sw2_gap"] == pytest.approx(0.125)
 
 
-@pytest.mark.parametrize("previous", ["sw2", "mixed", "paired", "holdout"])
+@pytest.mark.parametrize("previous", ["sw2", "mixed", "paired", "holdout", "seven"])
 def test_reference_check_aligns_holdout_column_across_formats(tmp_path, previous):
     old, current = tmp_path / "old.npz", tmp_path / "current.npz"
     scores = _expanded_draws(2 if previous == "paired" else 1)
@@ -92,13 +92,16 @@ def test_reference_check_aligns_holdout_column_across_formats(tmp_path, previous
     scores["x_sw2"][:, :, 0] = 100
     if previous == "sw2":
         scores = {k: scores[k] for k in ("x_positions", "x_sw2")}
-    elif previous == "holdout":
+    elif previous in ("holdout", "seven"):
         for key in ("x_sw2", "x_w2"):
             scores[key] = scores[key][..., -1:]
+    if previous == "seven":
+        scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
     np.savez(old, **scores)
     scores = _expanded_draws()
     scores["x_sw2"] = np.full((2, 3, 1), 1.125)
     scores["x_w2"] = scores["x_w2"][..., -1:]
+    scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
     np.savez(current, **scores)
     for a, b in ((old, current), (current, old)):
         check = reference_check(a, b)
@@ -128,6 +131,18 @@ def test_reference_check_rejects_partial_expanded_archives(tmp_path, metric, inv
     np.savez(b, **scores)
     with pytest.raises(ValueError, match="reference"):
         reference_check(a, b)
+
+
+@pytest.mark.parametrize("value", [np.full((2, 3, 1), np.nan), np.ones((2, 3, 2))])
+def test_seven_metric_references_require_single_finite_centered_w2_column(tmp_path, value):
+    old, new = tmp_path / "old.npz", tmp_path / "new.npz"
+    scores = _expanded_draws()
+    for key in ("x_sw2", "x_w2"):
+        scores[key] = scores[key][..., -1:]
+    np.savez(old, **scores)
+    np.savez(new, **scores, x_centered_w2=value)
+    with pytest.raises(ValueError, match="reference"):
+        reference_check(old, new)
 
 
 def test_two_column_references_reject_a_partially_missing_side(tmp_path):

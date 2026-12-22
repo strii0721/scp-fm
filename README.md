@@ -37,7 +37,7 @@ Each task only reads its own output directory and the shared private cache.
 | Entry point | Models and jobs | Question |
 |---|---|---|
 | `tasks/exp_001.sh` | 15 Pop-FM | Can the encoder retrieve an independent sample of the same knockdown? |
-| `tasks/exp_002.sh` | 15 Pop-FM | Which of the six reconstruction scores are within their empirical bounds? |
+| `tasks/exp_002.sh` | 15 Pop-FM | Which of the seven reconstruction scores are within their empirical bounds? |
 | `tasks/exp_003.sh` | 15 Pop-FM and 15 pseudobulk | Which distribution features improve over gene means? |
 | `tasks/exp_004.sh` | 15 Pop-FM and 15 nonlinear mean | How do the two complete encoders compare at similar parameter counts? |
 
@@ -160,7 +160,7 @@ reporting a study.
   and cell line.
 * `ReconstructionEvaluator.score(generated, y=y, stats=stats)` returns per-round
   errors. `evaluate_condition` below also draws real references and returns
-  all six decisions for one condition and training seed. Both take expression
+  all seven decisions for one condition and training seed. Both take expression
   values in the same gene order and normalization used for training.
 
 ```python
@@ -186,16 +186,21 @@ saved sampling plan. Use a common seed stream for paired models.
 
 | Score | Space | Compared to |
 |---|---|---|
-| `sw2` | 256 projections of 50 training PCs | Y |
 | `w2` | All genes, exact minimum-cost assignment | Y |
+| `centered_w2` | All genes, centered by each sample's gene means | Y |
+| `sw2` | 256 projections of 50 training PCs | Y |
 | `centered_sw2` | Centered projected distributions | Y |
 | `variance_mae` | Sample variances on 200 training-selected genes | Y |
 | `zero_mae` | Zero fractions on the same genes | Y |
 | `corr_rmse` | Pearson correlations on gene pairs varying in the comparison sample | Y |
 
+Compute `centered_w2` separately for every generated sample and every draw of C.
+Subtract the squared distance between the two gene means from the corresponding
+squared W2, take the square root, then aggregate. Centering uses all genes.
+
 X conditions generation. Only the independent sample Y is used for scoring.
 For each round, exclude the cells in X and Y and sample C without replacement,
-taking half of its cells from each pool. Use the same C for all six metrics.
+taking half of its cells from each pool. Use the same C for all seven metrics.
 Average each `generated_holdout_<metric>` over rounds, seeds, conditions and
 cell lines in order. For each reference replicate, aggregate the errors between
 C and Y in the same order. The default bound `tau` is the 950th of 1,000 sorted
@@ -215,10 +220,10 @@ pools, check model selection and require a full set of scores.
   cells over 100 rounds. Test the 128-cell score against chance with 9,999
   candidate label permutations within folds and lines. The confidence
   interval describes the gap. Non-targeting controls are excluded.
-* Reconstruction runs write all six decisions to `metrics.csv` and
+* Reconstruction runs write all seven decisions to `metrics.csv` and
   `summary.json` under `metrics`. `metric_references.csv` contains the
-  replicate scores used for the six bounds. Each run's `references.npz`
-  stores positions for C and six arrays per condition with dimensions
+  replicate scores used for the seven bounds. Each run's `references.npz`
+  stores positions for C and seven arrays per condition with dimensions
   [round, replicate, 1]. The single column is the error against Y.
   For compatibility, `overall.csv`, `reference.csv` and the top-level `sw2`
   entry report the sliced distance against Y. For archived paired runs,

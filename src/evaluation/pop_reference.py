@@ -1,4 +1,4 @@
-"""Matched real-cell draws for all six reconstruction scores. Only C is resampled."""
+"""Matched real-cell draws for all seven reconstruction scores. Only C is resampled."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import torch
 
 from src.data.pop_dataset import sample_pair
 from src.evaluation.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator, project
-from src.evaluation.pop_w2 import reference_w2
+from src.evaluation.pop_w2 import reference_centered_w2, reference_w2
 from src.utils.io import atomic_json_save
 
 
@@ -112,7 +112,7 @@ def projected_and_gene_references(expression, pools, ids, positions, axes, devic
             (*positions.shape[:2], len(columns)), dtype=torch.float64, device=device
         )
         for metric, columns in METRIC_FIELDS.items()
-        if metric != "w2"
+        if metric not in ("w2", "centered_w2")
     }
     for r, plan in enumerate(positions):
         target = _target(y[r : r + 1, :, dim:])
@@ -135,6 +135,9 @@ def reference_scores(expression, pools, ids, positions, axes, device, batch_size
     """Return [round, replicate, 1] for C versus Y on each shared draw."""
     scores = projected_and_gene_references(expression, pools, ids, positions, axes, device, batch_size)
     scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
+    scores["centered_w2"] = reference_centered_w2(
+        expression, pools, ids, positions, scores["w2"], batch_size
+    )
     return scores
 
 

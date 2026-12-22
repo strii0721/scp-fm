@@ -76,6 +76,10 @@ def _checked_sw2(archive, group, shape):
     """Verify the complete per-condition scores but only compare SW2 across versions."""
     sw2 = archive[f"{group}_sw2"]
     metrics = REFERENCE_METRICS if f"{group}_w2" in archive.files else ("sw2",)
+    if f"{group}_centered_w2" in archive.files:
+        metrics = (*metrics, "centered_w2")
+        if sw2.shape != (*shape, 1):
+            raise ValueError("Expected Y-only reference scores for centered W2")
     # Y is the final column in old paired archives and the only column now.
     width = sw2.shape[-1] if sw2.ndim == 3 else 0
     if width not in (1, 2) or (width == 1 and len(metrics) == 1):
@@ -99,13 +103,14 @@ def _checked_sw2(archive, group, shape):
 
 
 def reference_check(old, new):
-    """Compare C positions and SW2 for both original and six-metric archives."""
+    """Compare C positions and SW2 across archived and current metric sets."""
     count, gap = 0, 0.0
     with np.load(old) as a, np.load(new) as b:
         groups = {key.removesuffix("_positions") for key in a.files if key.endswith("_positions")}
         legacy = {f"{k}_{m}" for k in groups for m in ("positions", "sw2")}
         expanded = {f"{k}_{m}" for k in groups for m in ("positions", *REFERENCE_METRICS)}
-        if not groups or any(set(s.files) not in (legacy, expanded) for s in (a, b)):
+        current = expanded | {f"{k}_centered_w2" for k in groups}
+        if not groups or any(set(s.files) not in (legacy, expanded, current) for s in (a, b)):
             raise ValueError("Different or incomplete reference groups")
         for group in sorted(groups):
             name = f"{group}_positions"

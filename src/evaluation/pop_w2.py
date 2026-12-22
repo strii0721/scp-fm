@@ -45,7 +45,9 @@ def full_w2(u, v):
     if u.ndim != 3 or u.shape != v.shape or not u.size:
         raise ValueError("Expected equally shaped nonempty [round, cell, gene] arrays")
     with threadpool_limits(limits=1, user_api="blas"):
-        return np.array([_w2(_squared_distances(a, b)) for a, b in zip(u, v, strict=True)])
+        return np.array(
+            [_w2(_squared_distances(a, b)) for a, b in zip(u, v, strict=True)]
+        )
 
 
 def _round_costs(x, fixed, draws, batch_size):
@@ -97,3 +99,114 @@ def reference_w2(expression, pools, ids, positions, batch_size):
             for b, indices_b in enumerate(indices):
                 out[r, b, 0] = _w2(matrix[indices_b])
     return out
+
+
+def _centered_distance(w2, shift2, samples):
+    """Subtract the squared mean shift before taking the per-draw square root."""
+    if not np.isfinite(w2).all() or (w2 < 0).any() or not np.isfinite(shift2).all():
+        raise ValueError("Invalid W2 or mean displacement")
+    squared = np.square(w2)
+    residual = squared - shift2
+    # A nearly pure translation loses precision in the subtraction. Only those
+    # draws require explicit centering and a fresh assignment.
+    tolerance = np.sqrt(np.finfo(float).eps) * squared
+    out = np.sqrt(np.maximum(residual, 0.0))
+    for i in np.flatnonzero(residual <= tolerance):
+        u, v = (np.asarray(x, dtype=np.float64) for x in samples(i))
+        if residual[i] < -tolerance[i]:
+            # Exclude cancellation in the pooled inner products before rejecting a draw.
+            diff = (u - v).mean(axis=0)
+            if diff @ diff > squared[i] + tolerance[i]:
+                raise ValueError("W2 is smaller than the distance between the means")
+        u, v = u - u[0], v - v[0]
+        out[i] = _w2(_squared_distances(u - u.mean(axis=0), v - v.mean(axis=0)))
+    return out
+
+
+def centered_w2(u, v, w2):
+    """Center the complete gene space, using the matched full W2 for each round."""
+    u, v = np.asarray(u), np.asarray(v)
+    w2 = np.asarray(w2, dtype=np.float64)
+    if u.ndim != 3 or u.shape != v.shape or not u.size or w2.shape != (len(u),):
+        raise ValueError("Expected matching populations and one W2 per round")
+    # Subtract first to cancel any large common offset. The mean difference
+    # is invariant to cell order and does not require a cell correspondence.
+    diff = np.stack(
+        [
+            np.subtract(a, b, dtype=np.float64).mean(axis=0)
+            for a, b in zip(u, v, strict=True)
+        ]
+    )
+    return _centered_distance(
+        w2, np.einsum("ij,ij->i", diff, diff), lambda i: (u[i], v[i])
+    )
+
+
+def reference_centered_w2(expression, pools, ids, positions, w2, batch_size):
+    """Use the existing C and Y cell IDs and their per-draw, uncentered W2.
+
+    For small pools the squared distance between means is the sum of two
+    within-sample mean inner products minus twice the cross-sample mean.
+    This avoids materializing a [replicate, cell, gene] tensor.
+    """
+    w2 = np.asarray(w2, dtype=np.float64)
+    if (
+        ids.ndim != 3
+        or ids.shape[0] != 2
+        or not ids.size
+        or ids.shape[2] % 2
+        or positions.ndim != 4
+        or not positions.size
+        or batch_size < 1
+        or positions.shape != (ids.shape[1], positions.shape[1], 2, ids.shape[2] // 2)
+        or w2.shape != (*positions.shape[:2], 1)
+    ):
+        raise ValueError("Expected matched Y, reference draws and W2 scores")
+    pool = np.concatenate(pools)
+    n = ids.shape[2]
+    result = np.empty_like(w2)
+    gram = None
+    with threadpool_limits(limits=1, user_api="blas"):
+        # Bound the Gram table by the memory of one full expression batch.
+        if (
+            len(pool) <= ids.size
+            and len(pool) ** 2 <= batch_size * n * expression.shape[1]
+        ):
+            rows = np.argsort(pool)
+            y_indices = rows[np.searchsorted(pool[rows], ids[1])]
+            x = np.asarray(expression[pool], dtype=np.float64)
+            x -= x[y_indices[0, 0]].copy()
+            x -= x.mean(axis=0)
+            gram = x @ x.T
+            del x
+
+        for r, plan in enumerate(positions):
+            y = np.asarray(expression[ids[1, r]], dtype=np.float64)
+            draws = plan.astype(np.int64)
+            draws[:, 1] += len(pools[0])
+            draws = draws.reshape(len(plan), n)
+            if gram is not None:
+                y_dot = gram[y_indices[r]].mean(axis=0)
+                y_norm = y_dot[y_indices[r]].mean()
+            for start in range(0, len(plan), batch_size):
+                block = slice(start, start + batch_size)
+                indices = draws[block]
+                if gram is None:
+                    # Bound memory independently of pool size.
+                    delta = np.stack(
+                        [(expression[pool[i]] - y).mean(axis=0) for i in indices]
+                    )
+                    shift2 = np.einsum("ij,ij->i", delta, delta)
+                else:
+                    cc = gram[indices[:, :, None], indices[:, None, :]].mean(
+                        axis=(1, 2)
+                    )
+                    shift2 = np.maximum(
+                        cc + y_norm - 2 * y_dot[indices].mean(axis=1), 0
+                    )
+                result[r, block, 0] = _centered_distance(
+                    w2[r, block, 0],
+                    shift2,
+                    lambda b, idx=indices, target=y: (expression[pool[idx[b]]], target),
+                )
+    return result

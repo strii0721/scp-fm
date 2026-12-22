@@ -17,7 +17,7 @@ from src.utils.io import atomic_json_save
 ERRORS = ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
 # Training diagnostics remain separate from the reconstruction endpoint.
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
-METRIC_FIELDS = {m: (f"generated_holdout_{m}",) for m in ("sw2", "w2", *ERRORS)}
+METRIC_FIELDS = {m: (f"generated_holdout_{m}",) for m in ("w2", "centered_w2", "sw2", *ERRORS)}
 SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
 FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
 
@@ -99,22 +99,24 @@ class ReconstructionEvaluator:
         The optional x preserves the previous positional API. Its values are never
         used for scoring. Only Y defines the eligible pairs for correlation.
         """
-        from src.evaluation.pop_w2 import full_w2
+        from src.evaluation.pop_w2 import centered_w2, full_w2
 
         if y is None or stats is None or generated.ndim != 3 or generated.shape != y.shape:
             raise ValueError("Expected training statistics and matched generated and Y populations")
         if x is not None and x.shape != generated.shape:
             raise ValueError("Expected aligned input and generated populations")
         pred, target = features(generated, stats), features(y, stats)
+        w2 = full_w2(generated, y)
         values = {
+            "w2": w2,
+            "centered_w2": centered_w2(generated, y, w2),
             "sw2": rms(pred["projections"] - target["projections"]),
-            "w2": full_w2(generated, y),
             **compare(pred, target),
         }
         return {METRIC_FIELDS[metric][0]: value for metric, value in values.items()}
 
     def reference_plan(self, expression, pools, ids, *, stream):
-        """Draw and validate C once per replicate for all six metrics."""
+        """Draw and validate C once per replicate for all seven metrics."""
         from src.evaluation.pop_reference import reference_positions, validate_positions
 
         spec = self.cfg["evaluation"]["reference"]
