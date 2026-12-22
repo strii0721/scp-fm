@@ -22,11 +22,13 @@ import torch
 from src.cli import probe_inputs
 from src.cli.eval_pop_fm import expected_draws
 from src.cli.preprocess import code_id, digest, read_manifest
+from src.cli.probe_control import initial_hashes, verify_control
 from src.cli.train_pop_ae import stop_reason
 from src.cli.train_probe import fit_probes, make_probe
 from src.data.pop_dataset import CellLine
-from src.data.probe_features import ProbeFeatures
+from src.data.probe_features import ProbeFeatures, PseudobulkFeatures
 from src.evaluation.correlation_probe import evaluate, summarize
+from src.evaluation.probe_comparison import write_pairs
 from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.config import load_config, save_effective_config
 from src.utils.io import atomic_json_save
@@ -55,24 +57,45 @@ def jobs(cfg):
     ]
 
 
-def fingerprint(cfg, root):
+def run_area(path, pseudobulk):
+    return path / "pseudobulk" if pseudobulk else path
+
+
+def fingerprint(cfg, root, *, archived=False):
     stable = {k: v for k, v in cfg.items() if k != "runtime"}
     stable["preprocess"] = {
         k: v for k, v in cfg["preprocess"].items() if k != "output_root"
     }
-    code = code_id(
-        "cli/run_probe.py",
-        "cli/train_probe.py",
-        "cli/train_pop_ae.py",
-        "cli/probe_inputs.py",
-        "data/probe_features.py",
-        "data/pop_dataset.py",
-        "nn/pop_encoder.py",
-        "evaluation/correlation_probe.py",
-        "evaluation/pop_fm_eval.py",
-        "evaluation/pop_stats.py",
-    )
+    if archived:
+        code = stable.pop("population_archive")["code_sha256"]
+    else:
+        code = code_id(
+            "cli/probe_control.py",
+            "evaluation/probe_comparison.py",
+            "cli/run_probe.py",
+            "cli/train_probe.py",
+            "cli/train_pop_ae.py",
+            "cli/probe_inputs.py",
+            "data/probe_features.py",
+            "data/pop_dataset.py",
+            "nn/pop_encoder.py",
+            "evaluation/correlation_probe.py",
+            "evaluation/pop_fm_eval.py",
+            "evaluation/pop_stats.py",
+        )
     return digest([code, stable, checksum(root / "data/probe_inputs.json")])
+
+
+def compatible(cfg, root, record, signature, pseudobulk):
+    if record["fingerprint"] == signature:
+        return True
+    archive = cfg.get("population_archive")
+    return (
+        not pseudobulk
+        and archive is not None
+        and record["revision"] == archive["revision"]
+        and record["fingerprint"] == fingerprint(cfg, root, archived=True)
+    )
 
 
 def plan(cfg, root, manifest, case, li, seed):
@@ -104,7 +127,7 @@ def test_probes(cfg, job, line, selected, encoders, labels, ids, dest, device):
     np.savez_compressed(
         dest / "test.npz", labels=labels, selected=selected, ids=ids, observed=observed
     )
-    model = make_probe(cfg).to(device).eval()
+    model = make_probe(cfg, pseudobulk="pseudobulk" in encoders).to(device).eval()
     bs = cfg["evaluation"]["batch_size"]
     for source, encoder in encoders.items():
         folder = dest / source
@@ -133,7 +156,7 @@ def test_probes(cfg, job, line, selected, encoders, labels, ids, dest, device):
         atomic_json_save(rows, folder / "scores.json")
 
 
-def run_one(cfg, job, manifest, dest, device, revision, signature):
+def run_one(cfg, job, manifest, dest, device, revision, signature, *, pseudobulk=False):
     root, _ = paths(cfg)
     case, li, seed = job
     fi = cfg["cases"].index(case)
@@ -156,21 +179,26 @@ def run_one(cfg, job, manifest, dest, device, revision, signature):
     )
     with np.load(line.stats_path) as stats:
         selected = stats["selected"].copy()
-    encoders = {
-        s: probe_inputs.load_encoder(cfg, case, seed, s) for s in cfg["sources"]
-    }
-    caches = {
-        s: ProbeFeatures(line, enc, selected, device, cfg["probe"]["chunk_size"])
-        for s, enc in encoders.items()
-    }
-    # Directly check the cached calculation against the original population encoder.
+    chunk_size = cfg["probe"]["chunk_size"]
+    if pseudobulk:
+        encoders = {"pseudobulk": lambda cells: cells.mean(dim=1)}
+        caches = {"pseudobulk": PseudobulkFeatures(line, selected, device, chunk_size)}
+    else:
+        encoders = {
+            s: probe_inputs.load_encoder(cfg, case, seed, s) for s in cfg["sources"]
+        }
+        caches = {
+            s: ProbeFeatures(line, enc, selected, device, chunk_size)
+            for s, enc in encoders.items()
+        }
+    # Compare cached features to a direct calculation from the original cells.
     idx = torch.from_numpy(line.train[0][: cfg["cells"]][None]).to(device)
     sample = torch.from_numpy(line.x[idx.cpu().numpy()]).to(device)
     for s, model in encoders.items():
         torch.testing.assert_close(
             caches[s].population(idx), model(sample), rtol=1e-4, atol=1e-5
         )
-    print(job, line.name, "frozen features verified", flush=True)
+    print(job, line.name, list(encoders), "inputs verified", flush=True)
     fits = fit_probes(cfg, line, caches, seed, fi, li, dest, device)
     del caches
     labels, ids = plan(cfg, root, manifest, *job)
@@ -178,7 +206,7 @@ def run_one(cfg, job, manifest, dest, device, revision, signature):
     files = ["config.yaml", "validation.npy", "test.npz"]
     files.extend(
         f"{source}/{f}"
-        for source in cfg["sources"]
+        for source in encoders
         for f in ("best.pt", "history.json", "predictions.npy", "scores.json")
     )
     record.update(
@@ -191,15 +219,16 @@ def run_one(cfg, job, manifest, dest, device, revision, signature):
     print("Finished", job, flush=True)
 
 
-def work(cfg, queue, resume):
+def work(cfg, queue, resume, *, pseudobulk=False):
     root, logs = paths(cfg)
+    logs = run_area(logs, pseudobulk)
     manifest = read_manifest(root / "data")
     signature = fingerprint(cfg, root)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     (logs / "runs").mkdir(parents=True, exist_ok=True)
     for job in queue:
         name = job_name(job)
-        dest = root / "runs" / name
+        dest = run_area(root, pseudobulk) / "runs" / name
         dest.mkdir(parents=True, exist_ok=True)
         with (dest / ".lock").open("a") as lock:
             try:
@@ -207,10 +236,8 @@ def work(cfg, queue, resume):
             except BlockingIOError:
                 continue
             if (dest / "done.json").exists():
-                if (
-                    json.loads((dest / "done.json").read_text())["fingerprint"]
-                    != signature
-                ):
+                saved = json.loads((dest / "done.json").read_text())
+                if not compatible(cfg, root, saved, signature, pseudobulk):
                     raise ValueError(f"Incompatible job: {name}")
                 continue
             if (dest / "started.json").exists() and not resume:
@@ -232,22 +259,25 @@ def work(cfg, queue, resume):
                         torch.device("cuda:0"),
                         revision,
                         signature,
+                        pseudobulk=pseudobulk,
                     )
                 except BaseException:
                     traceback.print_exc()
                     raise
 
 
-def verified_rows(cfg, manifest, root, job, signature, recheck):
+def verified_rows(cfg, manifest, root, job, signature, recheck, *, pseudobulk=False):
     case, li, seed = job
     name = job_name(job)
-    dest = root / "runs" / name
+    dest = run_area(root, pseudobulk) / "runs" / name
+    sources = ["pseudobulk"] if pseudobulk else cfg["sources"]
     done = json.loads((dest / "done.json").read_text())
     line = manifest["datasets"][li]["name"]
     if (
         tuple(done["job"]) != job
         or done["line"] != line
-        or done["fingerprint"] != signature
+        or not compatible(cfg, root, done, signature, pseudobulk)
+        or set(done["fits"]) != set(sources)
         or any(checksum(dest / f) != h for f, h in done["files"].items())
     ):
         raise ValueError(f"Stale or damaged run: {name}")
@@ -262,7 +292,7 @@ def verified_rows(cfg, manifest, root, job, signature, recheck):
     initial = set()
     hashes = {}
     rows = []
-    for source in cfg["sources"]:
+    for source in sources:
         folder = dest / source
         fit = done["fits"][source]
         history = json.loads((folder / "history.json").read_text())
@@ -328,7 +358,7 @@ def compare_row(left, right):
             raise ValueError(f"Different test labels or masks: {key}")
 
 
-def report(cfg, manifest, recheck):
+def report(cfg, manifest, recheck, *, pseudobulk=False):
     import tempfile
 
     from src.cli.eval_pop_fm import write_csv
@@ -336,10 +366,24 @@ def report(cfg, manifest, recheck):
     root, _ = paths(cfg)
     signature = fingerprint(cfg, root)
     rows, training = [], []
+    pseudobulk = pseudobulk or (root / "pseudobulk/runs").is_dir()
+    hashes = (
+        {seed: initial_hashes(cfg, seed) for seed in cfg["seeds"]} if pseudobulk else {}
+    )
     for job in jobs(cfg):
         matched, done = verified_rows(cfg, manifest, root, job, signature, recheck)
         rows.extend(matched)
-        for source, item in done["fits"].items():
+        fits = dict(done["fits"])
+        if pseudobulk:
+            control, pb_done = verified_rows(
+                cfg, manifest, root, job, signature, recheck, pseudobulk=True
+            )
+            pop_dir = root / "runs" / job_name(job)
+            pb_dir = root / "pseudobulk/runs" / job_name(job)
+            verify_control(pop_dir, done, pb_dir, pb_done, hashes[job[2]])
+            rows.extend(control)
+            fits.update(pb_done["fits"])
+        for source, item in fits.items():
             training.append(
                 {
                     "case": job[0],
@@ -352,6 +396,8 @@ def report(cfg, manifest, recheck):
     dest = root / "summary"
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) if recheck else dest
+        if pseudobulk:
+            write_pairs(rows, cfg["sources"], out)
         metrics = summarize(rows, out)
         write_csv(out / "training.csv", training)
         if recheck:
@@ -370,11 +416,16 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--gpus")
+    parser.add_argument(
+        "--pseudobulk",
+        action="store_true",
+        help="fit only the shared mean-expression control or report all four groups",
+    )
     parser.add_argument("--case")
     parser.add_argument("--line", type=int, help="zero-based dataset index")
     parser.add_argument("--seed", type=int)
     parser.add_argument(
-        "--resume", action="store_true", help="restart incomplete triples only"
+        "--resume", action="store_true", help="restart incomplete jobs only"
     )
     mode = parser.add_mutually_exclusive_group()
     for option in ("list", "report", "verify", "prepare", "worker"):
@@ -397,15 +448,25 @@ def main():
         print("\n".join(map(job_name, queue)))
         return
     if args.worker:
-        work(cfg, queue, args.resume)
+        work(cfg, queue, args.resume, pseudobulk=args.pseudobulk)
         return
     manifest = probe_inputs.prepare_inputs(cfg)
     if args.prepare:
         print("Frozen inputs ready", manifest["data_id"])
         return
     if args.report or args.verify:
-        report(cfg, manifest, args.verify)
+        report(cfg, manifest, args.verify, pseudobulk=args.pseudobulk)
         return
+    if args.pseudobulk:
+        root, _ = paths(cfg)
+        signature = fingerprint(cfg, root)
+        for job in queue:
+            pop = root / "runs" / job_name(job) / "done.json"
+            saved = json.loads(pop.read_text())
+            if tuple(saved["job"]) != job or not compatible(
+                cfg, root, saved, signature, False
+            ):
+                raise ValueError(f"Missing matching Pop-FM results at {pop}")
     gpus = (args.gpus or "").split(",")
     if not all(g.isdigit() for g in gpus) or len(set(gpus)) != len(gpus):
         parser.error("Specify unique GPU indices with --gpus")

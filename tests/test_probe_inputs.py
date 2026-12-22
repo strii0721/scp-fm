@@ -169,7 +169,7 @@ def test_rejects_reordered_draws_even_when_archive_is_rehashed(inputs):
         ),
     ],
 )
-def test_matched_training_reports_are_reproducible(inputs, dev):
+def test_matched_training_reports_are_reproducible(inputs, dev, monkeypatch):
     from src.cli.run_probe import fingerprint, job_name, jobs, report, run_one
 
     cfg, root = inputs
@@ -183,6 +183,53 @@ def test_matched_training_reports_are_reproducible(inputs, dev):
     rows = report(cfg, manifest, False)
     assert [r["source"] for r in rows] == cfg["sources"]
     assert report(cfg, manifest, True) == rows
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("An encoder was loaded for the pseudobulk control")
+
+    monkeypatch.setattr("src.cli.probe_inputs.load_encoder", forbidden)
+    for job in jobs(cfg):
+        folder = dest / "pseudobulk/runs" / job_name(job)
+        run_one(
+            cfg,
+            job,
+            manifest,
+            folder,
+            torch.device(dev),
+            "test",
+            signature,
+            pseudobulk=True,
+        )
+    combined = report(cfg, manifest, False, pseudobulk=True)
+    assert combined[:-1] == rows and combined[-1]["source"] == "pseudobulk"
+    assert report(cfg, manifest, True) == combined
+    assert (dest / "summary/paired_draws.csv").is_file()
     (dest / "summary/metrics.csv").write_text("changed")
     with pytest.raises(ValueError, match="Changed summary"):
         report(cfg, manifest, True)
+
+    # A valid file checksum alone does not prove the training batches match.
+    path = folder / "pseudobulk/history.json"
+    history = json.loads(path.read_text())
+    history[0]["draw_sha256"] = "different"
+    atomic_json_save(history, path)
+    record = json.loads((folder / "done.json").read_text())
+    record["files"]["pseudobulk/history.json"] = checksum(path)
+    atomic_json_save(record, folder / "done.json")
+    with pytest.raises(ValueError, match="Unpaired training data"):
+        report(cfg, manifest, False)
+
+
+def test_original_archive_checks_config_and_does_not_validate_controls(inputs):
+    from src.cli.run_probe import compatible, fingerprint
+
+    cfg, root = inputs
+    prepare_inputs(cfg)
+    dest = root / "exp_014"
+    cfg["population_archive"] = {"code_sha256": "original", "revision": "old"}
+    record = {"fingerprint": fingerprint(cfg, dest, archived=True), "revision": "old"}
+    signature = fingerprint(cfg, dest)
+    assert compatible(cfg, dest, record, signature, False)
+    assert not compatible(cfg, dest, record, signature, True)
+    cfg["train"]["lr"] *= 2
+    assert not compatible(cfg, dest, record, signature, False)

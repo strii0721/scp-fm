@@ -10,7 +10,7 @@ import torch
 from torch import nn
 
 from src.cli import train_probe as train
-from src.data.probe_features import ProbeFeatures
+from src.data.probe_features import ProbeFeatures, PseudobulkFeatures
 from src.nn.pop_encoder import PopulationEncoder
 from src.utils.config import load_config
 
@@ -21,6 +21,9 @@ def test_registered_probe_layout():
     cfg = load_config("configs/experiments/exp_014.yaml")
     with torch.device("meta"):
         probe = train.make_probe(cfg)
+        control = train.make_probe(cfg, pseudobulk=True)
+    assert (control[1].in_features, control[1].out_features) == (6836, 512)
+    assert (control[3].in_features, control[3].out_features) == (512, 19900)
     assert tuple(type(layer) for layer in probe) == (
         nn.Flatten,
         nn.Linear,
@@ -70,6 +73,7 @@ def test_sampling_preserves_condition_and_has_no_within_draw_repeats():
 def tiny_problem(empty_split=None):
     cfg = load_config("configs/experiments/exp_014.yaml")
     cfg["model"].update(num_centers=2, latent_dim=8)
+    cfg["preprocess"]["expected_genes"] = 6
     cfg["probe"]["hidden_dim"] = 6
     cfg["evaluation"]["genes"] = 4
     cfg["cells"] = 4
@@ -162,3 +166,45 @@ def test_all_invalid_split_cannot_select_a_checkpoint(tmp_path, split):
     with pytest.raises(ValueError, match="No valid"):
         train.fit_probes(cfg, line, features, 17, 0, 1, tmp_path, CPU)
     assert not list(tmp_path.glob("*/best.pt"))
+
+
+def test_pseudobulk_matches_reference_output_and_draws(tmp_path):
+    cfg, line, features = tiny_problem()
+    control = {"pseudobulk": PseudobulkFeatures(line, np.arange(4), CPU, 5)}
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(43)
+        ref = train.make_probe(cfg)
+        torch.manual_seed(43)
+        pb = train.make_probe(cfg, pseudobulk=True)
+        assert pb[1].in_features == line.x.shape[1] != ref[1].in_features
+        assert torch.equal(ref[3].weight, pb[3].weight)
+        assert torch.equal(ref[3].bias, pb[3].bias)
+        with pytest.raises(ValueError, match="separately"):
+            train.fit_probes(
+                cfg, line, {**features, **control}, 43, 1, 2, tmp_path, CPU
+            )
+        pop = train.fit_probes(cfg, line, features, 43, 1, 2, tmp_path, CPU)
+        dest = tmp_path / "control"
+        dest.mkdir()
+        fit = train.fit_probes(cfg, line, control, 43, 1, 2, dest, CPU)["pseudobulk"]
+    assert fit["initial_sha256"] == train.initial_digest(pb)
+    assert fit["output_initial_sha256"] == train.initial_digest(ref[3])
+    assert fit["reference_initial_sha256"] == train.initial_digest(ref)
+    assert fit["initial_sha256"] != fit["reference_initial_sha256"]
+    np.testing.assert_array_equal(
+        np.load(dest / "validation.npy"), np.load(tmp_path / "validation.npy")
+    )
+    folder = dest / "pseudobulk"
+    pb.load_state_dict(
+        torch.load(folder / "best.pt", map_location=CPU, weights_only=True)
+    )
+    history = json.loads((folder / "history.json").read_text())
+    assert min(entry["validation"] for entry in history) == fit["validation"]
+    for source, stats in pop.items():
+        assert "output_initial_sha256" not in stats
+        assert "reference_initial_sha256" not in stats
+        assert stats["initial_sha256"] == fit["reference_initial_sha256"]
+        assert stats["validation_sha256"] == fit["validation_sha256"]
+        reference = json.loads((tmp_path / source / "history.json").read_text())
+        for row, other in zip(history, reference):
+            assert row["draw_sha256"] == other["draw_sha256"]

@@ -15,3 +15,8 @@ evaluation:
 train:
   # No trainable encoder, decoder or auxiliary loss in this experiment.
   lambda_orth: 0
+# Original matched probes. Verify their code digest against the same
+# configuration and data before reusing any results for the control.
+population_archive:
+  revision: da1af3849e0099ae38a30f9dc99c7bcd1ed84c3a
+  code_sha256: 1dc67cd79974ecfaba5cdc1137327a9a59ae5e06e44d05f5f3f6a1cebea30c3f

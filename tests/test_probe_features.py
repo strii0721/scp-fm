@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.data.probe_features import ProbeFeatures
+from src.data.probe_features import ProbeFeatures, PseudobulkFeatures
 from src.nn.pop_encoder import PopulationEncoder
 
 
@@ -69,7 +69,8 @@ def test_correlations_follow_gene_order_and_mask_constants_per_draw(synthetic):
         )
 
 
-def test_held_out_rows_not_read_or_addressable(synthetic):
+@pytest.mark.parametrize("pseudobulk", [False, True])
+def test_held_out_rows_not_read_or_addressable(synthetic, pseudobulk):
     line, ids, selected, encoder = synthetic
     matrix = line.x
     seen = []
@@ -86,7 +87,10 @@ def test_held_out_rows_not_read_or_addressable(synthetic):
             return matrix[index]
 
     line.x = ReadLog()
-    probe = ProbeFeatures(line, encoder, selected, torch.device("cpu"), 5)
+    if pseudobulk:
+        probe = PseudobulkFeatures(line, selected, torch.device("cpu"), 5)
+    else:
+        probe = ProbeFeatures(line, encoder, selected, torch.device("cpu"), 5)
     assert sorted(seen) == sorted(ids.flatten().tolist())
     for row in [-1, 3, 17, 18]:
         with pytest.raises((IndexError, RuntimeError)):
@@ -102,3 +106,22 @@ def test_200_gene_pair_count_and_zero_variance(synthetic):
     _, target, valid = cache.batch(ids)
     assert target.shape == valid.shape == (3, 19900)
     assert not valid.any() and not target.any()
+
+
+@pytest.mark.parametrize("chunk", [1, 5, 128])
+def test_pseudobulk_uses_all_genes_but_shares_single_cell_targets(synthetic, chunk):
+    line, ids, selected, encoder = synthetic
+    device = torch.device("cpu")
+    probe = ProbeFeatures(line, encoder, selected, device, chunk)
+    control = PseudobulkFeatures(line, selected, device, chunk)
+    expected = torch.from_numpy(line.x[ids.numpy()]).mean(dim=1)
+    _, expected_target, expected_mask = probe.batch(ids)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        means, target, valid = control.batch(ids)
+        inputs = control.population(ids)
+    assert means.shape == (len(ids), line.x.shape[1])
+    assert not means.requires_grad
+    torch.testing.assert_close(means, expected, rtol=0, atol=0)
+    torch.testing.assert_close(inputs, expected, rtol=0, atol=0)
+    torch.testing.assert_close(target, expected_target, rtol=0, atol=0)
+    torch.testing.assert_close(valid, expected_mask)

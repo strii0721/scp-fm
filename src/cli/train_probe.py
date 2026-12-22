@@ -17,18 +17,27 @@ from src.data.pop_dataset import sample_rows
 from src.utils.io import atomic_json_save, atomic_torch_save
 
 
-def make_probe(cfg):
+def _replace_input_with_means(probe, cfg):
+    # Construct the entire Pop-FM probe first. Changing the first layer's width
+    # up front would shift the random stream used for the output weights and bias.
+    probe[1] = nn.Linear(cfg["preprocess"]["expected_genes"], probe[1].out_features)
+
+
+def make_probe(cfg, *, pseudobulk=False):
     model = cfg["model"]
     width = (model["num_centers"] + 1) * model["latent_dim"]
     hidden = cfg["probe"]["hidden_dim"]
     genes = cfg["evaluation"]["genes"]
-    return nn.Sequential(
+    probe = nn.Sequential(
         nn.Flatten(1),
         nn.Linear(width, hidden),
         nn.SiLU(),
         nn.Linear(hidden, genes * (genes - 1) // 2),
         nn.Tanh(),
     )
+    if pseudobulk:
+        _replace_input_with_means(probe, cfg)
+    return probe
 
 
 def batch_indices(pools, stream, batches, size, cells):
@@ -153,9 +162,16 @@ def fit_probes(cfg, line, features, seed, fold_index, line_index, dest: Path, de
     spec = cfg["train"]
     check_schedule(spec)
     amp = spec["bf16"] and device.type == "cuda" and torch.cuda.is_bf16_supported()
+    if "pseudobulk" in features and len(features) != 1:
+        raise ValueError("Train the pseudobulk control separately from frozen encoders")
     torch.manual_seed(seed)
     initial = make_probe(cfg)
-    init_hash = initial_digest(initial)
+    hashes = {}
+    if "pseudobulk" in features:
+        hashes["reference_initial_sha256"] = initial_digest(initial)
+        _replace_input_with_means(initial, cfg)
+        hashes["output_initial_sha256"] = initial_digest(initial[3])
+    hashes["initial_sha256"] = initial_digest(initial)
     active = {name: Fit(initial, spec, device) for name in features}
     del initial
     size = spec["batch_size"]
@@ -215,7 +231,7 @@ def fit_probes(cfg, line, features, seed, fold_index, line_index, dest: Path, de
                     "epochs": epoch + 1,
                     "stop_reason": reason,
                     "updates": fit.steps,
-                    "initial_sha256": init_hash,
+                    **hashes,
                     "validation_sha256": validation_hash,
                 }
                 del active[name]
