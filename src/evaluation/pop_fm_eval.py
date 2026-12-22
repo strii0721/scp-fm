@@ -15,7 +15,9 @@ from src.evaluation.pop_stats import group_average, target_bootstrap
 from src.utils.io import atomic_json_save
 
 SLICED_METRICS = ("sw2", "centered_sw2")
-GENE_METRICS = ("variance_mae", "zero_mae", "corr_rmse")
+MARGINAL_METRICS = ("variance_mae", "zero_mae")
+GENE_METRICS = (*MARGINAL_METRICS, "corr_rmse")
+TRAIN_STATS_METRICS = (*SLICED_METRICS, "corr_rmse")
 ERRORS = ("centered_sw2", *GENE_METRICS)
 # Training diagnostics remain separate from the reconstruction endpoint.
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
@@ -43,7 +45,7 @@ def select_metrics(metrics=None):
 def evaluation_stats(line, names):
     """Load only the training summaries required by the requested metrics."""
     stats = {}
-    if any(m in names for m in (*SLICED_METRICS, *GENE_METRICS)):
+    if any(m in names for m in TRAIN_STATS_METRICS):
         with np.load(line.stats_path) as saved:
             stats.update(saved)
     if "mmd2" in names:
@@ -63,30 +65,33 @@ def projections(cells, stats):
     return np.sort(project(cells, stats), axis=1)
 
 
-def features(cells, stats, *, metrics=ERRORS):
-    """Compute only the requested PCA and selected-gene statistics."""
+def features(cells, stats, *, metrics=ERRORS, selected_only=False):
+    """Use all genes for marginal errors; only paired legacy runs restrict them."""
     result = {}
     if any(m in metrics for m in SLICED_METRICS):
         result["projections"] = projections(cells, stats)
     if not any(m in metrics for m in GENE_METRICS):
         return result
-    x = cells[..., stats["selected"]].astype(np.float64)
-    if "zero_mae" in metrics:
-        result["zero"] = np.mean(x == 0, axis=1)
-    if "variance_mae" in metrics or "corr_rmse" in metrics:
+    if cells.ndim != 3 or cells.shape[1] < 2 or cells.shape[2] == 0:
+        raise ValueError("Expected populations with at least two cells and one gene")
+    if any(m in metrics for m in MARGINAL_METRICS):
+        x = cells[..., stats["selected"]] if selected_only else cells
+        if "variance_mae" in metrics:
+            result["variance"] = np.var(x, axis=1, dtype=np.float64, ddof=1)
+        if "zero_mae" in metrics:
+            result["zero"] = np.mean(x == 0, axis=1)
+    if "corr_rmse" in metrics:
+        x = cells[..., stats["selected"]].astype(np.float64)
         centered = x - x.mean(axis=1, keepdims=True)
         squared = np.sum(centered**2, axis=1)
-        if "variance_mae" in metrics:
-            result["variance"] = squared / (x.shape[1] - 1)
-        if "corr_rmse" in metrics:
-            valid = np.ptp(x, axis=1) > 0
-            unit = centered / np.sqrt(np.where(valid, squared, 1.0))[:, None, :]
-            # A constant generated gene has correlation zero with every other gene.
-            unit *= valid[:, None, :]
-            correlation = unit.transpose(0, 2, 1) @ unit
-            i, j = np.triu_indices(x.shape[-1], k=1)
-            result["corr"] = correlation[:, i, j]
-            result["pairs"] = valid[:, i] & valid[:, j]
+        valid = np.ptp(x, axis=1) > 0
+        unit = centered / np.sqrt(np.where(valid, squared, 1.0))[:, None, :]
+        # A constant generated gene has correlation zero with every other gene.
+        unit *= valid[:, None, :]
+        correlation = unit.transpose(0, 2, 1) @ unit
+        i, j = np.triu_indices(x.shape[-1], k=1)
+        result["corr"] = correlation[:, i, j]
+        result["pairs"] = valid[:, i] & valid[:, j]
     return result
 
 
@@ -153,7 +158,7 @@ class ReconstructionEvaluator:
             raise ValueError("Expected aligned input and generated populations")
         values = {}
         if any(m in names for m in (*SLICED_METRICS, *GENE_METRICS)):
-            if stats is None:
+            if stats is None and any(m in names for m in TRAIN_STATS_METRICS):
                 raise ValueError("Expected training statistics for selected metrics")
             pred = features(generated, stats, metrics=names)
             target = features(y, stats, metrics=names)
@@ -293,7 +298,10 @@ class ReconstructionEvaluator:
                 if absolute:
                     errors = self.score(generated, y=y, stats=axes, metrics=names)
                 else:
-                    errors = compare(features(generated, axes), features(y, axes))
+                    errors = compare(
+                        features(generated, axes, selected_only=True),
+                        features(y, axes, selected_only=True),
+                    )
                 for offset in range(len(x)):
                     r = start + offset
                     measures = score_row(errors, offset)

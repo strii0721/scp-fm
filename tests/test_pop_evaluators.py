@@ -52,8 +52,86 @@ def test_dispatch_and_gene_outside_pca():
             original = evaluator.score(x, y=x, stats=stats, metrics=["mmd2"])
             assert np.all(values > original[field])
             continue
+        if field == "generated_holdout_zero_mae":
+            # The shifted last gene loses every zero, even outside the HVGs.
+            np.testing.assert_allclose(values, (x[..., -1] == 0).mean(axis=1) / x.shape[-1])
+            continue
         affected = field in {"generated_holdout_w2", "generated_holdout_mean_l2"}
         np.testing.assert_allclose(values, 2 if affected else 0, atol=1e-12)
+
+
+def test_only_correlation_uses_the_training_gene_subset():
+    stats = {"selected": np.array([5, 1, 3])}
+    y = np.zeros((1, 4, 7), dtype=np.float32)
+    y[0, :, 1] = y[0, :, 5] = [0, 1, 2, 3]
+    # Genes 1 and 5 form the only eligible pair. Their correlation changes
+    # from 1 to -1 without changing the two marginal distributions.
+    pred = y.copy()
+    pred[0, :, 5] = [3, 2, 1, 0]
+    names = ["variance_mae", "zero_mae", "corr_rmse"]
+    before = ReconstructionEvaluator.score(pred, y=y, stats=stats, metrics=names)
+    np.testing.assert_allclose(before["generated_holdout_corr_rmse"], 2)
+    np.testing.assert_array_equal(before["generated_holdout_variance_mae"], 0)
+    np.testing.assert_array_equal(before["generated_holdout_zero_mae"], 0)
+
+    # Only gene 6 changes. Small positive expression must not count as zero.
+    pred[0, :, 6] = [0, 0, 1e-12, 4]
+    after = ReconstructionEvaluator.score(pred, y=y, stats=stats, metrics=names)
+    expected_var = pred[0, :, 6].var(dtype=np.float64, ddof=1) / y.shape[-1]
+    np.testing.assert_allclose(after["generated_holdout_variance_mae"], expected_var)
+    np.testing.assert_allclose(after["generated_holdout_zero_mae"], 0.5 / y.shape[-1])
+    np.testing.assert_array_equal(
+        after["generated_holdout_corr_rmse"], before["generated_holdout_corr_rmse"]
+    )
+
+
+@pytest.mark.parametrize("with_corr", [False, True])
+def test_gene_errors_match_direct_calculations_on_shared_draws(with_corr):
+    evaluator, cells, pools, ids, _ = setup_inputs()
+    cells = np.log1p(cells)
+    # Selected genes 5 and 1 vary in every sample. Gene 3 is constant in Y
+    # and may vary in C, so it is ineligible for the correlation comparison.
+    cells[:, 1] = np.arange(len(cells)) / 10
+    cells[:, 5] = np.arange(len(cells)) ** 2 / 100
+    cells[ids[1], 3] = 0
+    names = ["variance_mae", "zero_mae"]
+    stats = None
+    if with_corr:
+        names.append("corr_rmse")
+        stats = {"selected": np.array([5, 1, 3])}
+    x, y = cells[ids]
+    draws, refs = evaluator.references(cells, pools, ids, stats, stream=[61], metrics=names)
+    c = cells[np.concatenate([pools[s][draws[:, :, s]] for s in range(2)], axis=2)]
+    scores = evaluator.score(x, y=y, stats=stats, metrics=names)
+    results = evaluator.evaluate_condition(x, cells, pools, ids, stats, stream=[61], metrics=names)
+
+    def direct(u, v):
+        var_diff = u.var(axis=-2, dtype=float, ddof=1) - v.var(axis=-2, dtype=float, ddof=1)
+        zero_diff = (u == 0).mean(axis=-2) - (v == 0).mean(axis=-2)
+        return {
+            "variance_mae": np.abs(var_diff).mean(axis=-1),
+            "zero_mae": np.abs(zero_diff).mean(axis=-1),
+        }
+
+    expected = direct(x, y)
+    expected_ref = direct(c, y[:, None])
+    if with_corr:
+
+        def corr(a):
+            return np.corrcoef(a[:, 5], a[:, 1])[0, 1]
+
+        expected["corr_rmse"] = np.array(
+            [abs(corr(a) - corr(b)) for a, b in zip(x, y, strict=True)]
+        )
+        expected_ref["corr_rmse"] = np.array(
+            [[abs(corr(a) - corr(b)) for a in batch] for batch, b in zip(c, y, strict=True)]
+        )
+    assert set(refs) == set(results) == set(names)
+    for m in names:
+        np.testing.assert_allclose(scores[f"generated_holdout_{m}"], expected[m], atol=1e-12)
+        np.testing.assert_allclose(refs[m][..., 0], expected_ref[m], atol=1e-12)
+        assert results[m]["t_model"] == pytest.approx(expected[m].mean())
+        assert results[m]["tau"] == pytest.approx(np.sort(expected_ref[m].mean(axis=0))[18])
 
 
 def test_centered_w2_per_round_uses_genes_outside_pca_and_selected_genes():

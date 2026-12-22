@@ -200,9 +200,9 @@ saved sampling plan. Use a common seed stream for paired models.
 | `sw2` | 256 projections of 50 training PCs | Y |
 | `centered_sw2` | Centered projected distributions | Y |
 | `mean_l2` | Euclidean distance between sample means across all genes | Y |
-| `variance_mae` | Sample variances on 200 training-selected genes | Y |
-| `zero_mae` | Zero fractions on the same genes | Y |
-| `corr_rmse` | Pearson correlations on gene pairs varying in the comparison sample | Y |
+| `variance_mae` | Sample variances (denominator n − 1) on all shared genes | Y |
+| `zero_mae` | Exact zero fractions on all shared genes | Y |
+| `corr_rmse` | Pearson correlations on pairs of the 200 training-selected genes that vary in Y | Y |
 
 For `mmd2`, shuffle sorted training cell IDs within each fold and line using
 `[evaluation.seed, fold_index, line_index]` with zero-based indices. Pair
@@ -250,7 +250,8 @@ pools, check model selection and require a full set of scores.
   extract the Y scores and reference columns before aggregating. The former
   maximum and its bound cannot be used as the new score or bound.
 * EXP_003 and EXP_004 use identical X, Y and noise in each paired round.
-  For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
+  Both paired comparisons retain the original 200-gene set for variance,
+  zero fractions and correlation. For centered SW2 and these three errors,
   `intervals.csv` reports Pop-FM minus baseline. A negative upper 95%
   bound supports a smaller Pop-FM error on that metric. A positive lower
   bound favors the baseline. See `skipped_corr.csv` for rounds with no

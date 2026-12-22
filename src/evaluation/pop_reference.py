@@ -10,6 +10,7 @@ import torch
 from src.data.pop_dataset import sample_pair
 from src.evaluation.pop_fm_eval import (
     GENE_METRICS,
+    MARGINAL_METRICS,
     METRIC_FIELDS,
     SLICED_METRICS,
     ReconstructionEvaluator,
@@ -73,37 +74,61 @@ def validate_positions(positions, pools, ids, repeats):
                 raise ValueError("Reference overlaps X or Y")
 
 
-def _gene_summary(x, metrics, *, target=False):
-    """Compute only the requested statistics on the selected genes."""
-    summary = {}
-    if "zero_mae" in metrics:
-        summary["zero_mae"] = (x == 0).sum(dim=1, dtype=x.dtype) / x.shape[1]
-    if "variance_mae" in metrics or "corr_rmse" in metrics:
-        centered = x - x.mean(dim=1, keepdim=True)
-        ss = centered.square().sum(dim=1)
-        if "variance_mae" in metrics:
-            summary["variance_mae"] = ss / (x.shape[1] - 1)
-        if "corr_rmse" in metrics:
-            varying = x.amax(dim=1) > x.amin(dim=1)
-            norm = ss.masked_fill(~varying, 1).sqrt()
-            unit = (centered / norm[:, None, :]).masked_fill(~varying[:, None, :], 0)
-            summary["corr_rmse"] = unit.transpose(1, 2) @ unit
-            if target:
-                valid = varying[0]
-                pairs = torch.triu(valid[:, None] & valid[None, :], diagonal=1)
-                summary["pairs"] = pairs.nonzero(as_tuple=True)
-    return summary
+def _correlation(x):
+    """Only the training-selected genes enter the pairwise correlation matrix."""
+    centered = x - x.mean(dim=1, keepdim=True)
+    varying = x.amax(dim=1) > x.amin(dim=1)
+    norm = centered.square().sum(dim=1).masked_fill(~varying, 1).sqrt()
+    unit = (centered / norm[:, None, :]).masked_fill(~varying[:, None, :], 0)
+    return unit.transpose(1, 2) @ unit, varying
 
 
-def _gene_errors(summary, target):
-    for metric, value in summary.items():
-        if metric == "corr_rmse":
-            i, j = target["pairs"]
-            # No eligible pairs in Y yields NaN for every C in the round.
-            delta = value[:, i, j] - target[metric][:, i, j]
-            yield metric, delta.square().mean(dim=1).sqrt()
-        else:
-            yield metric, (value - target[metric]).abs().mean(dim=1)
+def _marginal_references(expression, pools, ids, positions, device, batch_size, names):
+    """Compare all genes without constructing [replicate, cell, gene] arrays.
+
+    Each row of the membership matrix selects one real population. Multiplying
+    it by per-cell values yields gene-wise sums, squared sums and zero counts.
+    Subtract a common offset before computing variance to reduce cancellation.
+    """
+    pool = np.concatenate(pools)
+    x = torch.as_tensor(expression[pool], device=device, dtype=torch.float64)
+    n = ids.shape[-1]
+    if n < 2 or batch_size < 1:
+        raise ValueError("Expected at least two cells and positive batch size")
+    values = []
+    if "variance_mae" in names:
+        centered = x - x.mean(dim=0)
+        values.extend([centered, centered.square()])
+    if "zero_mae" in names:
+        values.append((x == 0).to(x.dtype))
+    matrix = torch.cat(values, dim=1)
+    genes = x.shape[1]
+    del x, values
+
+    def summarize(indices):
+        members = matrix.new_zeros((len(indices), len(pool)))
+        members.scatter_(1, torch.as_tensor(indices, device=device), 1.0)
+        sums = (members @ matrix).split(genes, dim=1)
+        stats = {}
+        if "variance_mae" in names:
+            ss = sums[1] - sums[0].square() / n
+            stats["variance_mae"] = ss.clamp_min_(0) / (n - 1)
+        if "zero_mae" in names:
+            stats["zero_mae"] = sums[-1] / n
+        return stats
+
+    order = np.argsort(pool)
+    y = summarize(order[np.searchsorted(pool[order], ids[1])])
+    result = {m: matrix.new_empty((*positions.shape[:2], 1)) for m in names}
+    for r, plan in enumerate(positions):
+        draws = plan.astype(np.int64)
+        draws[:, 1] += len(pools[0])
+        draws = draws.reshape(len(plan), n)
+        for start in range(0, len(plan), batch_size):
+            part = slice(start, start + batch_size)
+            for m, stats in summarize(draws[part]).items():
+                result[m][r, part, 0] = (stats - y[m][r]).abs().mean(dim=1)
+    return {m: scores.cpu().numpy() for m, scores in result.items()}
 
 
 def _cache(expression, pool, axes, device, batch_size, sliced, genes):
@@ -127,9 +152,15 @@ def projected_and_gene_references(
     """Batched Torch calculations for the selected sliced distances and gene errors."""
     metrics = select_metrics(metrics)
     sliced = set(metrics).intersection(SLICED_METRICS)
-    genes = set(metrics).intersection(GENE_METRICS)
+    marginal = tuple(m for m in MARGINAL_METRICS if m in metrics)
+    output = {}
+    if marginal:
+        output = _marginal_references(
+            expression, pools, ids, positions, device, batch_size, marginal
+        )
+    genes = "corr_rmse" in metrics
     if not sliced and not genes:
-        return {}
+        return output
     cache = [
         _cache(expression, pool, axes, device, batch_size, sliced, genes)
         for pool in pools
@@ -144,11 +175,13 @@ def projected_and_gene_references(
     result = {
         m: torch.empty((*positions.shape[:2], 1), dtype=torch.float64, device=device)
         for m in metrics
-        if m in sliced or m in genes
+        if m in sliced or m == "corr_rmse"
     }
     for r, plan in enumerate(positions):
         if genes:
-            target = _gene_summary(y[r : r + 1, :, dim:], genes, target=True)
+            target, valid = _correlation(y[r : r + 1, :, dim:])
+            pairs = torch.triu(valid[0, :, None] & valid[0, None, :], diagonal=1)
+            i, j = pairs.nonzero(as_tuple=True)
         indices = torch.as_tensor(plan.astype(np.int64), device=device)
         for start in range(0, len(plan), batch_size):
             section = slice(start, start + batch_size)
@@ -166,10 +199,10 @@ def projected_and_gene_references(
                         centered.square().mean(dim=(1, 2)).sqrt()
                     )
             if genes:
-                summary = _gene_summary(c[:, :, dim:], genes)
-                for metric, values in _gene_errors(summary, target):
-                    result[metric][r, section, 0] = values
-    return {name: v.cpu().numpy() for name, v in result.items()}
+                corr, _ = _correlation(c[:, :, dim:])
+                delta = corr[:, i, j] - target[:, i, j]
+                result["corr_rmse"][r, section, 0] = delta.square().mean(dim=1).sqrt()
+    return output | {name: v.cpu().numpy() for name, v in result.items()}
 
 
 def reference_scores(
@@ -194,7 +227,9 @@ def reference_scores(
     if "mmd2" in metrics:
         from src.evaluation.pop_mmd import get_bandwidths, reference_mmd2
 
-        scores["mmd2"] = reference_mmd2(expression, pools, ids, positions, get_bandwidths(axes), batch_size)
+        scores["mmd2"] = reference_mmd2(
+            expression, pools, ids, positions, get_bandwidths(axes), batch_size
+        )
     if "w2" in metrics or "centered_w2" in metrics:
         scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
     if "mean_l2" in metrics or "centered_w2" in metrics:
@@ -219,7 +254,10 @@ def threshold(model_means, reference_means, quantile, *, metric=None):
     if (
         not len(real)
         or not 0 < quantile <= 1
-        or any(not np.isfinite(a).all() or (metric != "mmd2" and (a < 0).any()) for a in (model, real))
+        or any(
+            not np.isfinite(a).all() or (metric != "mmd2" and (a < 0).any())
+            for a in (model, real)
+        )
     ):
         raise ValueError("Invalid model or reference means or quantile")
     rank = math.ceil(len(real) * quantile)

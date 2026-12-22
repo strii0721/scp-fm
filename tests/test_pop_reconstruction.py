@@ -137,7 +137,7 @@ class Decoder(torch.nn.Module):
 
 
 def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
-    # The first holdout draw has no variable gene pair, the second has three.
+    # The first holdout draw has no variable selected pair, the second has one.
     x = np.repeat(np.arange(4, dtype="f")[:, None], 3, axis=1)
     line = SimpleNamespace(
         name="example",
@@ -145,7 +145,10 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
         stats_path=tmp_path / "stats.npz",
         x=np.concatenate([x, x * 0 + 4, x + 4]),
     )
-    np.savez(line.stats_path, **identity_stats())
+    # EXP_003/004 compare the two encoders on the training-selected genes
+    # only. Gene 1 has a different variance and zero fraction in the input.
+    line.x[:4, 1] = 1
+    np.savez(line.stats_path, **(identity_stats() | {"selected": np.array([2, 0])}))
     data = SimpleNamespace(cells=4, case="B1", case_index=1)
     ids = np.array([[[0, 1, 2, 3]] * 2, [[4, 5, 6, 7], [8, 9, 10, 11]]])
     monkeypatch.setattr(
@@ -193,6 +196,9 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
     assert row["pop_variance_mae"] == row["baseline_variance_mae"]
     path = dest / "scores.json"
     scores = json.loads(path.read_text())
+    assert scores[0]["variance_mae"] == pytest.approx(5 / 3)
+    assert scores[1]["variance_mae"] == pytest.approx(0)
+    assert [r["zero_mae"] for r in scores] == [0.25, 0.25]
     scores[0]["noise_hash"] = "altered"
     path.write_text(json.dumps(scores))
     with pytest.raises(ValueError, match="Unpaired"):
