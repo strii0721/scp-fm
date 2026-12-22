@@ -124,6 +124,28 @@ the same fixed validation samples and noise are used to compute `best_monitor`
 in `fit.json`. These diagnostics use 32 cells per sample and four draws.
 Only the validation MSE controls training and checkpoint selection.
 
+## Restoring a saved model
+
+Load Pop-FM or either comparison model from a completed run directory.
+The loader checks the saved job and weight checksum, then restores the
+matching frozen encoder and decoder. Input columns must follow the gene
+order in the original manifest.
+
+```python
+from src.nn.pop_restore import load_population
+
+model = load_population("outputs/exp_001/runs/B1_pop_17")
+```
+
+For an offline audit of archived weights, run
+`python scripts/verify_pop_results.py exp_001 --checkpoints-only`. This checks
+the saved training configuration, data ID, training history and weight hashes.
+When the training code differs, Git must contain the run's recorded revision.
+The audit reads historical source files without executing them. It neither
+updates the training cache nor verifies the scores. To reproduce full reports
+from before the control split change, use the recorded revision in a separate
+checkout. Keep the original reports and data manifests together.
+
 ## Reports
 
 Use `outputs/<experiment>/summary/summary.json` for decisions and the CSV files

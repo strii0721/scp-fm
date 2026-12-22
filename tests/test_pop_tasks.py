@@ -8,6 +8,7 @@ import h5py
 import numpy as np
 import pytest
 
+from scripts.verify_pop_results import verify_checkpoints
 from src.cli.eval_pop_fm import summarize
 from src.cli.pop_checkpoint import training_key
 from src.cli.preprocess import prepare
@@ -184,6 +185,7 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                         assert ids.keys() == saved[case][1].keys()
                         for k, arr in ids.items():
                             np.testing.assert_array_equal(arr, saved[case][1][k])
+        verify_checkpoints(root.parent)
         summarize(cfg, root)
         report = json.loads((root.parent / "summary/summary.json").read_text())
         assert "controls" not in report

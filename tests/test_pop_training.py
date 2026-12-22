@@ -239,3 +239,24 @@ def test_completed_resume_restores_shared_history(tmp_path, monkeypatch, stale_h
     assert json.loads((common / "history.json").read_text()) == snapshot["history"]
     assert not (common / "resume.pt").exists()
     assert run("exp_001", ToyData(), resume=True) == record
+
+
+def test_verify_archived_training_code_without_reusing_it(monkeypatch):
+    cfg = config()
+    job = ("B1", 17, "pop")
+    current = pop_checkpoint.training_key(cfg, job, "data")
+    revision = "a" * 40
+
+    def source_at_revision(cmd, cwd):
+        assert cmd[:2] == ["git", "show"]
+        commit, source = cmd[2].split(":")
+        assert commit == revision
+        return (cwd / source).read_bytes()
+
+    monkeypatch.setattr(pop_checkpoint.subprocess, "check_output", source_at_revision)
+    with pytest.raises(ValueError, match="full git revision"):
+        pop_checkpoint.training_key(cfg, job, "data", archived_revision="HEAD")
+    monkeypatch.setattr(pop_checkpoint, "code_id", lambda *files: "changed")
+    assert pop_checkpoint.training_key(cfg, job, "data", archived_revision=revision) == current
+    assert pop_checkpoint.training_key(cfg, job, "data") != current
+    pop_checkpoint._recorded_code.cache_clear()

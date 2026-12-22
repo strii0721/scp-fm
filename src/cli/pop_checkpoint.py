@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 import shutil
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import torch
@@ -16,9 +20,25 @@ from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.io import atomic_json_save
 
 
-def training_key(cfg, job, data_id):
+@lru_cache(maxsize=16)
+def _recorded_code(revision, files):
+    """Rebuild historical fingerprints only for offline audits of saved runs."""
+    if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Expected a full git revision")
+    repo = Path(__file__).resolve().parents[2]
+    return digest(
+        {
+            name: hashlib.sha256(
+                subprocess.check_output(["git", "show", f"{revision}:src/{name}"], cwd=repo)
+            ).hexdigest()
+            for name in files
+        }
+    )
+
+
+def training_key(cfg, job, data_id, *, archived_revision=None):
     # Never use a task name, test rounds or scores as a source of training state.
-    code = code_id(
+    files = (
         "cli/pop_checkpoint.py",
         "cli/run_pop_fm_val.py",
         "cli/train_pop_ae.py",
@@ -30,6 +50,9 @@ def training_key(cfg, job, data_id):
         "nn/baselines.py",
         "nn/flow_decoder.py",
         "nn/pop_encoder.py",
+    )
+    code = (
+        code_id(*files) if archived_revision is None else _recorded_code(archived_revision, files)
     )
     return digest([code, data_id, job, cfg["train"], cfg["model"], cfg["cells"]])
 
