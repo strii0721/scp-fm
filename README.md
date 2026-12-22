@@ -37,7 +37,7 @@ Each task only reads its own output directory and the shared private cache.
 | Entry point | Models and jobs | Question |
 |---|---|---|
 | `tasks/exp_001.sh` | 15 Pop-FM | Can the encoder retrieve an independent sample of the same knockdown? |
-| `tasks/exp_002.sh` | 15 Pop-FM | Which of the eight reconstruction scores are within their empirical bounds? |
+| `tasks/exp_002.sh` | 15 Pop-FM | Which of the nine reconstruction scores are within their empirical bounds? |
 | `tasks/exp_003.sh` | 15 Pop-FM and 15 pseudobulk | Which distribution features improve over gene means? |
 | `tasks/exp_004.sh` | 15 Pop-FM and 15 nonlinear mean | How do the two complete encoders compare at similar parameter counts? |
 
@@ -160,7 +160,7 @@ reporting a study.
   and cell line.
 * `ReconstructionEvaluator.score(generated, y=y, stats=stats)` returns per-round
   errors. `evaluate_condition` below also draws real references and returns
-  all eight decisions for one condition and training seed. Both take expression
+  all nine decisions for one condition and training seed. Both take expression
   values in the same gene order and normalization used for training.
 
 ```python
@@ -177,7 +177,7 @@ for name, row in metrics.items():
     print(name, row["t_model"], row["tau"], row["supported"])
 ```
 
-By default the evaluator returns all eight scores. Pass a list such as
+By default the evaluator returns all nine scores. Pass a list such as
 `metrics=["mean_l2"]` to `score`, `references`, `evaluate_condition`, `evaluate`
 or `report` to select metrics. For a complete run, set `evaluation.metrics` in
 YAML so scoring, verification and reporting share the same list. Use a fresh
@@ -196,12 +196,22 @@ saved sampling plan. Use a common seed stream for paired models.
 |---|---|---|
 | `w2` | All genes, exact minimum-cost assignment | Y |
 | `centered_w2` | All genes, centered by each sample's gene means | Y |
+| `mmd2` | Unbiased squared MMD with a fixed mixture of Gaussian kernels on all genes | Y |
 | `sw2` | 256 projections of 50 training PCs | Y |
 | `centered_sw2` | Centered projected distributions | Y |
 | `mean_l2` | Euclidean distance between sample means across all genes | Y |
 | `variance_mae` | Sample variances on 200 training-selected genes | Y |
 | `zero_mae` | Zero fractions on the same genes | Y |
 | `corr_rmse` | Pearson correlations on gene pairs varying in the comparison sample | Y |
+
+For `mmd2`, shuffle sorted training cell IDs within each fold and line using
+`[evaluation.seed, fold_index, line_index]` with zero-based indices. Pair
+consecutive cells, ignoring the last if needed. Multiply the median Euclidean
+pair distance by `evaluation.mmd_scales` to obtain the Gaussian bandwidths.
+The evaluator saves `mmd_bandwidths.json` and uses the same values for all
+model seeds and real references. For direct calls pass the fitted values in
+`stats["mmd_bandwidths"]`. Average the kernels, exclude the two within-sample
+diagonals, retain every cross-sample term and preserve negative estimates.
 
 Compute `mean_l2` before averaging rounds. Use all shared genes without
 normalizing by the gene count. Compute `centered_w2` separately for every generated sample and every draw of C.
@@ -210,7 +220,7 @@ squared W2, take the square root, then aggregate. Centering uses all genes.
 
 X conditions generation. Only the independent sample Y is used for scoring.
 For each round, exclude the cells in X and Y and sample C without replacement,
-taking half of its cells from each pool. Use the same C for all eight metrics.
+taking half of its cells from each pool. Use the same C for all nine metrics.
 Average each `generated_holdout_<metric>` over rounds, seeds, conditions and
 cell lines in order. For each reference replicate, aggregate the errors between
 C and Y in the same order. The default bound `tau` is the 950th of 1,000 sorted
@@ -230,10 +240,10 @@ pools, check model selection and require a full set of scores.
   cells over 100 rounds. Test the 128-cell score against chance with 9,999
   candidate label permutations within folds and lines. The confidence
   interval describes the gap. Non-targeting controls are excluded.
-* Reconstruction runs write all eight decisions to `metrics.csv` and
+* Reconstruction runs write all nine decisions to `metrics.csv` and
   `summary.json` under `metrics`. `metric_references.csv` contains the
-  replicate scores used for the eight bounds. Each run's `references.npz`
-  stores positions for C and eight arrays per condition with dimensions
+  replicate scores used for the nine bounds. Each run's `references.npz`
+  stores positions for C and nine arrays per condition with dimensions
   [round, replicate, 1]. The single column is the error against Y.
   When `sw2` is selected, `overall.csv`, `reference.csv` and the top-level `sw2`
   entry report the sliced distance against Y. For archived paired runs,

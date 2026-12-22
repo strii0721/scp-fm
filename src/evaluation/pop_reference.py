@@ -13,6 +13,7 @@ from src.evaluation.pop_fm_eval import (
     METRIC_FIELDS,
     SLICED_METRICS,
     ReconstructionEvaluator,
+    evaluation_stats,
     project,
     select_metrics,
 )
@@ -190,6 +191,10 @@ def reference_scores(
                 metrics=metrics,
             )
         )
+    if "mmd2" in metrics:
+        from src.evaluation.pop_mmd import get_bandwidths, reference_mmd2
+
+        scores["mmd2"] = reference_mmd2(expression, pools, ids, positions, get_bandwidths(axes), batch_size)
     if "w2" in metrics or "centered_w2" in metrics:
         scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
     if "mean_l2" in metrics or "centered_w2" in metrics:
@@ -206,7 +211,7 @@ def reference_scores(
     return {m: scores[m] for m in metrics}
 
 
-def threshold(model_means, reference_means, quantile):
+def threshold(model_means, reference_means, quantile, *, metric=None):
     """Use the mean error against Y and the empirical quantile of matched C-to-Y means."""
     model, real = (np.asarray(v, dtype=float) for v in (model_means, reference_means))
     if model.shape != (1,) or real.ndim != 2 or real.shape[1:] != model.shape:
@@ -214,7 +219,7 @@ def threshold(model_means, reference_means, quantile):
     if (
         not len(real)
         or not 0 < quantile <= 1
-        or any(not np.isfinite(a).all() or (a < 0).any() for a in (model, real))
+        or any(not np.isfinite(a).all() or (metric != "mmd2" and (a < 0).any()) for a in (model, real))
     ):
         raise ValueError("Invalid model or reference means or quantile")
     rank = math.ceil(len(real) * quantile)
@@ -244,10 +249,7 @@ def validation_check(data, cfg, device, dest, *, metrics=None):
         pool = np.random.default_rng(stream).permutation(line.valid[label])
         pools = tuple(np.sort(x) for x in np.split(pool, [len(pool) // 2]))
         ids = sample_pair(pools, n, 1, [*stream, 0])
-        axes = None
-        if _BATCHED.intersection(metrics):
-            with np.load(line.stats_path) as f:
-                axes = dict(f)
+        axes = evaluation_stats(line, metrics)
         b = min(4, ref["repeats"])
         pos = reference_positions(pools, ids, b, [*stream, 1])
         validate_positions(pos, pools, ids, b)

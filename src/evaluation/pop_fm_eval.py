@@ -21,7 +21,7 @@ ERRORS = ("centered_sw2", *GENE_METRICS)
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
 METRIC_FIELDS = {
     m: (f"generated_holdout_{m}",)
-    for m in ("w2", "centered_w2", *SLICED_METRICS, "mean_l2", *GENE_METRICS)
+    for m in ("w2", "centered_w2", "mmd2", *SLICED_METRICS, "mean_l2", *GENE_METRICS)
 }
 SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
 FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
@@ -38,6 +38,17 @@ def select_metrics(metrics=None):
     if not names or len(set(names)) != len(names):
         raise ValueError("Choose at least one metric without duplicates")
     return tuple(m for m in METRIC_FIELDS if m in names)
+
+
+def evaluation_stats(line, names):
+    """Load only the training summaries required by the requested metrics."""
+    stats = {}
+    if any(m in names for m in (*SLICED_METRICS, *GENE_METRICS)):
+        with np.load(line.stats_path) as saved:
+            stats.update(saved)
+    if "mmd2" in names:
+        stats["mmd_bandwidths"] = line.mmd_bandwidths
+    return stats
 
 
 def project(cells, stats):
@@ -112,7 +123,9 @@ def score_row(scores, index):
         value = float(values[index])
         if np.isnan(value) and field in ("corr_rmse", *METRIC_FIELDS["corr_rmse"]):
             value = None
-        elif not np.isfinite(value) or value < 0:
+        elif not np.isfinite(value) or (
+            value < 0 and field not in ("mmd2", *METRIC_FIELDS["mmd2"])
+        ):
             raise FloatingPointError(f"Invalid {field} at draw {index}")
         row[field] = value
     return row
@@ -145,6 +158,10 @@ class ReconstructionEvaluator:
             pred = features(generated, stats, metrics=names)
             target = features(y, stats, metrics=names)
             values.update(compare(pred, target, metrics=names))
+        if "mmd2" in names:
+            from src.evaluation.pop_mmd import get_bandwidths, mmd2
+
+            values["mmd2"] = mmd2(generated, y, get_bandwidths(stats))
         if "w2" in names or "centered_w2" in names:
             values["w2"] = full_w2(generated, y)
         if "mean_l2" in names or "centered_w2" in names:
@@ -210,7 +227,9 @@ class ReconstructionEvaluator:
             model = np.column_stack([scores[c] for c in columns])
             means = round_means(metric, model, real[metric], spec["repeats"])
             results[metric] = (
-                threshold(*means, spec["quantile"]) if means is not None else unavailable(spec)
+                threshold(*means, spec["quantile"], metric=metric)
+                if means is not None
+                else unavailable(spec)
             )
         return results
 
@@ -228,17 +247,18 @@ class ReconstructionEvaluator:
         if absolute:
             from src.evaluation.pop_reference import validation_check
 
+            if "mmd2" in names:
+                from src.evaluation.pop_mmd import prepare_bandwidths
+
+                prepare_bandwidths(data, cfg, dest)
             validation_check(data, cfg, device, dest, metrics=names)
         for index, line, label, key, ids in sampling_plan(data, cfg):
             if ids.shape != (2, ev["repeats"], data.cells) or key in draws:
                 raise ValueError(f"Invalid draw plan: {key}")
             draws[key] = ids
-            if line.name not in stats and (
-                not absolute or any(m in names for m in (*SLICED_METRICS, *GENE_METRICS))
-            ):
-                with np.load(line.stats_path) as file:
-                    stats[line.name] = dict(file)
-            axes = stats.get(line.name)
+            if line.name not in stats:
+                stats[line.name] = evaluation_stats(line, names if absolute else ERRORS)
+            axes = stats[line.name]
             if absolute:
                 positions, real = self.references(
                     line.x,

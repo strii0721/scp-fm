@@ -82,6 +82,8 @@ def _checked_sw2(archive, group, shape):
             raise ValueError("Expected Y-only reference scores for centered W2")
     if f"{group}_mean_l2" in archive.files:
         metrics = (*metrics, "mean_l2")
+    if f"{group}_mmd2" in archive.files:
+        metrics = (*metrics, "mmd2")
     # Y is the final column in old paired archives and the only column now.
     width = sw2.shape[-1] if sw2.ndim == 3 else 0
     if width not in (1, 2) or (width == 1 and len(metrics) == 1):
@@ -99,7 +101,7 @@ def _checked_sw2(archive, group, shape):
             # Each comparison sample determines eligibility across all replicates.
             missing = np.isnan(x).all(axis=1)
             x = x.transpose(0, 2, 1)[~missing]
-        if not np.isfinite(x).all() or (x < 0).any():
+        if not np.isfinite(x).all() or (metric != "mmd2" and (x < 0).any()):
             raise ValueError(f"Invalid reference distances for {key}")
     return sw2[:, :, -1]
 
@@ -112,8 +114,9 @@ def reference_check(old, new):
         legacy = {f"{k}_{m}" for k in groups for m in ("positions", "sw2")}
         expanded = {f"{k}_{m}" for k in groups for m in ("positions", *REFERENCE_METRICS)}
         centered = expanded | {f"{k}_centered_w2" for k in groups}
-        current = centered | {f"{k}_mean_l2" for k in groups}
-        if not groups or any(set(s.files) not in (legacy, expanded, centered, current) for s in (a, b)):
+        means = centered | {f"{k}_mean_l2" for k in groups}
+        current = means | {f"{k}_mmd2" for k in groups}
+        if not groups or any(set(s.files) not in (legacy, expanded, centered, means, current) for s in (a, b)):
             raise ValueError("Different or incomplete reference groups")
         for group in sorted(groups):
             name = f"{group}_positions"

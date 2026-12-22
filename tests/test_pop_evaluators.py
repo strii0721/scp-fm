@@ -27,6 +27,7 @@ def setup_inputs():
         "mean": x.mean(axis=0),
         "components": np.eye(7)[:3],
         "directions": np.eye(3),
+        "mmd_bandwidths": [1.5, 3.0, 6.0],
     }
     cfg = load_config("configs/experiments/exp_002.yaml")
     cfg["evaluation"]["reference"].update(repeats=20, batch_size=7)
@@ -47,6 +48,10 @@ def test_dispatch_and_gene_outside_pca():
     scores = evaluator.score(z, x, x, stats)
     assert set(scores) == set(SCORE_FIELDS)
     for field, values in scores.items():
+        if field == "generated_holdout_mmd2":
+            original = evaluator.score(x, y=x, stats=stats, metrics=["mmd2"])
+            assert np.all(values > original[field])
+            continue
         affected = field in {"generated_holdout_w2", "generated_holdout_mean_l2"}
         np.testing.assert_allclose(values, 2 if affected else 0, atol=1e-12)
 
@@ -115,7 +120,7 @@ def test_metric_subsets_agree_with_full_evaluation():
     x, y = cells[ids]
     full = evaluator.score(x, y=y, stats=stats)
     draws, references = evaluator.references(cells, pools, ids, stats, stream=[80])
-    for chosen in [[m] for m in METRIC_FIELDS] + [["mean_l2", "zero_mae", "centered_sw2"]]:
+    for chosen in [[m] for m in METRIC_FIELDS] + [["mean_l2", "mmd2", "zero_mae", "centered_sw2"]]:
         scores = evaluator.score(x, y=y, stats=stats, metrics=chosen)
         positions, refs = evaluator.references(
             cells, pools, ids, stats, stream=[80], metrics=chosen
@@ -140,11 +145,15 @@ def test_all_scores_depend_on_y_and_ignore_x():
     before = evaluator.score(pred, y=y, stats=stats)
     changed_x = evaluator.score(pred, np.zeros_like(x), y, stats)
     changed_y = evaluator.score(pred, x, pred, stats)
-    assert len(before) == len(changed_x) == len(changed_y) == 8
+    assert len(before) == len(changed_x) == len(changed_y) == 9
     for metric, columns in METRIC_FIELDS.items():
         assert columns == (f"generated_holdout_{metric}",)
         (field,) = columns
         np.testing.assert_array_equal(before[field], changed_x[field])
+        if metric == "mmd2":
+            assert np.all(changed_y[field] < 0)
+            assert np.all(before[field] > changed_y[field])
+            continue
         assert np.any(before[field] > 0)
         np.testing.assert_allclose(changed_y[field], 0, atol=1e-12)
     np.testing.assert_allclose(before["generated_holdout_corr_rmse"], 2)
@@ -165,7 +174,7 @@ def test_reference_values_ignore_excluded_input_cells():
         np.testing.assert_allclose(after[metric], before[metric], atol=1e-12)
 
 
-def test_shared_c_eight_bounds_match_direct_scoring():
+def test_shared_c_nine_bounds_match_direct_scoring():
     evaluator, cells, pools, ids, stats = setup_inputs()
     x, y = cells[ids]
     positions, references = evaluator.references(cells, pools, ids, stats, stream=[80])
@@ -182,14 +191,18 @@ def test_shared_c_eight_bounds_match_direct_scoring():
         tau = np.sort(table.mean(axis=0)[:, 0])[18]
         assert metrics[name]["tau"] == pytest.approx(tau)
         assert metrics[name]["supported"] == (metrics[name]["t_model"] <= tau)
-        assert metrics[name]["holdout"] == pytest.approx(0, abs=1e-12)
+        if name == "mmd2":
+            # The cross term still includes all self-similarities when U == Y.
+            assert metrics[name]["holdout"] < 0
+        else:
+            assert metrics[name]["holdout"] == pytest.approx(0, abs=1e-12)
         assert "input" not in metrics[name]
         assert metrics[name]["t_model"] == metrics[name]["holdout"]
     # Replace predictions, keeping the exact same calibration.
     changed = evaluator.evaluate_condition(x, cells, pools, ids, stats, stream=[80])
     for name in metrics:
         assert changed[name]["tau"] == metrics[name]["tau"]
-        assert changed[name]["holdout"] > 0
+        assert changed[name]["holdout"] > metrics[name]["holdout"]
         assert changed[name]["t_model"] == changed[name]["holdout"]
 
 
@@ -254,7 +267,16 @@ def test_report_skips_only_rounds_with_undefined_y_correlations(tmp_path):
 
 
 @pytest.mark.parametrize("use_config", [False, True])
-def test_mean_only_report_from_partial_archive(tmp_path, use_config):
+@pytest.mark.parametrize(
+    "metric,model,reference,tau",
+    [
+        ("mean_l2", [5, 13], [[2, 10], [14, 8]], 9),
+        ("mmd2", [-0.5, 0.125], [[-0.25, -0.625], [-0.125, 0.125]], -0.1875),
+    ],
+)
+def test_single_metric_report_from_partial_archive(
+    tmp_path, use_config, metric, model, reference, tau
+):
     cfg = load_config("configs/experiments/exp_002.yaml")
     cfg.update(cases=["B1"], seeds=[17])
     cfg["evaluation"].update(repeats=2)
@@ -269,26 +291,26 @@ def test_mean_only_report_from_partial_archive(tmp_path, use_config):
             "sample_key": "k",
             "draw_hash": str(r),
             "repeat": r,
-            "generated_holdout_mean_l2": value,
+            f"generated_holdout_{metric}": value,
         }
-        for r, value in enumerate([5.0, 13.0])
+        for r, value in enumerate(model)
     ]
     (folder / "scores.json").write_text(json.dumps(rows))
-    np.savez(folder / "references.npz", k_mean_l2=np.array([[[2], [10]], [[14], [8]]]))
+    np.savez(folder / "references.npz", **{f"k_{metric}": np.array(reference)[..., None]})
     if use_config:
-        cfg["evaluation"]["metrics"] = ["mean_l2"]
+        cfg["evaluation"]["metrics"] = [metric]
     report = ReconstructionEvaluator(cfg).report(
-        tmp_path, tmp_path, manifest, metrics=None if use_config else ["mean_l2"]
+        tmp_path, tmp_path, manifest, metrics=None if use_config else [metric]
     )
     assert "sw2" not in report and "skipped_corr_rounds" not in report
-    assert set(report["metrics"]) == {"mean_l2"}
-    result = report["metrics"]["mean_l2"]
-    assert result["t_model"] == result["tau"] == 9
+    assert set(report["metrics"]) == {metric}
+    result = report["metrics"][metric]
+    assert result["t_model"] == result["tau"] == tau
     assert result["supported"]
     with (tmp_path / "metric_references.csv").open() as f:
         refs = list(csv.DictReader(f))
-    assert [r["metric"] for r in refs] == ["mean_l2", "mean_l2"]
-    assert [float(r["holdout"]) for r in refs] == [8, 9]
+    assert [r["metric"] for r in refs] == [metric, metric]
+    np.testing.assert_array_equal([float(r["holdout"]) for r in refs], np.mean(reference, axis=0))
 
 
 def test_equal_line_weights_before_reference_quantile():
@@ -331,6 +353,7 @@ def test_cuda_batched_reference_matches_cpu_at_full_gene_dimension():
         "components": np.eye(50, 6836, dtype=np.float32),
         "directions": directions / np.linalg.norm(directions, axis=0),
         "selected": np.arange(200),
+        "mmd_bandwidths": [80.0, 160.0, 320.0],
     }
     cfg = load_config("configs/experiments/exp_002.yaml")
     cfg["evaluation"]["reference"].update(repeats=4, batch_size=3)

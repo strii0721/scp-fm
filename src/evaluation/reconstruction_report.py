@@ -24,7 +24,9 @@ def round_means(metric, model, reference, count):
     if (
         (missing.any() and metric != "corr_rmse")
         or (np.isnan(reference) != missing[:, None, :]).any()
-        or any(np.isinf(a).any() or (a < 0).any() for a in (model, reference))
+        or any(
+            np.isinf(a).any() or (metric != "mmd2" and (a < 0).any()) for a in (model, reference)
+        )
     ):
         raise ValueError(f"Invalid or unpaired {metric} scores")
     # The eligible Y gene pairs apply equally to the model and every C.
@@ -85,7 +87,11 @@ def _read_runs(cfg, root, manifest, names):
                     value = item[field]
                     if field == CORRELATION and value is None:
                         continue
-                    if value is None or not np.isfinite(value) or value < 0:
+                    if (
+                        value is None
+                        or not np.isfinite(value)
+                        or (field not in METRIC_FIELDS["mmd2"] and value < 0)
+                    ):
                         raise ValueError(f"Invalid {field} in {path}")
                 missing = CORRELATION in fields and item[CORRELATION] is None
                 identity = case, item["sample_key"], item["draw_hash"], missing
@@ -143,7 +149,7 @@ def _decisions(conditions, lines, real, spec, names=tuple(METRIC_FIELDS)):
             continue
         model = np.mean([[row[col] for col in columns] for row in lines], axis=0)
         ref = np.mean(list(line_refs.values()), axis=0)
-        metrics[metric] = threshold(model, ref, spec["quantile"])
+        metrics[metric] = threshold(model, ref, spec["quantile"], metric=metric)
         if metric == "sw2":
             sw2_lines = line_refs
         for b, score in enumerate(ref, 1):

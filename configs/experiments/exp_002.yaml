@@ -4,3 +4,5 @@ runtime:
 methods: [pop]
 evaluation:
   task: reconstruction
+  # Multiples of each fold and cell line's training median pair distance.
+  mmd_scales: [0.5, 1.0, 2.0]

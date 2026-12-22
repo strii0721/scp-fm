@@ -13,7 +13,15 @@ from scripts.verify_pop_results import verify_checkpoints
 from src.cli.eval_pop_fm import summarize
 from src.cli.pop_checkpoint import training_key
 from src.cli.preprocess import prepare
-from src.cli.run_pop_fm_val import config, identity, job_id, paths, tasks, train_one
+from src.cli.run_pop_fm_val import (
+    artifacts,
+    config,
+    identity,
+    job_id,
+    paths,
+    tasks,
+    train_one,
+)
 from src.data.pop_dataset import sample_pair, sampling_plan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +70,15 @@ def test_official_settings():
     assert k != training_key(a, jobs_a[0], "other")
     b["train"]["lr"] *= 2
     assert k != training_key(b, jobs_a[0], "data")
+
+
+def test_mmd_bandwidths_are_saved_only_when_selected():
+    cfg, _ = load("exp_002")
+    assert "mmd_bandwidths.json" in artifacts(cfg)
+    cfg["evaluation"]["metrics"] = ["mean_l2"]
+    assert "mmd_bandwidths.json" not in artifacts(cfg)
+    cfg["evaluation"]["metrics"] = ["mmd2"]
+    assert "mmd_bandwidths.json" in artifacts(cfg)
 
 
 def test_independent_prefixes_both_pools():
@@ -159,6 +176,7 @@ def check_reconstruction_metrics(report, directory):
         "sw2",
         "w2",
         "centered_w2",
+        "mmd2",
         "centered_sw2",
         "mean_l2",
         "variance_mae",
@@ -185,7 +203,9 @@ def check_reconstruction_metrics(report, directory):
             assert float(r["t_real"]) == float(r["holdout"])
         values = sorted(float(r["t_real"]) for r in draws)
         assert score["tau"] == pytest.approx(values[score["rank"] - 1])
-        assert 0 <= score["tau"] < np.inf and 0 <= score["t_model"] < np.inf
+        assert np.isfinite([score["tau"], score["t_model"]]).all()
+        if name != "mmd2":
+            assert min(score["tau"], score["t_model"]) >= 0
         assert score["supported"] is (score["t_model"] <= score["tau"])
 
 

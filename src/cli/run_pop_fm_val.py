@@ -119,6 +119,7 @@ def identity(cfg, job):
             [
                 "evaluation/pop_reference.py",
                 "evaluation/pop_w2.py",
+                "evaluation/pop_mmd.py",
                 "evaluation/reconstruction_report.py",
             ]
         )
@@ -130,6 +131,9 @@ def artifacts(cfg):
     names = ["draws.npz", "scores.json"]
     if cfg["evaluation"]["task"] == "reconstruction":
         names.extend(["references.npz", "validation_check.json"])
+        selected = cfg["evaluation"].get("metrics")
+        if selected is None or "mmd2" in selected:
+            names.append("mmd_bandwidths.json")
     return names
 
 

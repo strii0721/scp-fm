@@ -84,7 +84,9 @@ def test_reference_check_across_formats(tmp_path, left, right):
     assert check["max_abs_sw2_gap"] == pytest.approx(0.125)
 
 
-@pytest.mark.parametrize("previous", ["sw2", "mixed", "paired", "holdout", "seven", "eight"])
+@pytest.mark.parametrize(
+    "previous", ["sw2", "mixed", "paired", "holdout", "seven", "eight", "nine"]
+)
 def test_reference_check_aligns_holdout_column_across_formats(tmp_path, previous):
     old, current = tmp_path / "old.npz", tmp_path / "current.npz"
     scores = _expanded_draws(2 if previous == "paired" else 1)
@@ -92,19 +94,22 @@ def test_reference_check_aligns_holdout_column_across_formats(tmp_path, previous
     scores["x_sw2"][:, :, 0] = 100
     if previous == "sw2":
         scores = {k: scores[k] for k in ("x_positions", "x_sw2")}
-    elif previous in ("holdout", "seven", "eight"):
+    elif previous in ("holdout", "seven", "eight", "nine"):
         for key in ("x_sw2", "x_w2"):
             scores[key] = scores[key][..., -1:]
-    if previous in ("seven", "eight"):
+    if previous in ("seven", "eight", "nine"):
         scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
-    if previous == "eight":
+    if previous in ("eight", "nine"):
         scores["x_mean_l2"] = np.full((2, 3, 1), np.sqrt(1.75))
+    if previous == "nine":
+        scores["x_mmd2"] = np.full((2, 3, 1), -0.05)
     np.savez(old, **scores)
     scores = _expanded_draws()
     scores["x_sw2"] = np.full((2, 3, 1), 1.125)
     scores["x_w2"] = scores["x_w2"][..., -1:]
     scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
     scores["x_mean_l2"] = np.full((2, 3, 1), np.sqrt(1.75))
+    scores["x_mmd2"] = np.full((2, 3, 1), -0.125)
     np.savez(current, **scores)
     for a, b in ((old, current), (current, old)):
         check = reference_check(a, b)
@@ -137,15 +142,17 @@ def test_reference_check_rejects_partial_expanded_archives(tmp_path, metric, inv
 
 
 @pytest.mark.parametrize("value", [np.full((2, 3, 1), np.nan), np.ones((2, 3, 2))])
-@pytest.mark.parametrize("metric", ["x_centered_w2", "x_mean_l2"])
+@pytest.mark.parametrize("metric", ["x_centered_w2", "x_mean_l2", "x_mmd2"])
 def test_new_full_gene_references_require_single_finite_column(tmp_path, value, metric):
     old, new = tmp_path / "old.npz", tmp_path / "new.npz"
     scores = _expanded_draws()
     for key in ("x_sw2", "x_w2"):
         scores[key] = scores[key][..., -1:]
     np.savez(old, **scores)
-    if metric == "x_mean_l2":
+    if metric in ("x_mean_l2", "x_mmd2"):
         scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
+    if metric == "x_mmd2":
+        scores["x_mean_l2"] = np.full((2, 3, 1), np.sqrt(1.75))
     scores[metric] = value
     np.savez(new, **scores)
     with pytest.raises(ValueError, match="reference"):
