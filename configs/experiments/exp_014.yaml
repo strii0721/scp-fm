@@ -1,0 +1,17 @@
+_base_: exp_002.yaml
+runtime:
+  exp_name: exp_014
+sources: [exp_002, exp_012, exp_013]
+probe:
+  hidden_dim: 512
+  # Number of frozen, independent cell representations computed in one pass.
+  chunk_size: 1024
+  data_id: 87f98db9798b170697fad643fa7f34456a0a1795f88de5bb44d0ef56bdb023dd
+  reference_audit_sha256: 090a19e5827ccc3118fdeeb7e18362ca5ade8f2d896eff6a7eceb5b13d2a608e
+evaluation:
+  task: correlation_probe
+  ode_steps: null
+  ode_method: null
+train:
+  # No trainable encoder, decoder or auxiliary loss in this experiment.
+  lambda_orth: 0

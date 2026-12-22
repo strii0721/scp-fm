@@ -59,7 +59,7 @@ run_py() {
     exp_name="${exp_name:-default}"
     exp_name="$(printf '%s' "$exp_name" | tr '[:upper:]' '[:lower:]')"
     local log_dir="${REPO_ROOT}/logs/${exp_name}"
-    if [[ "$module" == src.cli.run_pop_fm_val ]]; then
+    if [[ "$module" == src.cli.run_pop_fm_val || "$module" == src.cli.run_probe ]]; then
       # Multiple hosts share one experiment tree over NFS. An append to the
       # same log can race, even when each individual job is locked.
       mkdir -p "$log_dir/launches"
