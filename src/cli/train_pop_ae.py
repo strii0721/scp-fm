@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from src.data.paired_samples import PairedSamples, SupervisedBatch
 from src.evaluation.pop_monitor import check_monitor_pools, monitor
 from src.nn.pop_autoencoder import PopAutoencoder
 from src.utils.io import atomic_json_save, atomic_torch_save
@@ -96,6 +97,8 @@ def batches(data, split, count, size, seed, device):
 
 
 def _components(model, x, noise, gated):
+    if isinstance(x, SupervisedBatch):
+        return model.loss_components(x.x, noise, target=x.target, cell_mask=x.mask)
     if gated:
         return model.loss_components(x, noise)
     flow, orth = model.losses(x, noise)
@@ -112,6 +115,9 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     ):
         raise ValueError("Set a non-negative monitor.gate_seed only for the zero gate")
     check_monitor_pools(data, spec["monitor"])
+    pairs = None
+    if "supervision" in spec:
+        pairs = PairedSamples(data, spec, seed, device, cfg["preprocess"]["chunk_size"])
     if spec["lambda_cons"] != 0:
         raise ValueError("Independent validation requires lambda_cons=0")
     steps, epochs = spec["steps_per_epoch"], spec["epochs"]
@@ -164,7 +170,11 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         model.train()
         noise = torch.Generator(device=device).manual_seed(seed + 1000 * (epoch + 1))
         total = torch.zeros(4, device=device)
-        train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
+        if pairs is None:
+            train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
+        else:
+            plan = pairs.epoch(epoch)
+            train = pairs.batches(plan)
         for i, x in enumerate(train):
             step = epoch * steps + i + 1
             if step <= spec["warmup_steps"]:
@@ -188,7 +198,11 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         val_n = spec["validation_batches"]
         noise = torch.Generator(device=device).manual_seed(seed + 701)
         with torch.inference_mode():
-            for x in batches(data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device):
+            valid = (
+                pairs.batches(pairs.validation, validation=True) if pairs is not None
+                else batches(data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device)
+            )
+            for x in valid:
                 flow, gate, _ = _components(model, x, noise, gated)
                 validation += torch.stack((flow, gate))
         train_flow, train_gate, orth_mean, grad_norm = (total / steps).tolist()
@@ -213,6 +227,14 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
                 train_total=train_dec + spec["lambda_orth"] * orth_mean,
                 validation_flow=val_flow,
                 validation_gate=val_gate,
+            )
+        if pairs is not None:
+            row.update(
+                train_pair_sha256=plan.digest,
+                validation_pair_sha256=pairs.validation.digest,
+                min_cells=plan.minimum,
+                max_cells=plan.maximum,
+                total_cells=plan.cells,
             )
         history.append(row)
         if (epoch + 1) * steps >= spec["warmup_steps"]:

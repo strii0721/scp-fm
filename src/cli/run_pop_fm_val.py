@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import itertools
 import json
 import os
@@ -64,6 +65,7 @@ def config(args):
         "exp_001": ("latent", ["pop"]),
         "exp_002": ("reconstruction", ["pop"]),
         "exp_012": ("reconstruction", ["pop"]),
+        "exp_015": ("reconstruction", ["pop"]),
         "exp_003": ("comparison", ["pop", "raw"]),
         "exp_004": ("comparison", ["pop", "nonlinear"]),
     }
@@ -98,7 +100,9 @@ def config(args):
             or not 0 < ref["quantile"] <= 1
         ):
             raise ValueError("Invalid real reference settings")
-    if cfg["runtime"]["exp_name"] == "exp_012":
+    if cfg["runtime"]["exp_name"] == "exp_015" and cfg.get("supervision", {}).get("baseline") != "exp_012":
+        raise ValueError("The supervision comparison requires its original reference")
+    if cfg["runtime"]["exp_name"] in ("exp_012", "exp_015"):
         monitor = cfg["train"]["monitor"]
         streams = (monitor["seed"], monitor["gate_seed"], ev["seed"], ev["gate_seed"])
         if (
@@ -192,7 +196,7 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
         torch.cuda.reset_peak_memory_stats(device)
     data = RealData(cfg, case)
     torch.manual_seed(seed)
-    model = PopAutoencoder(data.gene_dim, cfg["model"], method).to(device)
+    model = PopAutoencoder(data.gene_dim, cfg["model"], method)
     record = {
         "job": job,
         "gpu": gpu,
@@ -206,6 +210,12 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
         "decoder_parameters": sum(p.numel() for p in model.decoder.parameters()),
         "data_id": data.data_id,
     }
+    if "supervision" in cfg["train"]:
+        initial = hashlib.sha256()
+        for value in model.state_dict().values():
+            initial.update(value.detach().contiguous().numpy())
+        record["initial_sha256"] = initial.hexdigest()
+    model.to(device)
     print(record, flush=True)
     save_effective_config(cfg, dest / "config.yaml")
     atomic_json_save(record, dest / "started.json")
@@ -279,6 +289,14 @@ def main():
     os.umask(0o077)
     args = parse_args()
     cfg = config(args)
+    paired = "supervision" in cfg
+    if paired:
+        from src.cli.supervision import prepare_arms, report, work_pairs
+
+        if args.prepare:
+            return prepare_arms(cfg)
+        if args.report:
+            return report(cfg)
     if args.prepare:
         return prepare_experiment(cfg)
     if args.report:
@@ -287,14 +305,22 @@ def main():
         return summarize(cfg, paths(cfg)[0])
     jobs = tasks(cfg, args)
     if args.list:
-        print("\n".join(map(job_id, jobs)))
+        if paired:
+            from src.cli.supervision import arm_configs
+
+            print("\n".join(f"{arm}/{job_id(job)}" for job in jobs for arm in arm_configs(cfg)))
+        else:
+            print("\n".join(map(job_id, jobs)))
         return
     if args.worker:
-        return work(cfg, jobs)
+        return work_pairs(cfg, jobs) if paired else work(cfg, jobs)
     gpus = (args.gpus or "").split(",")
     if not all(g.isdigit() for g in gpus) or len(set(gpus)) != len(gpus):
         raise ValueError("Specify distinct GPU indices via --gpus 0,1")
-    prepare_experiment(cfg)
+    if paired:
+        prepare_arms(cfg)
+    else:
+        prepare_experiment(cfg)
     procs = []
     for gpu in gpus[: len(jobs)]:
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpu, CUDA_DEVICE_ORDER="PCI_BUS_ID")

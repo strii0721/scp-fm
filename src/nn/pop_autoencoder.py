@@ -70,10 +70,13 @@ class PopAutoencoder(nn.Module):
         return flow + gate, orth
 
     def loss_components(
-        self, cells: torch.Tensor, generator: torch.Generator
+        self, cells: torch.Tensor, generator: torch.Generator, *,
+        target: torch.Tensor | None = None, cell_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        population = self.encoder(cells)
-        flow, gate = self.decoder.loss_components(cells, population, generator)
+        population = self.encoder(cells) if cell_mask is None else self.encoder(cells, cell_mask=cell_mask)
+        flow, gate = self.decoder.loss_components(
+            cells if target is None else target, population, generator, cell_mask=cell_mask
+        )
         orth = (
             self.encoder.orthogonality_loss()
             if isinstance(self.encoder, PopulationEncoder)

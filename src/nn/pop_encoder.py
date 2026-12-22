@@ -129,6 +129,8 @@ class PopulationEncoder(nn.Module):
         x: torch.Tensor,
         return_weights: bool = False,
         return_keys: bool = False,
+        *,
+        cell_mask: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, ...]:
         """Encode population ``x: (B, N, G)`` into ``P: (B, S+1, d)``."""
         keys, values = self.compute_keys_and_values(x)
@@ -139,8 +141,18 @@ class PopulationEncoder(nn.Module):
             kappa = self.compute_kernel_weights(keys)
             weights = torch.cat([torch.ones_like(x[..., :1], dtype=torch.float32), kappa], dim=2)
             values = values.float()
-            moments = torch.bmm(weights.transpose(1, 2), values) / x.size(1)
-            pop_emb = torch.cat([weights.mean(dim=1).unsqueeze(-1), moments], dim=2)
+            if cell_mask is None:
+                moments = torch.bmm(weights.transpose(1, 2), values) / x.size(1)
+                means = weights.mean(dim=1)
+            else:
+                if cell_mask.shape != x.shape[:2] or cell_mask.dtype != torch.bool:
+                    raise ValueError("Expected a boolean mask over cells")
+                # Mask the constant column too. Zero expression can be a real observation.
+                weights = weights.masked_fill(~cell_mask.unsqueeze(-1), 0)
+                size = cell_mask.sum(dim=1, keepdim=True)
+                moments = torch.bmm(weights.transpose(1, 2), values) / size.unsqueeze(-1)
+                means = weights.sum(dim=1) / size
+            pop_emb = torch.cat([means.unsqueeze(-1), moments], dim=2)
         if return_weights and return_keys:
             return pop_emb, kappa, keys
         if return_weights:

@@ -51,6 +51,8 @@ def training_key(cfg, job, data_id, *, archived_revision=None):
         "nn/flow_decoder.py",
         "nn/pop_encoder.py",
     )
+    if "supervision" in cfg["train"]:
+        files += ("data/paired_samples.py", "nn/pop_reduction.py")
     code = (
         code_id(*files) if archived_revision is None else _recorded_code(archived_revision, files)
     )

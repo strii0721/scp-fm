@@ -8,6 +8,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from src.nn.pop_reduction import population_mean
+
 
 def sinusoidal_time_embedding(t: torch.Tensor, dim: int) -> torch.Tensor:
     """Standard sinusoidal embedding for flow time ``t`` shaped ``(...,)`` -> ``(..., dim)``."""
@@ -199,6 +201,8 @@ class ConditionalFlowDecoder(nn.Module):
         x_target: torch.Tensor,
         pop_emb: torch.Tensor,
         generator: torch.Generator | None = None,
+        *,
+        cell_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Evaluate both losses on the same interpolant, with no Bernoulli sampling."""
         bsz, n_cells, n_genes = x_target.shape
@@ -212,14 +216,18 @@ class ConditionalFlowDecoder(nn.Module):
         if self.param_mode != "x1":
             v_target = x_target - x_0
             h, _ = self._hidden(x_u, u, pop_emb)
-            flow = F.mse_loss(self._projection(h, x_u), v_target)
+            flow = population_mean(
+                F.mse_loss(self._projection(h, x_u), v_target, reduction="none"), cell_mask
+            )
             if not self.zero_gate:
                 return flow, flow.new_zeros(())
             logits, amount = self._expression(h)
             detected = (x_target > 0).to(x_target.dtype)
-            gate = F.binary_cross_entropy_with_logits(logits, detected)
-            # The denominator includes every cell and gene, even when expression is zero.
-            gate = gate + (detected * (amount - x_target).square()).mean()
+            gate = population_mean(
+                F.binary_cross_entropy_with_logits(logits, detected, reduction="none"), cell_mask
+            )
+            # All genes of real cells count in the denominator, including undetected genes.
+            gate = gate + population_mean(detected * (amount - x_target).square(), cell_mask)
             return flow, gate
 
         x1_pred = self.predict_x1(x_u, u, pop_emb)
