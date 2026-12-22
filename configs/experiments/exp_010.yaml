@@ -1,0 +1,9 @@
+_base_: exp_002.yaml
+runtime:
+  exp_name: exp_010
+  # Reuse the exact input pools and PCA of EXP_002, without loading any model.
+  cached_preprocessing:
+    code: bfef7918d2031b7c487e0224aaaed8112c2dbb7d3e799c3a378698b627dae265
+    data_id: 87f98db9798b170697fad643fa7f34456a0a1795f88de5bb44d0ef56bdb023dd
+model:
+  normalize_value_input: false

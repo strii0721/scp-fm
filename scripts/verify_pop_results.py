@@ -96,7 +96,7 @@ def verify(experiment, *, write_job_table=False, checkpoints_only=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=["exp_001", "exp_002", "exp_003", "exp_004"])
+    parser.add_argument("experiment", choices=["exp_001", "exp_002", "exp_003", "exp_004", "exp_010"])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--checkpoints-only", action="store_true", help="audit stored fits at their recorded revisions"

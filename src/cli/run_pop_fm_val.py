@@ -57,6 +57,7 @@ def config(args):
         "exp_002": ("reconstruction", ["pop"]),
         "exp_003": ("comparison", ["pop", "raw"]),
         "exp_004": ("comparison", ["pop", "nonlinear"]),
+        "exp_010": ("reconstruction", ["pop"]),
     }
     pp = cfg["preprocess"]
     if cfg["cases"] != [f"B{i + 1}" for i in range(pp["folds"])] or (
@@ -65,6 +66,9 @@ def config(args):
         raise ValueError("Invalid held-out target groups or cell thresholds")
     if spec.get(cfg["runtime"]["exp_name"]) != (ev["task"], cfg["methods"]):
         raise ValueError("Unexpected task or method list")
+    normalize = cfg["runtime"]["exp_name"] != "exp_010"
+    if cfg["model"].get("normalize_value_input", True) is not normalize:
+        raise ValueError("Value input normalization does not match the registered experiment")
     if min(ev["repeats"], ev["bootstrap"], ev["batch_size"]) < 1:
         raise ValueError("Positive evaluation sizes required")
     if ev["task"] == "latent":

@@ -46,6 +46,7 @@ class PopulationEncoder(nn.Module):
         fourier_dim: int = 256,
         fourier_sigma: float = 1.0,
         normalize_keys: bool = False,
+        normalize_value_input: bool = True,
     ) -> None:
         super().__init__()
         self.gene_dim = int(gene_dim)
@@ -53,6 +54,9 @@ class PopulationEncoder(nn.Module):
         self.latent_dim = int(latent_dim)
         self.use_fourier_features = bool(use_fourier_features)
         self.normalize_keys = bool(normalize_keys)
+        if not isinstance(normalize_value_input, bool):
+            raise TypeError("normalize_value_input must be a boolean")
+        self.normalize_value_input = normalize_value_input
 
         self.input_norm = nn.LayerNorm(self.gene_dim)
         self.key_mlp = _CellMLP(self.gene_dim, hidden_dim, self.latent_dim, n_layers=num_mlp_layers)
@@ -91,12 +95,12 @@ class PopulationEncoder(nn.Module):
         k = self.key_norm(self.key_mlp(x_norm))
         if self.normalize_keys:
             k = F.normalize(k, dim=-1, eps=1e-6)
+        # The key branch always uses input_norm. Only the value branch may bypass it.
+        v_in = x_norm if self.normalize_value_input else x
         if self.use_fourier_features and self.fourier_proj is not None:
-            angles = 2.0 * math.pi * (x_norm @ self.fourier_proj)
+            angles = 2.0 * math.pi * (v_in @ self.fourier_proj)
             ff = torch.cat([torch.sin(angles), torch.cos(angles)], dim=-1)
-            v_in = torch.cat([x_norm, ff], dim=-1)
-        else:
-            v_in = x_norm
+            v_in = torch.cat([v_in, ff], dim=-1)
         v = self.value_mlp(v_in)
         return k, v
 

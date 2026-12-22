@@ -40,17 +40,33 @@ Each task only reads its own output directory and the shared private cache.
 | `tasks/exp_002.sh` | 15 Pop-FM | Are both reconstruction distances within a measured reference bound? |
 | `tasks/exp_003.sh` | 15 Pop-FM and 15 pseudobulk | Which distribution features improve over gene means? |
 | `tasks/exp_004.sh` | 15 Pop-FM and 15 nonlinear mean | How do the two complete encoders compare at similar parameter counts? |
+| `tasks/exp_010.sh` | 15 Pop-FM | Does bypassing input LayerNorm on the Value branch improve reconstruction? |
 
-The four tasks use five held-out target folds B1–B5 and seeds 17, 43, 89.
-The full series requires 45 distinct fits. A target has one fold across all
+All tasks use five held-out target folds B1–B5 and seeds 17, 43, 89.
+EXP_001–004 require 45 distinct fits. EXP_010 trains 15 additional models. A target has one fold across all
 cell lines. Each training perturbation has at least 128 cells. Validation
 and test perturbations need 512. Across all five folds, the same 30% of
 non-targeting controls enter pretraining and 10% enter validation. The
-remaining 60% are unused. All four tests use held-out knockdowns only.
+remaining 60% are unused. All tests use held-out knockdowns only.
 The original sampling indices are reserved so that excluding controls leaves
 the knockdown cells, noise and reference samples unchanged.
 The test pools have independent random streams. All tasks share the first
 20 pairs of 128 cells per knockdown. No task trains SC-FM.
+
+### EXP_010
+
+Branch `exp/pop-fm/010` starts from `arch/pop-fm/alpha`. The model keeps Key
+normalization and feeds the preprocessed expression to the Value MLP. The
+encoder and conditional flow decoder are trained jointly from scratch. No
+weights are loaded from EXP_002. The task can run from raw data. For a paired
+comparison it prefers the shared EXP_002 input cache pinned by the preprocessing
+code fingerprint and data ID in the YAML. The current scorer excludes controls.
+
+After `bash tasks/exp_010.sh --prepare --cache "$CACHE"`, check the archived
+EXP_002 inputs with `uv run --no-sync python scripts/compare_exp_010.py --check-data-only`.
+After reporting and verifying all 15 jobs, run
+`uv run --no-sync python scripts/compare_exp_010.py`. The comparison requires
+matching saved input manifests, samples, generation noise and reference draws.
 
 ## Node commands
 
@@ -61,7 +77,7 @@ reading data or creating output directories.
 source scripts/_common.sh
 uv sync --locked
 uv run --no-sync python -m pytest -q
-for i in 1 2 3 4; do bash tasks/exp_00$i.sh --list; done
+for i in 001 002 003 004 010; do bash "tasks/exp_${i}.sh" --list; done
 ```
 
 After registration, choose the experiment and physical GPU indices. The example

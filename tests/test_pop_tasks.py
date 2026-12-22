@@ -11,7 +11,7 @@ import pytest
 from scripts.verify_pop_results import verify_checkpoints
 from src.cli.eval_pop_fm import summarize
 from src.cli.pop_checkpoint import training_key
-from src.cli.preprocess import prepare
+from src.cli.preprocess import data_settings, prepare
 from src.cli.run_pop_fm_val import config, identity, job_id, paths, tasks, train_one
 from src.data.pop_dataset import sample_pair, sampling_plan
 
@@ -148,12 +148,12 @@ def mini_config(name, tmp_path):
         ev.update(sizes=[2, 4], repeats=3, permutations=99)
     else:
         ev.update(repeats=2, ode_steps=2)
-    if name == "exp_002":
+    if ev["task"] == "reconstruction":
         ev["reference"].update(repeats=10, batch_size=3)
     return cfg
 
 
-@pytest.mark.parametrize("first", ["exp_001", "exp_002", "exp_003", "exp_004"])
+@pytest.mark.parametrize("first", ["exp_001", "exp_002", "exp_003", "exp_004", "exp_010"])
 def test_standalone_reports_from_empty_workspace(first, tmp_path):
     fixture_input(tmp_path / "toy.h5")
     second = "exp_002" if first == "exp_001" else "exp_001"
@@ -181,7 +181,11 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
                     if name == first:
                         saved[case] = (record, ids)
                     else:
-                        assert saved[case][0] == record
+                        if first == "exp_010":
+                            assert saved[case][0]["key"] != record["key"]
+                            assert saved[case][0]["weights_sha256"] != record["weights_sha256"]
+                        else:
+                            assert saved[case][0] == record
                         assert ids.keys() == saved[case][1].keys()
                         for k, arr in ids.items():
                             np.testing.assert_array_equal(arr, saved[case][1][k])
@@ -194,7 +198,7 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
             assert report["test"]["cells"] == 4 and len(report["overall"]) == 2
             assert report["records"] == 36
             assert all(entry["chance"] == 0.5 for entry in report["overall"])
-        elif name == "exp_002":
+        elif cfg["evaluation"]["task"] == "reconstruction":
             assert report["sw2"]["rank"] == 10 and report["conditions"] == 6
             assert report["records"] == 12 and "paired" not in report
         else:
@@ -208,3 +212,34 @@ def test_standalone_reports_from_empty_workspace(first, tmp_path):
             (dest / "scores.json").write_text("[]")
             with pytest.raises(ValueError, match="File changed"):
                 summarize(cfg, root)
+
+
+def test_exp_010_changes_only_value_preprocessing():
+    base, jobs = load("exp_002")
+    changed, runs = load("exp_010")
+    assert jobs == runs and len(runs) == 15
+    assert paths(base) != paths(changed)
+    assert training_key(base, jobs[0], "id") != training_key(changed, runs[0], "id")
+    assert changed["model"].pop("normalize_value_input") is False
+    assert changed.pop("runtime")["cached_preprocessing"]["data_id"]
+    base.pop("runtime")
+    assert changed == base
+
+
+def test_exp_010_checks_shared_input_cache(tmp_path):
+    fixture_input(tmp_path / "toy.h5")
+    base = mini_config("exp_002", tmp_path)
+    original = prepare(base)
+    # No dependency on other experiment folders, only the shared data cache.
+    paths(base)[0].parent.rename(tmp_path / "isolated")
+    cfg = mini_config("exp_010", tmp_path)
+    archive = cfg["runtime"]["cached_preprocessing"]
+    archive["code"] = data_settings(base)["code"]
+    with pytest.raises(ValueError, match="Unexpected archived data"):
+        prepare(cfg)
+    archive["data_id"] = original["data_id"]
+    assert prepare(cfg) == original
+    assert prepare(cfg) == original
+    archive["data_id"] = "stale"
+    with pytest.raises(ValueError, match="configuration changed"):
+        prepare(cfg)

@@ -40,6 +40,7 @@ class PopAutoencoder(nn.Module):
                 fourier_dim=c.get("fourier_dim", 256),
                 fourier_sigma=c.get("fourier_sigma", 1.0),
                 normalize_keys=c.get("normalize_keys", False),
+                normalize_value_input=c.get("normalize_value_input", True),
             )
         elif method in {"raw", "nonlinear"}:
             self.encoder = MeanEncoder(

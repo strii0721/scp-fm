@@ -42,7 +42,7 @@ def exclusive(path):
 
 
 def data_settings(cfg):
-    return {
+    settings = {
         "preprocess": {k: v for k, v in cfg["preprocess"].items() if k != "output_root"},
         "cells": cfg["cells"],
         "cases": cfg["cases"],
@@ -53,6 +53,10 @@ def data_settings(cfg):
             "preprocess/transforms.py",
         ),
     }
+    archive = cfg.get("runtime", {}).get("cached_preprocessing")
+    if archive:
+        settings["archived"] = archive
+    return settings
 
 
 def read_manifest(folder):
@@ -60,6 +64,27 @@ def read_manifest(folder):
     if digest({k: v for k, v in manifest.items() if k != "data_id"}) != manifest["data_id"]:
         raise ValueError(f"Invalid manifest in {folder}")
     return manifest
+
+
+def _prepared_base(cfg, settings):
+    """Prefer an explicitly pinned historical input cache, never a training run."""
+    sources = [Path(item["raw_path"]).stat() for item in cfg["preprocess"]["datasets"]]
+    info = [(s.st_size, s.st_mtime_ns) for s in sources]
+    folder = shared_root(cfg) / "data"
+    archive = settings.get("archived")
+    if archive:
+        # Recompute the original key from the current protocol and source files.
+        # The old control pool labels are ignored by the knockdown-only scorer.
+        previous = {**settings, "code": archive["code"]}
+        previous.pop("archived", None)
+        candidate = folder / digest([previous, info])
+        if (candidate / "manifest.json").exists():
+            if read_manifest(candidate)["data_id"] != archive["data_id"]:
+                raise ValueError("Unexpected archived data manifest")
+            print("Verified archived input cache:", archive["data_id"], flush=True)
+            return candidate
+    # Standalone runs can still prepare inputs from the raw datasets.
+    return folder / digest([settings, info])
 
 
 def prepare(cfg):
@@ -76,9 +101,7 @@ def prepare(cfg):
                 raise ValueError(f"Data configuration changed for {output}")
             manifest = read_manifest(output)
         else:
-            sources = [Path(item["raw_path"]).stat() for item in spec["datasets"]]
-            key = digest([settings, [(s.st_size, s.st_mtime_ns) for s in sources]])
-            base = shared_root(cfg) / "data" / key
+            base = _prepared_base(cfg, settings)
             if not (base / "manifest.json").exists():
                 preprocess_pop_fm_datasets(cfg, base)
             manifest = read_manifest(base)

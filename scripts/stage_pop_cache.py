@@ -57,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("direction", choices=["pack", "unpack"])
     parser.add_argument(
-        "--experiment", required=True, choices=("exp_001", "exp_002", "exp_003", "exp_004")
+        "--experiment", required=True, choices=("exp_001", "exp_002", "exp_003", "exp_004", "exp_010")
     )
     parser.add_argument("--cache", required=True, type=Path)
     args = parser.parse_args()
