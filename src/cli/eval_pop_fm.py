@@ -15,6 +15,7 @@ from src.cli.pop_checkpoint import training_key, verify_fit
 from src.cli.preprocess import data_settings, digest, read_manifest
 from src.cli.run_pop_fm_val import artifacts, identity, job_id
 from src.data.pop_dataset import sampling_plan
+from src.evaluation import pop_evaluator
 from src.preprocess.pop_fm_preprocess import checksum
 from src.preprocess.pop_splits import EVAL, POOL
 from src.utils.io import atomic_json_save
@@ -39,7 +40,9 @@ def expected_draws(cfg, directory, manifest, case):
         with np.load(path) as saved:
             labels, split = saved["labels"], saved["splits"][idx]
         test = {}
-        for target in set(row["reports"][case]["candidates"]) - {cfg["preprocess"]["control_label"]}:
+        for target in set(row["reports"][case]["candidates"]) - {
+            cfg["preprocess"]["control_label"]
+        }:
             ids = np.flatnonzero(labels == target)
             test[target] = (ids[split[ids] == POOL], ids[split[ids] == EVAL])
         lines.append(SimpleNamespace(name=row["name"], test=test))
@@ -83,10 +86,13 @@ def verify_samples(cfg, path, expected):
             raise ValueError(f"Incorrect sample identity in {path}")
     if cfg["evaluation"]["task"] != "reconstruction":
         return
+    from src.evaluation.pop_fm_eval import METRIC_FIELDS
     from src.evaluation.pop_reference import validate_positions
 
     with np.load(path / "references.npz") as saved:
-        if set(saved.files) != {k + s for k in expected for s in ("_positions", "_sw2")}:
+        if set(saved.files) != {
+            f"{k}_{metric}" for k in expected for metric in ("positions", *METRIC_FIELDS)
+        }:
             raise ValueError(f"Incomplete references in {path}")
         for k, (_, _, pools, ids) in expected.items():
             validate_positions(
@@ -109,17 +115,7 @@ def summarize(cfg, root, dest=None):
             verify_samples(cfg, path, expected)
     dest = dest or root.parent / "summary"
     dest.mkdir(exist_ok=True, parents=True)
-    if cfg["evaluation"]["task"] == "latent":
-        from src.evaluation.latent_report import latent_report
-
-        latent_report(cfg, root, dest, manifest)
-    elif cfg["evaluation"]["task"] == "reconstruction":
-        from src.evaluation.pop_reference import reconstruction_report
-
-        reconstruction_report(cfg, root, dest, manifest)
-    else:
-        from src.evaluation.pop_fm_eval import comparison_report
-
-        comparison_report(cfg, root, dest, manifest=manifest)
+    summary = pop_evaluator(cfg).report(root, dest, manifest)
     atomic_json_save(records, dest / "training.json")
     print(f"Verified and aggregated {len(records)} runs in {dest}")
+    return summary

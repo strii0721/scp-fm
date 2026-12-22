@@ -1,4 +1,4 @@
-"""EXP_001. Retrieve an independent sample of the same held-out perturbation."""
+"""Latent perturbation retrieval from independent population encodings."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from src.utils.io import atomic_json_save
 
 def distance_matrix(x, y):
     """Squared Frobenius distances, shape [round, query, candidate]."""
-    if x.shape != y.shape or x.ndim != 3 or x.shape[1] < 2:
+    if x.shape != y.shape or x.ndim < 3 or x.shape[1] < 2 or not x.numel():
         raise ValueError("Need matched rounds and at least two candidate conditions")
+    x, y = x.flatten(2), y.flatten(2)
     return (x.double().unsqueeze(2) - y.double().unsqueeze(1)).square().sum(-1)
 
 
@@ -53,8 +54,7 @@ def evaluate(encoder, data, cfg, dest, device):
             ]
             for n in ev["sizes"]:
                 x, y = (torch.stack([p[n][side] for p in pairs], dim=1) for side in range(2))
-                distances = distance_matrix(x, y).cpu().numpy()
-                hits = nearest_weights(distances).diagonal(axis1=1, axis2=2)
+                hits, distances = LatentEvaluator.score(x, y, return_distances=True)
                 for r, (matrix, scores) in enumerate(zip(distances, hits), start):
                     rows.append(
                         {
@@ -69,3 +69,33 @@ def evaluate(encoder, data, cfg, dest, device):
         print(f"{data.case} {line.name}: {len(labels)} perturbations scored", flush=True)
     np.savez_compressed(dest / "draws.npz", **dict(plans.values()))
     atomic_json_save(rows, dest / "scores.json")
+
+
+class LatentEvaluator:
+    """Recall@1 on held-out perturbations, with a fold/line label permutation test."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    @staticmethod
+    @torch.inference_mode()
+    def score(queries, candidates, *, return_distances=False):
+        """Return [round, K] hit scores, optionally followed by [round, K, K] distances.
+
+        Both inputs are [round, K, ...] encodings in the same condition order.
+        Each tied nearest neighbor receives an equal fraction of one hit.
+        """
+        distances = distance_matrix(torch.as_tensor(queries), torch.as_tensor(candidates))
+        distances = distances.cpu().numpy()
+        hits = nearest_weights(distances).diagonal(axis1=1, axis2=2).copy()
+        return (hits, distances) if return_distances else hits
+
+    def evaluate(self, model, data, seed, dest, device):
+        """Only the encoder is used. All training seeds share the same evaluation draws."""
+        evaluate(model.encoder, data, self.cfg, dest, device)
+
+    def report(self, root, dest, manifest):
+        """Write per-size results and return the aggregate and permutation summaries."""
+        from src.evaluation.latent_report import latent_report
+
+        return latent_report(self.cfg, root, dest, manifest)

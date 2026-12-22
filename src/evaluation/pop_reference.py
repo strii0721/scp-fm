@@ -1,4 +1,4 @@
-"""Empirical reference for EXP_002. Only C changes across reference replicates."""
+"""Matched real-cell draws for all six reconstruction scores. Only C is resampled."""
 
 from __future__ import annotations
 
@@ -8,15 +8,25 @@ import numpy as np
 import torch
 
 from src.data.pop_dataset import sample_pair
+from src.evaluation.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator, project
+from src.evaluation.pop_w2 import reference_w2
 from src.utils.io import atomic_json_save
 
 
 def reference_positions(pools, ids, repeats, stream):
-    """Positions of C within the two original pools, in ascending raw-row order.
+    """Positions of C within the two original pools, preserving their input order.
 
     Returns [round, replicate, side, cell]. Exclude the full X or Y sample of
     the current round. Neither draws nor training seeds change X and Y.
     """
+    if len(pools) != 2 or ids.ndim != 3 or not ids.size or ids.dtype.kind not in "iu":
+        raise ValueError("Expected two pools and integer sample IDs [2, rounds, cells]")
+    for pool in pools:
+        if pool.ndim != 1 or pool.dtype.kind not in "iu" or (pool < 0).any():
+            raise ValueError("Expected nonnegative cell IDs")
+    combined = np.concatenate(pools)
+    if len(np.unique(combined)) != len(combined):
+        raise ValueError("Reference pools overlap or contain duplicate cells")
     n = ids.shape[-1]
     if n % 2 or ids.shape[0] != 2 or repeats < 1:
         raise ValueError("Expected two pools, positive repeats and an even population size")
@@ -48,67 +58,111 @@ def validate_positions(positions, pools, ids, repeats):
                 raise ValueError("Reference overlaps X or Y")
 
 
-@torch.inference_mode()
-def reference_distances(line, pools, ids, positions, axes, device, batch_size):
-    """Cache per-cell projections. Sort 128 cells independently in each direction."""
-    from src.evaluation.pop_fm_eval import project
+def _gene_summary(x):
+    """Batch statistics on selected genes, matching the direct NumPy model scores."""
+    centered = x - x.mean(dim=1, keepdim=True)
+    ss = centered.square().sum(dim=1)
+    varying = x.amax(dim=1) > x.amin(dim=1)
+    norm = ss.masked_fill(~varying, 1).sqrt()
+    unit = (centered / norm[:, None, :]).masked_fill(~varying[:, None, :], 0)
+    corr = unit.transpose(1, 2) @ unit
+    zero = (x == 0).sum(dim=1, dtype=x.dtype) / x.shape[1]
+    return ss / (x.shape[1] - 1), zero, corr, varying
 
-    cache, fixed = [], []
+
+def _holdout_errors(x, target, pairs):
+    variance, zero, corr, _ = _gene_summary(x)
+    var_y, zero_y, corr_y, _ = target
+    i, j = pairs
+    # An empty set of valid Y pairs yields NaN for every C in this round.
+    return {
+        "variance_mae": (variance - var_y).abs().mean(dim=1),
+        "zero_mae": (zero - zero_y).abs().mean(dim=1),
+        "corr_rmse": (corr[:, i, j] - corr_y[:, i, j]).square().mean(dim=1).sqrt(),
+    }
+
+
+def _cache(expression, pool, axes, device, batch_size):
+    """Keep projections and selected genes, never a [replicate, cell, all genes] tensor."""
+    parts = []
+    for start in range(0, len(pool), batch_size):
+        cells = expression[pool[start : start + batch_size]]
+        parts.append(np.concatenate([project(cells, axes), cells[:, axes["selected"]]], axis=1))
+    return torch.from_numpy(np.concatenate(parts)).to(device)
+
+
+@torch.inference_mode()
+def reference_scores(expression, pools, ids, positions, axes, device, batch_size):
+    """Return one [round, replicate, column] array per metric on shared draws.
+
+    SW2 and W2 have X and Y columns. The four other errors use only Y.
+    """
+    cache = [_cache(expression, pool, axes, device, batch_size) for pool in pools]
+    fixed = []
     for side, pool in enumerate(pools):
-        # Never allocate a full condition-by-gene dense copy for a large condition.
-        values = np.concatenate(
-            [project(line.x[pool[i : i + 512]], axes) for i in range(0, len(pool), 512)]
-        )
-        cache.append(torch.from_numpy(values).to(device))
         lookup = np.argsort(pool)
         indices = lookup[np.searchsorted(pool[lookup], ids[side])]
-        fixed.append(
-            torch.from_numpy(np.sort(values[indices], axis=1).transpose(0, 2, 1).copy()).to(device)
+        fixed.append(cache[side][torch.as_tensor(indices, device=device)])
+    dim = axes["directions"].shape[1]
+    ordered = [v[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values for v in fixed]
+    result = {
+        metric: torch.empty(
+            (*positions.shape[:2], len(columns)), dtype=torch.float64, device=device
         )
-    out = torch.empty((*positions.shape[:2], 2), dtype=torch.float64, device=device)
+        for metric, columns in METRIC_FIELDS.items()
+        if metric != "w2"
+    }
     for r, plan in enumerate(positions):
-        indices = torch.from_numpy(plan.astype(np.int64)).to(device)
-        for i in range(0, len(plan), batch_size):
-            section = slice(i, i + batch_size)
-            both = torch.cat([cache[s][indices[section, s]] for s in range(2)], dim=1)
-            sorted_values = both.transpose(1, 2).contiguous().sort(dim=-1).values
-            for side in range(2):
-                out[r, section, side] = (
-                    (sorted_values - fixed[side][r]).square().mean(dim=(1, 2)).sqrt()
-                )
-    return out.cpu().numpy()
+        y = _gene_summary(fixed[1][r : r + 1, :, dim:])
+        valid = y[-1][0]
+        pairs = torch.triu(valid[:, None] & valid[None, :], diagonal=1).nonzero(as_tuple=True)
+        indices = torch.as_tensor(plan.astype(np.int64), device=device)
+        for start in range(0, len(plan), batch_size):
+            section = slice(start, start + batch_size)
+            c = torch.cat([cache[s][indices[section, s]] for s in range(2)], dim=1)
+            proj = c[:, :, :dim].transpose(1, 2).contiguous().sort(dim=2).values
+            dx = proj - ordered[0][r]
+            dy = proj - ordered[1][r]
+            result["sw2"][r, section, 0] = dx.square().mean(dim=(1, 2)).sqrt()
+            result["sw2"][r, section, 1] = dy.square().mean(dim=(1, 2)).sqrt()
+            # Center the difference from Y along the sorted cells in each direction.
+            centered = dy - dy.mean(dim=2, keepdim=True)
+            result["centered_sw2"][r, section, 0] = centered.square().mean(dim=(1, 2)).sqrt()
+            for metric, values in _holdout_errors(c[:, :, dim:], y, pairs).items():
+                result[metric][r, section, 0] = values
+    scores = {name: v.cpu().numpy() for name, v in result.items()}
+    scores["w2"] = reference_w2(expression, pools, ids, positions, batch_size)
+    return scores
 
 
 def threshold(model_means, reference_means, quantile):
-    """Both inputs are already averaged within lines, then equally across lines."""
-    model_means, reference_means = map(np.asarray, (model_means, reference_means))
-    if model_means.shape != (2,) or reference_means.ndim != 2 or reference_means.shape[1] != 2:
-        raise ValueError("Expected one pair of model means and paired real means per replicate")
+    """Take the maximum, if needed, only after averaging the columns separately."""
+    model, real = (np.asarray(v, dtype=float) for v in (model_means, reference_means))
+    if model.shape not in ((1,), (2,)) or real.ndim != 2 or real.shape[1:] != model.shape:
+        raise ValueError("Expected one or two matching score columns per replicate")
     if (
-        not len(reference_means)
+        not len(real)
         or not 0 < quantile <= 1
-        or any(not np.isfinite(a).all() or (a < 0).any() for a in (model_means, reference_means))
+        or any(not np.isfinite(a).all() or (a < 0).any() for a in (model, real))
     ):
-        raise ValueError("Invalid SW2 means or quantile")
-    t_real = reference_means.max(axis=1)
-    rank = math.ceil(len(t_real) * quantile)
-    tau = float(np.sort(t_real)[rank - 1])
-    t_model = float(model_means.max())
+        raise ValueError("Invalid model or reference means or quantile")
+    rank = math.ceil(len(real) * quantile)
+    tau = float(np.sort(real.max(axis=1))[rank - 1])
+    t_model = float(model.max())
     return {
-        "input": float(model_means[0]),
-        "holdout": float(model_means[1]),
+        "input": float(model[0]) if len(model) == 2 else None,
+        "holdout": float(model[-1]),
         "t_model": t_model,
         "tau": tau,
         "rank": rank,
-        "repeats": len(t_real),
+        "repeats": len(real),
         "quantile": quantile,
         "supported": t_model <= tau,
     }
 
 
 def validation_check(data, cfg, device, dest):
-    """Before test scoring, compare the production reference path to direct CPU sorting."""
-    from src.evaluation.pop_fm_eval import projections, rms
+    """Before test scoring, compare batched reference scores with direct scoring."""
 
     ev, n = cfg["evaluation"], data.cells
     ref = ev["reference"]
@@ -124,111 +178,25 @@ def validation_check(data, cfg, device, dest):
         b = min(4, ref["repeats"])
         pos = reference_positions(pools, ids, b, [*stream, 1])
         validate_positions(pos, pools, ids, b)
-        measured = reference_distances(line, pools, ids, pos, axes, device, ref["batch_size"])[0]
+        measured = reference_scores(line.x, pools, ids, pos, axes, device, ref["batch_size"])
         c = np.concatenate([pools[s][pos[0, :, s]] for s in range(2)], axis=1)
-        pc = projections(line.x[c], axes)
-        direct = np.stack([rms(pc - projections(line.x[side], axes)) for side in ids], axis=1)
-        np.testing.assert_allclose(measured, direct, rtol=1e-5, atol=2e-6)
+        x, y = [np.repeat(line.x[side], b, axis=0) for side in ids]
+        scores = ReconstructionEvaluator.score(line.x[c], x, y, axes)
+        errors = {}
+        for metric, columns in METRIC_FIELDS.items():
+            direct = np.column_stack([scores[k] for k in columns])
+            np.testing.assert_allclose(measured[metric][0], direct, rtol=1e-5, atol=2e-6)
+            gap = np.abs(measured[metric][0] - direct)
+            errors[metric] = float(np.nanmax(gap)) if np.isfinite(gap).any() else None
         checks.append(
             {
                 "line": line.name,
                 "condition": label,
                 "cells": n,
-                "max_abs_error": float(np.max(np.abs(measured - direct))),
                 "draws": b,
+                "max_abs_error": max(v for v in errors.values() if v is not None),
+                "by_metric": errors,
             }
         )
     atomic_json_save(checks, dest / "validation_check.json")
     print(f"Reference validation passed: {checks}", flush=True)
-
-
-def reconstruction_report(cfg, root, dest, manifest):
-    """Aggregate paired SW2 columns first, then take the maximum across columns."""
-    import json
-
-    from src.cli.eval_pop_fm import write_csv
-    from src.cli.run_pop_fm_val import job_id
-    from src.evaluation.pop_fm_eval import DISTANCES
-    from src.evaluation.pop_stats import group_average
-
-    ev = cfg["evaluation"]
-    ref = ev["reference"]
-    control = cfg["preprocess"]["control_label"]
-    fields = list(DISTANCES[:2])
-    rows, empirical = [], {}
-    for case in cfg["cases"]:
-        expected = {
-            (entry["name"], label, r)
-            for entry in manifest["datasets"]
-            for label in entry["reports"][case]["candidates"]
-            if label != control
-            for r in range(ev["repeats"])
-        }
-        for seed in cfg["seeds"]:
-            path = root / job_id((case, seed, "pop"))
-            scores = json.loads((path / "scores.json").read_text())
-            if (
-                len(scores) != len(expected)
-                or {(r["line"], r["condition"], r["repeat"]) for r in scores} != expected
-            ):
-                raise ValueError(f"Missing or duplicate reconstruction rounds in {path}")
-            keys = {}
-            for item in scores:
-                if item.get("control", False) or any(
-                    not np.isfinite(item[f]) or item[f] < 0 for f in fields
-                ):
-                    raise ValueError(f"Invalid reconstruction data in {path}")
-                rows.append(dict(case=case, seed=seed, **item))
-                keys[item["sample_key"]] = (item["line"], item["condition"])
-            with np.load(path / "references.npz") as archive:
-                for key, name in keys.items():
-                    values = archive[key + "_sw2"]
-                    if (
-                        values.shape != (ev["repeats"], ref["repeats"], 2)
-                        or not np.isfinite(values).all()
-                        or (values < 0).any()
-                    ):
-                        raise ValueError("Incomplete or invalid reference scores")
-                    empirical.setdefault(name, []).append(values.mean(axis=0))
-    if any(len(x) != len(cfg["seeds"]) for x in empirical.values()):
-        raise ValueError("Unexpected number of seeds for reference")
-    seeds = group_average(rows, ["line", "case", "condition", "seed"], fields)
-    conditions = group_average(seeds, ["line", "condition"], fields)
-    lines = group_average(conditions, ["line"], fields)
-    overall = group_average(lines, [], fields)[0]
-    line_means = {
-        entry["name"]: np.mean(
-            [
-                np.mean(values, axis=0)
-                for (line, _), values in empirical.items()
-                if line == entry["name"]
-            ],
-            axis=0,
-        )
-        for entry in manifest["datasets"]
-    }
-    real = np.mean(list(line_means.values()), axis=0)
-    decision = threshold([overall[f] for f in fields], real, ref["quantile"])
-    reference_table = [
-        {"replicate": i + 1, "input": float(x), "holdout": float(y), "t_real": float(max(x, y))}
-        for i, (x, y) in enumerate(real)
-    ]
-    for name, table in [
-        ("draws", rows),
-        ("seeds", seeds),
-        ("conditions", conditions),
-        ("cell_lines", lines),
-        ("overall", [decision]),
-        ("reference", reference_table),
-    ]:
-        write_csv(dest / f"{name}.csv", table)
-    np.savez_compressed(dest / "reference_by_line.npz", **line_means)
-    atomic_json_save(
-        {
-            "records": len(rows),
-            "cells": cfg["cells"],
-            "sw2": decision,
-            "conditions": len(empirical),
-        },
-        dest / "summary.json",
-    )

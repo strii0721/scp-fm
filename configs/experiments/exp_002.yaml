@@ -4,7 +4,3 @@ runtime:
 methods: [pop]
 evaluation:
   task: reconstruction
-  reference:
-    repeats: 1000
-    quantile: 0.95
-    batch_size: 128

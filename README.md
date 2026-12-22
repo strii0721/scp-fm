@@ -146,6 +146,64 @@ updates the training cache nor verifies the scores. To reproduce full reports
 from before the control split change, use the recorded revision in a separate
 checkout. Keep the original reports and data manifests together.
 
+## Pop-FM evaluators
+
+The public classes in `src.evaluation` follow the two groups of metrics in
+section 4 of the Pop-FM proposal. Both expose `evaluate(model, data, seed,
+dest, device)` for a frozen run and `report(root, dest, manifest)` for a
+study. Use the CLI to verify run fingerprints and sample identities before
+reporting a study.
+
+* `LatentEvaluator.score(queries, candidates)` returns per-query Recall@1
+  credit for aligned encodings shaped `[round, condition, ...]`. Ties share
+  one point. The study report uses a shared permutation within each fold
+  and cell line.
+* `ReconstructionEvaluator.score(generated, x, y, stats)` returns per-round
+  errors. `evaluate_condition` below also draws real references and returns
+  all six decisions for one condition and training seed. Both take expression
+  values in the same gene order and normalization used for training.
+
+```python
+from src.evaluation import ReconstructionEvaluator
+from src.utils.config import load_config
+
+cfg = load_config("configs/experiments/exp_002.yaml")
+evaluator = ReconstructionEvaluator(cfg)
+metrics = evaluator.evaluate_condition(
+    generated, expression, pools, ids, stats,
+    stream=[cfg["evaluation"]["seed"], seed, case_index, condition_index, 83],
+)
+for name, row in metrics.items():
+    print(name, row["t_model"], row["tau"], row["supported"])
+```
+
+Here `expression` is the cell-by-gene matrix. `pools` holds the two disjoint
+arrays of eligible row indices. `ids` contains the X and Y row indices with
+shape `[2, rounds, cells]`, and `generated` has shape `[rounds, cells, genes]`.
+Use the fold and cell line's training statistics (`mean`, `components`,
+`directions` and `selected`). The case and condition indices come from the
+saved sampling plan. Use a common seed stream for paired models.
+
+| Score | Space | Compared to |
+|---|---|---|
+| `sw2` | 256 projections of 50 training PCs | X and Y |
+| `w2` | All genes, exact minimum-cost assignment | X and Y |
+| `centered_sw2` | Centered projected distributions | Y |
+| `variance_mae` | Sample variances on 200 training-selected genes | Y |
+| `zero_mae` | Zero fractions on the same genes | Y |
+| `corr_rmse` | Pearson correlations on gene pairs varying in Y | Y |
+
+A single draw of C supplies all six real scores. It uses equal numbers of
+unused cells from the X and Y pools without replacement. For each metric,
+aggregate rounds, seeds, conditions and cell lines in order, keeping the
+replicates separate. For SW2 and W2 take the larger of the two final means
+for both the model and each reference replicate. The default upper bound
+`tau` is the 950th of 1,000 sorted reference scores. Each metric passes when
+`t_model <= tau`. A study bound must be computed from the replicates, never
+by averaging condition bounds. Rounds with no eligible gene pair in Y
+are excluded from both sides of the correlation calculation. If any cell
+line loses all pairs, correlation has a null bound and decision.
+
 ## Reports
 
 Use `outputs/<experiment>/summary/summary.json` for decisions and the CSV files
@@ -156,12 +214,15 @@ pools, check model selection and require a full set of scores.
   cells over 100 rounds. Test the 128-cell score against chance with 9,999
   candidate label permutations within folds and lines. The confidence
   interval describes the gap. Non-targeting controls are excluded.
-* EXP_002 compares generated cells to X and Y. In each replicate, draw C
-  from the remaining cells in both pools. Average each distance, then
-  take the larger mean. The 950th of 1,000 sorted real maxima defines the
-  threshold. See `reference.csv` for all replicates. For each knockdown
-  `references.npz` stores C positions within ascending pool indices by
-  round, replicate, side and cell, plus both corresponding SW2 distances.
+* Reconstruction runs write all six decisions to `metrics.csv` and
+  `summary.json` under `metrics`. `metric_references.csv` contains the
+  replicate scores used for the six bounds. Each run's `references.npz`
+  stores positions for C and six arrays per condition with dimensions
+  [round, replicate, column]. The X/Y metrics have two columns, the other
+  metrics one. For compatibility, `overall.csv`, `reference.csv` and the
+  top-level `sw2` entry still describe the original EXP_002 endpoint.
+  Historical runs with only SW2 references need their original revision
+  for full report verification. Additional metrics require a fresh evaluation.
 * EXP_003 and EXP_004 use identical X, Y and noise in each paired round.
   For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
   `intervals.csv` reports Pop-FM minus baseline. A negative upper 95%

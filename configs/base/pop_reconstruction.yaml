@@ -3,3 +3,8 @@ evaluation:
   repeats: 20
   ode_steps: 30
   ode_method: heun
+  # One real-cell resampling plan for all absolute reconstruction metrics.
+  reference:
+    repeats: 1000
+    quantile: 0.95
+    batch_size: 128

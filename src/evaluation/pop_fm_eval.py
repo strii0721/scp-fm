@@ -1,4 +1,4 @@
-"""Frozen reconstruction and paired comparisons for EXP_002 through EXP_004."""
+"""Evaluate frozen reconstructions and matched comparisons of population encoders."""
 
 from __future__ import annotations
 
@@ -16,6 +16,13 @@ from src.utils.io import atomic_json_save
 
 ERRORS = ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
 DISTANCES = ("generated_input_sw2", "generated_holdout_sw2", "observed_sw2")
+# Columns for X and Y are kept separate until the final, line-weighted mean.
+METRIC_FIELDS = {
+    "sw2": DISTANCES[:2],
+    "w2": ("generated_input_w2", "generated_holdout_w2"),
+    **{metric: (metric,) for metric in ERRORS},
+}
+SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
 FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
 
 
@@ -70,90 +77,166 @@ def compare(generated, reference):
     }
 
 
-@torch.inference_mode()
-def evaluate(model, data, cfg, seed, dest, device):
-    """Only the input cells and Gaussian noise enter the frozen model."""
-    model.eval()
-    ev = cfg["evaluation"]
-    rows, draws, stats, references = [], {}, {}, {}
-    absolute = ev["task"] == "reconstruction"
-    if absolute:
+class ReconstructionEvaluator:
+    """Six absolute reconstruction metrics. The paired tasks use only the four Y errors."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    @staticmethod
+    def score(generated, x, y, stats):
+        """Per-draw scores for aligned [round, cell, gene] arrays, before aggregation.
+
+        stats contains the training mean, PCA components, directions and selected genes.
+        W2 always receives all genes. Missing Y correlations are represented by NaN.
+        """
+        from src.evaluation.pop_w2 import full_w2
+
+        if not (generated.shape == x.shape == y.shape and x.ndim == 3):
+            raise ValueError("Expected matched [round, cell, gene] populations")
+        pred, holdout = features(generated, stats), features(y, stats)
+        return {
+            "generated_input_sw2": rms(pred["projections"] - projections(x, stats)),
+            "generated_holdout_sw2": rms(pred["projections"] - holdout["projections"]),
+            "generated_input_w2": full_w2(generated, x),
+            "generated_holdout_w2": full_w2(generated, y),
+            **compare(pred, holdout),
+        }
+
+    def references(self, expression, pools, ids, stats, *, stream, device="cpu"):
+        """Draw C once per replicate and share its rows across all metrics."""
         from src.evaluation.pop_reference import (
-            reference_distances,
             reference_positions,
+            reference_scores,
             validate_positions,
-            validation_check,
         )
 
-        validation_check(data, cfg, device, dest)
-        refspec = ev["reference"]
-    for index, line, label, key, ids in sampling_plan(data, cfg):
-        if ids.shape != (2, ev["repeats"], data.cells) or key in draws:
-            raise ValueError(f"Invalid draw plan: {key}")
-        draws[key] = ids
-        if line.name not in stats:
-            with np.load(line.stats_path) as file:
-                stats[line.name] = dict(file)
-        axes = stats[line.name]
+        spec = self.cfg["evaluation"]["reference"]
+        if spec["batch_size"] < 1 or not 0 < spec["quantile"] <= 1:
+            raise ValueError("Invalid reference batch size or quantile")
+        positions = reference_positions(pools, ids, spec["repeats"], stream)
+        validate_positions(positions, pools, ids, spec["repeats"])
+        if any((pool >= len(expression)).any() for pool in pools):
+            raise ValueError("Sample pool outside expression matrix")
+        real = reference_scores(
+            expression, pools, ids, positions, stats, device, spec["batch_size"]
+        )
+        return positions, real
+
+    def evaluate_condition(self, generated, expression, pools, ids, stats, *, stream, device="cpu"):
+        """Score one condition and seed from saved [round, cell, gene] predictions.
+
+        The two disjoint pools and ids[2, round, cell] index rows of expression.
+        stream is a sequence of integer seeds. These local bounds are for this
+        condition only. For a multi-condition study use report(), never average bounds.
+        """
+        from src.evaluation.pop_reference import threshold
+        from src.evaluation.reconstruction_report import round_means, unavailable
+
+        spec = self.cfg["evaluation"]["reference"]
+        if ids.ndim != 3 or generated.shape != (*ids.shape[1:], expression.shape[1]):
+            raise ValueError("Generated cells must match the recorded draws and gene dimension")
+        _, real = self.references(expression, pools, ids, stats, stream=stream, device=device)
+        scores = self.score(generated, expression[ids[0]], expression[ids[1]], stats)
+        results = {}
+        for metric, columns in METRIC_FIELDS.items():
+            model = np.column_stack([scores[c] for c in columns])
+            means = round_means(metric, model, real[metric], spec["repeats"])
+            results[metric] = (
+                threshold(*means, spec["quantile"]) if means is not None else unavailable(spec)
+            )
+        return results
+
+    @torch.inference_mode()
+    def evaluate(self, model, data, seed, dest, device):
+        """Score a frozen model, storing matched draws for the final report."""
+        model.eval()
+        cfg = self.cfg
+        ev = cfg["evaluation"]
+        rows, draws, stats, references = [], {}, {}, {}
+        absolute = ev["task"] == "reconstruction"
         if absolute:
-            pools = line.test[label]
-            pos = reference_positions(
-                pools, ids, refspec["repeats"], [ev["seed"], seed, data.case_index, index, 83]
-            )
-            validate_positions(pos, pools, ids, refspec["repeats"])
-            references[key + "_positions"] = pos
-            references[key + "_sw2"] = reference_distances(
-                line, pools, ids, pos, axes, device, refspec["batch_size"]
-            )
-        # Independent of the method. Both models see the same noise at a given seed.
-        rng = np.random.default_rng([ev["seed"], seed, data.case_index, index, 20])
-        for start in range(0, ev["repeats"], ev["batch_size"]):
-            section = slice(start, start + ev["batch_size"])
-            x = line.x[ids[0, section]]
-            z = rng.standard_normal(x.shape, dtype=np.float32)
-            generated = (
-                model.reconstruct_from_population(
-                    torch.from_numpy(x).to(device),
-                    data.cells,
-                    ev["ode_steps"],
-                    ev["ode_method"],
-                    noise=torch.from_numpy(z).to(device),
-                )
-                .cpu()
-                .numpy()
-            )
+            from src.evaluation.pop_reference import validation_check
+
+            validation_check(data, cfg, device, dest)
+        for index, line, label, key, ids in sampling_plan(data, cfg):
+            if ids.shape != (2, ev["repeats"], data.cells) or key in draws:
+                raise ValueError(f"Invalid draw plan: {key}")
+            draws[key] = ids
+            if line.name not in stats:
+                with np.load(line.stats_path) as file:
+                    stats[line.name] = dict(file)
+            axes = stats[line.name]
             if absolute:
-                pred = projections(generated, axes)
-                errors = {
-                    "generated_input_sw2": rms(pred - projections(x, axes)),
-                    "generated_holdout_sw2": rms(pred - projections(line.x[ids[1, section]], axes)),
-                }
-            else:
-                ref = features(line.x[ids[1, section]], axes)
-                errors = compare(features(generated, axes), ref)
-            for offset in range(len(x)):
-                r = start + offset
-                measures = {k: float(v[offset]) for k, v in errors.items()}
-                if not absolute and not ref["pairs"][offset].any():
-                    measures["corr_rmse"] = None
-                if any(v is not None and not np.isfinite(v) for v in measures.values()):
-                    raise FloatingPointError(f"Non-finite error: {key}, round {r}")
-                rows.append(
-                    {
-                        "line": line.name,
-                        "condition": label,
-                        "repeat": r,
-                        "sample_key": key,
-                        "draw_hash": hashlib.sha256(ids[:, r].tobytes()).hexdigest(),
-                        "noise_hash": hashlib.sha256(z[offset]).hexdigest(),
-                        **measures,
-                    }
+                positions, real = self.references(
+                    line.x,
+                    line.test[label],
+                    ids,
+                    axes,
+                    stream=[ev["seed"], seed, data.case_index, index, 83],
+                    device=device,
                 )
-        print(f"{data.case} {line.name} {label}: {ev['repeats']} rounds scored", flush=True)
-    if absolute:
-        np.savez(dest / "references.npz", **references)
-    np.savez_compressed(dest / "draws.npz", **draws)
-    atomic_json_save(rows, dest / "scores.json")
+                references[key + "_positions"] = positions
+                for metric, values in real.items():
+                    references[key + "_" + metric] = values
+            # Independent of the method. Both models see the same noise at a given seed.
+            rng = np.random.default_rng([ev["seed"], seed, data.case_index, index, 20])
+            for start in range(0, ev["repeats"], ev["batch_size"]):
+                section = slice(start, start + ev["batch_size"])
+                x = line.x[ids[0, section]]
+                z = rng.standard_normal(x.shape, dtype=np.float32)
+                generated = (
+                    model.reconstruct_from_population(
+                        torch.from_numpy(x).to(device),
+                        data.cells,
+                        ev["ode_steps"],
+                        ev["ode_method"],
+                        noise=torch.from_numpy(z).to(device),
+                    )
+                    .cpu()
+                    .numpy()
+                )
+                y = line.x[ids[1, section]]
+                if absolute:
+                    errors = self.score(generated, x, y, axes)
+                else:
+                    errors = compare(features(generated, axes), features(y, axes))
+                for offset in range(len(x)):
+                    r = start + offset
+                    measures = {k: float(v[offset]) for k, v in errors.items()}
+                    if np.isnan(measures["corr_rmse"]):
+                        measures["corr_rmse"] = None
+                    if any(v is not None and not np.isfinite(v) for v in measures.values()):
+                        raise FloatingPointError(f"Non-finite error: {key}, round {r}")
+                    rows.append(
+                        {
+                            "line": line.name,
+                            "condition": label,
+                            "repeat": r,
+                            "sample_key": key,
+                            "draw_hash": hashlib.sha256(ids[:, r].tobytes()).hexdigest(),
+                            "noise_hash": hashlib.sha256(z[offset]).hexdigest(),
+                            **measures,
+                        }
+                    )
+            print(f"{data.case} {line.name} {label}: {ev['repeats']} rounds scored", flush=True)
+        if absolute:
+            np.savez(dest / "references.npz", **references)
+        np.savez_compressed(dest / "draws.npz", **draws)
+        atomic_json_save(rows, dest / "scores.json")
+
+    def report(self, root, dest, manifest):
+        """Summarize complete runs, preserving the separate paired comparison protocol."""
+        if self.cfg["evaluation"]["task"] == "comparison":
+            return comparison_report(self.cfg, root, dest, manifest=manifest)
+        from src.evaluation.reconstruction_report import reconstruction_report
+
+        return reconstruction_report(self.cfg, root, dest, manifest)
+
+
+def evaluate(model, data, cfg, seed, dest, device):
+    """Compatibility entry point for callers that pass the configuration directly."""
+    return ReconstructionEvaluator(cfg).evaluate(model, data, seed, dest, device)
 
 
 def _paired_rows(cfg, root, manifest):
@@ -242,7 +325,7 @@ def paired_intervals(conditions, lines, ev, baseline):
 
 
 def comparison_report(cfg, root: Path, dest: Path, *, manifest):
-    """Aggregate rounds, seeds, conditions and lines in the order specified in §4.1.5."""
+    """Aggregate rounds, seeds, conditions and lines in the order specified in §5.1.5."""
     from src.cli.eval_pop_fm import write_csv
 
     rows = list(_paired_rows(cfg, root, manifest))
@@ -297,15 +380,14 @@ def comparison_report(cfg, root: Path, dest: Path, *, manifest):
         writer.writeheader()
         writer.writerows(skipped)
     np.savez_compressed(dest / "bootstrap.npz", **bootstrap)
-    atomic_json_save(
-        {
-            "decision_split": "B",
-            "cells": cfg["cells"],
-            "overall": overall,
-            "baseline": cfg["methods"][1],
-            "paired": paired,
-            "records": len(rows),
-            "skipped_corr_rounds": len(skipped),
-        },
-        dest / "summary.json",
-    )
+    summary = {
+        "decision_split": "B",
+        "cells": cfg["cells"],
+        "overall": overall,
+        "baseline": cfg["methods"][1],
+        "paired": paired,
+        "records": len(rows),
+        "skipped_corr_rounds": len(skipped),
+    }
+    atomic_json_save(summary, dest / "summary.json")
+    return summary

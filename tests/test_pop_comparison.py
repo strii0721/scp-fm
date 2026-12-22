@@ -57,6 +57,56 @@ def test_reference_positions_and_numeric_gaps(tmp_path):
         reference_check(a, b)
 
 
+def _expanded_draws():
+    scores = {
+        "x_positions": np.arange(24).reshape(2, 3, 2, 2),
+        "x_sw2": np.ones((2, 3, 2)),
+        "x_w2": np.full((2, 3, 2), 2.0),
+    }
+    for metric in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):
+        scores["x_" + metric] = np.ones((2, 3, 1))
+    scores["x_corr_rmse"][0] = np.nan
+    return scores
+
+
+@pytest.mark.parametrize("left,right", [(False, True), (True, False), (True, True)])
+def test_reference_check_across_formats(tmp_path, left, right):
+    paths = tmp_path / "a.npz", tmp_path / "b.npz"
+    for i, expanded in enumerate((left, right)):
+        scores = _expanded_draws()
+        scores["x_sw2"] += i * 0.125
+        if not expanded:
+            scores = {k: scores[k] for k in ("x_positions", "x_sw2")}
+        np.savez(paths[i], **scores)
+    check = reference_check(*paths)
+    assert check["reference_draws"] == 6
+    assert check["max_abs_sw2_gap"] == pytest.approx(0.125)
+
+
+@pytest.mark.parametrize(
+    "metric,invalid",
+    [
+        ("x_zero_mae", None),
+        ("x_w2", np.ones((2, 3, 1))),
+        ("x_centered_sw2", np.ones((2, 3, 2))),
+        ("x_variance_mae", np.full((2, 3, 1), np.nan)),
+        ("x_corr_rmse", np.array([[[0], [np.nan], [0]], [[1], [1], [1]]])),
+        ("x_corr_rmse", np.full((2, 3, 1), np.inf)),
+    ],
+)
+def test_reference_check_rejects_partial_expanded_archives(tmp_path, metric, invalid):
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    scores = _expanded_draws()
+    np.savez(a, **scores)
+    if invalid is None:
+        del scores[metric]
+    else:
+        scores[metric] = invalid
+    np.savez(b, **scores)
+    with pytest.raises(ValueError, match="reference"):
+        reference_check(a, b)
+
+
 def test_repeated_pop_scores():
     row = {"control": "False", "draw_hash": "xy", "noise_hash": "z"}
     for name in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):
