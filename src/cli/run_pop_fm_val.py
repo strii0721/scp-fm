@@ -30,13 +30,21 @@ def parse_args():
     p.add_argument("--fold", type=int, choices=range(1, 6))
     p.add_argument("--seed", type=int)
     p.add_argument("--method", choices=["pop", "raw", "nonlinear"])
-    p.add_argument("--resume", action="store_true", help="resume matching configurations only")
     p.add_argument(
-        "--prepare", action="store_true", help="build real data cache and train-only statistics"
+        "--resume", action="store_true", help="resume matching configurations only"
     )
-    p.add_argument("--report", action="store_true", help="summarize a complete set of runs")
+    p.add_argument(
+        "--prepare",
+        action="store_true",
+        help="build real data cache and train-only statistics",
+    )
+    p.add_argument(
+        "--report", action="store_true", help="summarize a complete set of runs"
+    )
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("--cache", type=Path, help="node-local cache for the Pop-FM expression matrices")
+    p.add_argument(
+        "--cache", type=Path, help="node-local cache for the Pop-FM expression matrices"
+    )
     p.add_argument("--list", action="store_true")
     args = p.parse_args()
     if args.case and args.fold:
@@ -55,12 +63,14 @@ def config(args):
     spec = {
         "exp_001": ("latent", ["pop"]),
         "exp_002": ("reconstruction", ["pop"]),
+        "exp_013": ("reconstruction", ["pop"]),
         "exp_003": ("comparison", ["pop", "raw"]),
         "exp_004": ("comparison", ["pop", "nonlinear"]),
     }
     pp = cfg["preprocess"]
     if cfg["cases"] != [f"B{i + 1}" for i in range(pp["folds"])] or (
-        pp["train_min_cells"] < cfg["cells"] or pp["target_min_cells"] < 4 * cfg["cells"]
+        pp["train_min_cells"] < cfg["cells"]
+        or pp["target_min_cells"] < 4 * cfg["cells"]
     ):
         raise ValueError("Invalid held-out target groups or cell thresholds")
     if spec.get(cfg["runtime"]["exp_name"]) != (ev["task"], cfg["methods"]):
@@ -69,8 +79,15 @@ def config(args):
         raise ValueError("Positive evaluation sizes required")
     if ev["task"] == "latent":
         sizes = ev["sizes"]
-        if not sizes or sizes != sorted(set(sizes)) or sizes[0] < 1 or sizes[-1] != cfg["cells"]:
-            raise ValueError("Sample sizes must increase up to the training population size")
+        if (
+            not sizes
+            or sizes != sorted(set(sizes))
+            or sizes[0] < 1
+            or sizes[-1] != cfg["cells"]
+        ):
+            raise ValueError(
+                "Sample sizes must increase up to the training population size"
+            )
         if ev["permutations"] < 1 or not 0 < ev["alpha"] < 1:
             raise ValueError("Invalid permutation test")
     if ev["task"] == "reconstruction":
@@ -81,6 +98,28 @@ def config(args):
             or not 0 < ref["quantile"] <= 1
         ):
             raise ValueError("Invalid real reference settings")
+    if cfg["runtime"]["exp_name"] == "exp_013":
+        monitor = cfg["train"]["monitor"]
+        streams = (
+            monitor["seed"],
+            monitor["generation_seed"],
+            ev["seed"],
+            ev["generation_seed"],
+        )
+        if (
+            cfg["model"].get("decoder") != "cvae"
+            or cfg["train"].get("objective") != "elbo"
+            or not ev.get("paired")
+            or any(
+                s["ode_steps"] is not None or s["ode_method"] is not None
+                for s in (ev, monitor)
+            )
+            or any(type(v) is not int or v < 0 for v in streams)
+            or len(set(streams)) != len(streams)
+        ):
+            raise ValueError(
+                "Expected paired CVAE reconstruction with independent generation streams"
+            )
     return cfg
 
 
@@ -100,7 +139,9 @@ def tasks(cfg, args):
 
 def paths(cfg):
     r = cfg["runtime"]
-    return tuple(Path(r[k]) / r["exp_name"] / "runs" for k in ("output_root", "log_root"))
+    return tuple(
+        Path(r[k]) / r["exp_name"] / "runs" for k in ("output_root", "log_root")
+    )
 
 
 def job_id(job):
@@ -111,7 +152,9 @@ def job_id(job):
 def identity(cfg, job):
     stable = {k: v for k, v in cfg.items() if k not in ("runtime", "gpus")}
     if "preprocess" in stable:
-        stable["preprocess"] = {k: v for k, v in stable["preprocess"].items() if k != "output_root"}
+        stable["preprocess"] = {
+            k: v for k, v in stable["preprocess"].items() if k != "output_root"
+        }
     scorer = "pop_latent" if cfg["evaluation"]["task"] == "latent" else "pop_fm_eval"
     files = [f"evaluation/{scorer}.py", "data/pop_dataset.py"]
     if cfg["evaluation"]["task"] == "reconstruction":
@@ -123,6 +166,8 @@ def identity(cfg, job):
                 "evaluation/reconstruction_report.py",
             ]
         )
+    if "paired" in cfg["evaluation"]:
+        files.append("evaluation/paired_reconstruction.py")
     evaluation_code = code_id("evaluation/__init__.py", *files)
     return digest((stable, job, evaluation_code))
 
@@ -211,7 +256,9 @@ def work(cfg, jobs):
                 not cfg["runtime"]["resume"]
                 or json.loads(previous.read_text())["fingerprint"] != fp
             ):
-                raise ValueError(f"Unfinished job {name}, use --resume with matching settings")
+                raise ValueError(
+                    f"Unfinished job {name}, use --resume with matching settings"
+                )
             print(f"{gpu} starting {name}", flush=True)
             with (
                 (logs / f"{name}.log").open("a", buffering=1) as stream,
@@ -226,12 +273,21 @@ def work(cfg, jobs):
             print(f"{gpu} completed {name}", flush=True)
 
 
+def prepare_experiment(cfg):
+    manifest = prepare(cfg)
+    if "paired" in cfg["evaluation"]:
+        from src.evaluation.paired_reconstruction import reference_archive
+
+        reference_archive(cfg, manifest["data_id"])
+    return manifest
+
+
 def main():
     os.umask(0o077)
     args = parse_args()
     cfg = config(args)
     if args.prepare:
-        return prepare(cfg)
+        return prepare_experiment(cfg)
     if args.report:
         from src.cli.eval_pop_fm import summarize
 
@@ -245,18 +301,27 @@ def main():
     gpus = (args.gpus or "").split(",")
     if not all(g.isdigit() for g in gpus) or len(set(gpus)) != len(gpus):
         raise ValueError("Specify distinct GPU indices via --gpus 0,1")
-    prepare(cfg)
+    prepare_experiment(cfg)
     procs = []
     for gpu in gpus[: len(jobs)]:
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpu, CUDA_DEVICE_ORDER="PCI_BUS_ID")
         procs.append(
             subprocess.Popen(
-                [sys.executable, "-m", "src.cli.run_pop_fm_val", *sys.argv[1:], "--worker"], env=env
+                [
+                    sys.executable,
+                    "-m",
+                    "src.cli.run_pop_fm_val",
+                    *sys.argv[1:],
+                    "--worker",
+                ],
+                env=env,
             )
         )
     statuses = [p.wait() for p in procs]
     if any(statuses):
-        raise SystemExit("A worker failed. Check per-model logs and use --resume after correction.")
+        raise SystemExit(
+            "A worker failed. Check per-model logs and use --resume after correction."
+        )
 
 
 if __name__ == "__main__":

@@ -51,6 +51,8 @@ def training_key(cfg, job, data_id, *, archived_revision=None):
         "nn/flow_decoder.py",
         "nn/pop_encoder.py",
     )
+    if cfg["model"].get("decoder") == "cvae":
+        files += ("nn/pop_cvae.py",)
     code = (
         code_id(*files) if archived_revision is None else _recorded_code(archived_revision, files)
     )
@@ -75,6 +77,20 @@ def _valid_monitor(values):
     )
 
 
+def _valid_elbo(row, spec):
+    for name in ("train_nll", "train_kl", "validation_nll", "validation_kl", "orthogonal"):
+        value = row.get(name)
+        if type(value) not in (float, int) or not math.isfinite(value):
+            return False
+    train = row["train_nll"] + row["train_kl"]
+    return (
+        min(row["train_kl"], row["validation_kl"], row["orthogonal"]) >= 0
+        and row.get("train") == train
+        and row.get("train_total") == train + spec["lambda_orth"] * row["orthogonal"]
+        and row.get("validation") == row["validation_nll"] + row["validation_kl"]
+    )
+
+
 def verify_fit(path, spec, key, *, filename="fit.json"):
     record = json.loads((path / filename).read_text())
     history = json.loads((path / "history.json").read_text())
@@ -90,6 +106,7 @@ def verify_fit(path, spec, key, *, filename="fit.json"):
             ("monitor" in row)
             != (row["epoch"] % spec["monitor"]["every"] == 0 or row is history[-1])
             or ("monitor" in row and not _valid_monitor(row["monitor"]))
+            or (spec.get("objective") == "elbo" and not _valid_elbo(row, spec))
             for row in history
         )
         or min(history, key=lambda r: r["validation"]) != record["best"]

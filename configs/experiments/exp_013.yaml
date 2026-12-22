@@ -1,0 +1,22 @@
+_base_: exp_002.yaml
+runtime:
+  exp_name: exp_013
+model:
+  decoder: cvae
+  dec_param_mode: null
+train:
+  objective: elbo
+  monitor:
+    ode_method: null
+    ode_steps: null
+    generation_seed: 13017
+evaluation:
+  ode_method: null
+  ode_steps: null
+  # Extend with fit seed, fold index, condition index and 0 / 1 / 2
+  # for latent vectors, detection draws and Gamma amounts respectively.
+  generation_seed: 13018
+  paired:
+    data: exp_002/data
+    directory: exp_002/refine
+    audit_sha256: 090a19e5827ccc3118fdeeb7e18362ca5ade8f2d896eff6a7eceb5b13d2a608e

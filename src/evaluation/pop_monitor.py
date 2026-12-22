@@ -52,26 +52,36 @@ def monitor(model, data, spec, device):
             axes = {key: stored[key] for key in ("mean", "components", "directions")}
         labels = _perturbations(line)
         ids, noises, pairs = [], [], []
+        cvae = "generation_seed" in spec
         for j, label in enumerate([*labels, line.control]):
             plan = validation_pairs(line.valid[label], spec, [*stream, j])
             ids.append(plan)
             if label != line.control:
                 pairs.append(encode_pairs(model.encoder, line, plan, [n], device)[n])
-            noises.append(
-                np.random.default_rng([*stream, j, 2]).standard_normal(
-                    (spec["repeats"], n, line.x.shape[-1]), dtype=np.float32
+            if not cvae:
+                noises.append(
+                    np.random.default_rng([*stream, j, 2]).standard_normal(
+                        (spec["repeats"], n, line.x.shape[-1]), dtype=np.float32
+                    )
                 )
-            )
         a, b = (torch.stack([p[side] for p in pairs], dim=1) for side in range(2))
         recall = float(LatentEvaluator.score(a, b).mean())
         x, y = line.x[np.concatenate(ids, axis=1)]
-        pred = model.reconstruct_from_population(
-            torch.from_numpy(x).to(device),
-            n,
-            spec["ode_steps"],
-            spec["ode_method"],
-            noise=torch.from_numpy(np.concatenate(noises)).to(device),
-        )
+        inputs = torch.from_numpy(x).to(device)
+        if cvae:
+            # Keep generation independent of the fixed cell pairs and posterior noise.
+            base = [spec["generation_seed"], data.case_index, li]
+            prior, detection, gamma = (np.random.default_rng([*base, k]) for k in range(3))
+            z = prior.standard_normal((*x.shape[:2], model.decoder.model_dim), dtype=np.float32)
+            pred = model.reconstruct_from_population(
+                inputs, n, noise=torch.from_numpy(z).to(device),
+                detection_rng=detection, gamma_rng=gamma,
+            )
+        else:
+            pred = model.reconstruct_from_population(
+                inputs, n, spec["ode_steps"], spec["ode_method"],
+                noise=torch.from_numpy(np.concatenate(noises)).to(device),
+            )
         px, py, pg = (projections(batch, axes) for batch in (x, y, pred.cpu().numpy()))
         scores = {
             "generated_input_sw2": rms(pg - px),

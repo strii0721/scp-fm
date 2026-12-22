@@ -26,7 +26,9 @@ METRIC_FIELDS = {
     for m in ("w2", "centered_w2", "mmd2", *SLICED_METRICS, "mean_l2", *GENE_METRICS)
 }
 SCORE_FIELDS = tuple(field for columns in METRIC_FIELDS.values() for field in columns)
-FIELDS = tuple(f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta"))
+FIELDS = tuple(
+    f"{prefix}_{metric}" for metric in ERRORS for prefix in ("pop", "baseline", "delta")
+)
 
 
 def select_metrics(metrics=None):
@@ -117,7 +119,9 @@ def compare(generated, reference, *, metrics=ERRORS):
         mask = reference["pairs"]
         n = mask.sum(axis=1)
         ss = (((generated["corr"] - reference["corr"]) ** 2) * mask).sum(axis=1)
-        result["corr_rmse"] = np.sqrt(np.divide(ss, n, out=np.full_like(ss, np.nan), where=n > 0))
+        result["corr_rmse"] = np.sqrt(
+            np.divide(ss, n, out=np.full_like(ss, np.nan), where=n > 0)
+        )
     return result
 
 
@@ -172,7 +176,9 @@ class ReconstructionEvaluator:
         if "mean_l2" in names or "centered_w2" in names:
             values.update(
                 mean_distances(
-                    generated, y, w2=values.get("w2") if "centered_w2" in names else None
+                    generated,
+                    y,
+                    w2=values.get("w2") if "centered_w2" in names else None,
                 )
             )
         return {METRIC_FIELDS[m][0]: values[m] for m in names}
@@ -190,7 +196,9 @@ class ReconstructionEvaluator:
             raise ValueError("Sample pool outside expression matrix")
         return positions
 
-    def references(self, expression, pools, ids, stats=None, *, stream, device="cpu", metrics=None):
+    def references(
+        self, expression, pools, ids, stats=None, *, stream, device="cpu", metrics=None
+    ):
         """Score C against the same Y used to evaluate the generated sample."""
         from src.evaluation.pop_reference import reference_scores
 
@@ -205,7 +213,16 @@ class ReconstructionEvaluator:
         return positions, real
 
     def evaluate_condition(
-        self, generated, expression, pools, ids, stats=None, *, stream, device="cpu", metrics=None
+        self,
+        generated,
+        expression,
+        pools,
+        ids,
+        stats=None,
+        *,
+        stream,
+        device="cpu",
+        metrics=None,
     ):
         """Score one condition and seed from saved [round, cell, gene] predictions.
 
@@ -218,7 +235,9 @@ class ReconstructionEvaluator:
 
         spec = self.cfg["evaluation"]["reference"]
         if ids.ndim != 3 or generated.shape != (*ids.shape[1:], expression.shape[1]):
-            raise ValueError("Generated cells must match the recorded draws and gene dimension")
+            raise ValueError(
+                "Generated cells must match the recorded draws and gene dimension"
+            )
         names = select_metrics(
             self.cfg["evaluation"].get("metrics") if metrics is None else metrics
         )
@@ -249,10 +268,22 @@ class ReconstructionEvaluator:
         if not absolute and metrics is not None:
             raise ValueError("Metric selection is only available for reconstruction")
         names = select_metrics(ev.get("metrics") if metrics is None else metrics)
+        paired = "paired" in ev
+        if paired:
+            from src.evaluation.paired_reconstruction import (
+                attach_reference,
+                verify_pair,
+            )
+
+            if not absolute or names != tuple(METRIC_FIELDS):
+                raise ValueError(
+                    "Paired evaluation requires the complete registered metric set"
+                )
+            baseline = attach_reference(cfg, data, seed, dest)
         if absolute:
             from src.evaluation.pop_reference import validation_check
 
-            if "mmd2" in names:
+            if not paired and "mmd2" in names:
                 from src.evaluation.pop_mmd import prepare_bandwidths
 
                 prepare_bandwidths(data, cfg, dest)
@@ -264,7 +295,7 @@ class ReconstructionEvaluator:
             if line.name not in stats:
                 stats[line.name] = evaluation_stats(line, names if absolute else ERRORS)
             axes = stats[line.name]
-            if absolute:
+            if absolute and not paired:
                 positions, real = self.references(
                     line.x,
                     line.test[label],
@@ -277,12 +308,23 @@ class ReconstructionEvaluator:
                 references[key + "_positions"] = positions
                 for metric, values in real.items():
                     references[key + "_" + metric] = values
-            # Independent of the method. Both models see the same noise at a given seed.
-            rng = np.random.default_rng([ev["seed"], seed, data.case_index, index, 20])
+            extra = {}
+            dim = line.x.shape[1]
+            if "generation_seed" in ev:
+                # Disjoint streams for the prior, detection and positive amounts.
+                stream = [ev["generation_seed"], seed, data.case_index, index]
+                rng = np.random.default_rng([*stream, 0])
+                extra["detection_rng"] = np.random.default_rng([*stream, 1])
+                extra["gamma_rng"] = np.random.default_rng([*stream, 2])
+                dim = model.decoder.model_dim
+            else:
+                rng = np.random.default_rng(
+                    [ev["seed"], seed, data.case_index, index, 20]
+                )
             for start in range(0, ev["repeats"], ev["batch_size"]):
                 section = slice(start, start + ev["batch_size"])
                 x = line.x[ids[0, section]]
-                z = rng.standard_normal(x.shape, dtype=np.float32)
+                z = rng.standard_normal((*x.shape[:2], dim), dtype=np.float32)
                 generated = (
                     model.reconstruct_from_population(
                         torch.from_numpy(x).to(device),
@@ -290,6 +332,7 @@ class ReconstructionEvaluator:
                         ev["ode_steps"],
                         ev["ode_method"],
                         noise=torch.from_numpy(z).to(device),
+                        **extra,
                     )
                     .cpu()
                     .numpy()
@@ -305,19 +348,31 @@ class ReconstructionEvaluator:
                 for offset in range(len(x)):
                     r = start + offset
                     measures = score_row(errors, offset)
+                    if extra:
+                        measures["generation_stream"] = stream
+                        measures["generated_hash"] = hashlib.sha256(
+                            generated[offset].tobytes()
+                        ).hexdigest()
                     rows.append(
                         {
                             "line": line.name,
                             "condition": label,
                             "repeat": r,
                             "sample_key": key,
-                            "draw_hash": hashlib.sha256(ids[:, r].tobytes()).hexdigest(),
+                            "draw_hash": hashlib.sha256(
+                                ids[:, r].tobytes()
+                            ).hexdigest(),
                             "noise_hash": hashlib.sha256(z[offset]).hexdigest(),
                             **measures,
                         }
                     )
-            print(f"{data.case} {line.name} {label}: {ev['repeats']} rounds scored", flush=True)
-        if absolute:
+            print(
+                f"{data.case} {line.name} {label}: {ev['repeats']} rounds scored",
+                flush=True,
+            )
+        if paired:
+            verify_pair(baseline, draws, rows)
+        elif absolute:
             np.savez(dest / "references.npz", **references)
         np.savez_compressed(dest / "draws.npz", **draws)
         atomic_json_save(rows, dest / "scores.json")
@@ -326,7 +381,9 @@ class ReconstructionEvaluator:
         """Summarize complete runs, preserving the separate paired comparison protocol."""
         if self.cfg["evaluation"]["task"] == "comparison":
             if metrics is not None:
-                raise ValueError("Metric selection is only available for reconstruction")
+                raise ValueError(
+                    "Metric selection is only available for reconstruction"
+                )
             return comparison_report(self.cfg, root, dest, manifest=manifest)
         from src.evaluation.reconstruction_report import reconstruction_report
 
@@ -370,13 +427,17 @@ def _paired_rows(cfg, root, manifest):
                             raise ValueError(f"Invalid {field} in {path}")
                 by_draw = {(r["line"], r["condition"], r["repeat"]): r for r in scores}
                 if len(by_draw) != len(scores) or set(by_draw) != expected:
-                    raise ValueError(f"Missing, unexpected or duplicate draws in {path}")
+                    raise ValueError(
+                        f"Missing, unexpected or duplicate draws in {path}"
+                    )
                 jobs[method] = by_draw
             for key in sorted(expected):
                 pop, ref = jobs["pop"][key], jobs[baseline][key]
                 fields = ("sample_key", "draw_hash", "noise_hash")
                 if any(pop[field] != ref[field] for field in fields):
-                    raise ValueError(f"Unpaired samples or noise: {case}, {seed}, {key}")
+                    raise ValueError(
+                        f"Unpaired samples or noise: {case}, {seed}, {key}"
+                    )
                 missing = pop["corr_rmse"] is None
                 if missing != (ref["corr_rmse"] is None):
                     raise ValueError(f"Unpaired correlation scores: {key}")
@@ -418,7 +479,9 @@ def paired_intervals(conditions, lines, ev, baseline):
         low, high = entry["ci"]
         entry["pop"] = float(np.mean([r["pop_" + metric] for r in means]))
         entry["baseline"] = float(np.mean([r["baseline_" + metric] for r in means]))
-        entry["conclusion"] = "pop" if high < 0 else baseline if low > 0 else "inconclusive"
+        entry["conclusion"] = (
+            "pop" if high < 0 else baseline if low > 0 else "inconclusive"
+        )
         results[metric] = entry
     return results, samples
 
@@ -435,13 +498,19 @@ def comparison_report(cfg, root: Path, dest: Path, *, manifest):
     overall = group_average(by_line, keys, FIELDS)
     # Missing all valid pairs throughout a cell line prevents a three-line average.
     for row in overall:
-        if any(r["delta_corr_rmse"] is None and all(r[k] == row[k] for k in keys) for r in by_line):
+        if any(
+            r["delta_corr_rmse"] is None and all(r[k] == row[k] for k in keys)
+            for r in by_line
+        ):
             for prefix in ("pop", "baseline", "delta"):
                 row[prefix + "_corr_rmse"] = None
 
     lines = [entry["name"] for entry in manifest["datasets"]]
     paired, bootstrap = paired_intervals(
-        [r for r in conditions if r["split"] == "B"], lines, cfg["evaluation"], cfg["methods"][1]
+        [r for r in conditions if r["split"] == "B"],
+        lines,
+        cfg["evaluation"],
+        cfg["methods"][1],
     )
     # The same Y is used across methods and seeds. Count each shared round once.
     skip_keys = ("split", "case", "line", "condition", "repeat")

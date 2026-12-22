@@ -45,24 +45,44 @@ def check_schedule(spec):
     if type(spec["checkpoint_every"]) is not int or spec["checkpoint_every"] < 1:
         raise ValueError("checkpoint_every must be a positive integer")
     settings = spec["monitor"]
-    for field in ("cells", "every", "repeats", "ode_steps"):
+    elbo = spec.get("objective") == "elbo"
+    fields = ("cells", "every", "repeats")
+    for field in fields if elbo else (*fields, "ode_steps"):
         minimum = 2 if field == "cells" else 1
         if type(settings[field]) is not int or settings[field] < minimum:
             raise ValueError(f"monitor.{field} must be an integer >= {minimum}")
-    if settings["ode_method"] not in ("heun", "euler"):
+    if elbo:
+        if settings["ode_method"] is not None or settings["ode_steps"] is not None:
+            raise ValueError("CVAE monitoring does not use an ODE solver")
+        seed = settings.get("generation_seed")
+        if type(seed) is not int or seed < 0:
+            raise ValueError("monitor.generation_seed must be a non-negative integer")
+    elif settings["ode_method"] not in ("heun", "euler"):
         raise ValueError("monitor.ode_method must be heun or euler")
 
 
+def _elbo_margin(reference, spec):
+    # Densities may exceed one. A negative validation objective still has to decrease.
+    if math.isinf(reference):
+        return 0.0
+    return abs(reference) * spec["min_relative_improvement"]
+
+
 def stop_reason(history, spec):
-    """Recompute from validation MSE alone, including when resuming or verifying a fit."""
+    """Use the registered validation objective alone, including for resumed runs."""
+    elbo = spec.get("objective") == "elbo"
     reference = float("inf")
     wait = 0
     for epoch, row in enumerate(history, 1):
         val = row["validation"]
-        if row["epoch"] != epoch or not math.isfinite(val) or val < 0:
+        if row["epoch"] != epoch or not math.isfinite(val) or (val < 0 and not elbo):
             raise ValueError("Invalid validation history")
         if epoch * spec["steps_per_epoch"] >= spec["warmup_steps"]:
-            if val < reference * (1 - spec["min_relative_improvement"]):
+            cutoff = (
+                reference - _elbo_margin(reference, spec)
+                if elbo else reference * (1 - spec["min_relative_improvement"])
+            )
+            if val < cutoff:
                 reference, wait = val, 0
             else:
                 wait += 1
@@ -95,9 +115,19 @@ def batches(data, split, count, size, seed, device):
             yield x.to(device, non_blocking=True)
 
 
+def _loss_components(model, x, noise, elbo):
+    if elbo:
+        return model.loss_components(x, noise)
+    loss, orth = model.losses(x, noise)
+    return loss, loss.new_zeros(()), orth
+
+
 def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
     spec = cfg["train"]
     check_schedule(spec)
+    elbo = spec.get("objective") == "elbo"
+    if elbo != (cfg["model"].get("decoder") == "cvae"):
+        raise ValueError("The CVAE decoder requires the ELBO objective")
     check_monitor_pools(data, spec["monitor"])
     if spec["lambda_cons"] != 0:
         raise ValueError("Independent validation requires lambda_cons=0")
@@ -116,7 +146,7 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         factor=spec["lr_factor"],
         patience=spec["lr_patience"] - 1,
         threshold=spec["min_relative_improvement"],
-        threshold_mode="rel",
+        threshold_mode="abs" if elbo else "rel",
         min_lr=spec["lr"] * spec["min_lr_ratio"],
     )
     amp = spec["bf16"] and device.type == "cuda" and torch.cuda.is_bf16_supported()
@@ -150,7 +180,7 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
         start = time.monotonic()
         model.train()
         noise = torch.Generator(device=device).manual_seed(seed + 1000 * (epoch + 1))
-        total = torch.zeros(3, device=device)
+        total = torch.zeros(4, device=device)
         train = batches(data, "train", steps, spec["batch_size"], [seed, 0, epoch, 31], device)
         for i, x in enumerate(train):
             step = epoch * steps + i + 1
@@ -160,25 +190,28 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
             lr = opt.param_groups[0]["lr"]
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                dec, orth = model.losses(x, noise)
-                loss = dec + spec["lambda_orth"] * orth
+                reconstruction, kl, orth = _loss_components(model, x, noise, elbo)
+                loss = reconstruction + kl + spec["lambda_orth"] * orth
             loss.backward()
             grad = torch.nn.utils.clip_grad_norm_(model.parameters(), spec["grad_clip"])
             opt.step()
-            total += torch.stack((dec.detach(), orth.detach(), grad))
+            total += torch.stack((reconstruction.detach(), kl.detach(), orth.detach(), grad))
             if i == 0 and epoch == 0:
                 print(f"First step loss={loss.item():.6f}, grad={grad.item():.4f}", flush=True)
 
-        # Fixed validation batches, times and noise across epochs and methods.
+        # Reset both streams each epoch for a fixed validation batch and noise sequence.
         model.eval()
-        val = torch.zeros((), device=device)
+        validation = torch.zeros(2, device=device)
         val_n = spec["validation_batches"]
         noise = torch.Generator(device=device).manual_seed(seed + 701)
         with torch.inference_mode():
             for x in batches(data, "validation", val_n, spec["batch_size"], [seed, 0, 74], device):
-                val += model.losses(x, noise)[0]
-        train_dec, orth_mean, grad_norm = (total / steps).tolist()
-        val = float(val / val_n)
+                reconstruction, kl, _ = _loss_components(model, x, noise, elbo)
+                validation += torch.stack((reconstruction, kl))
+        train_rec, train_kl, orth_mean, grad_norm = (total / steps).tolist()
+        val_rec, val_kl = (validation / val_n).tolist()
+        train_dec = train_rec + train_kl
+        val = val_rec + val_kl
         if not np.isfinite([train_dec, orth_mean, grad_norm, val]).all():
             raise FloatingPointError(f"Invalid training statistics at epoch {epoch + 1}")
         row = {
@@ -189,8 +222,18 @@ def fit(model, data, cfg, seed, dest: Path, device, fingerprint):
             "grad_norm": grad_norm,
             "lr": lr,
         }
+        if elbo:
+            row.update(
+                train_nll=train_rec,
+                train_kl=train_kl,
+                validation_nll=val_rec,
+                validation_kl=val_kl,
+                train_total=train_dec + spec["lambda_orth"] * orth_mean,
+            )
         history.append(row)
         if (epoch + 1) * steps >= spec["warmup_steps"]:
+            if elbo:
+                scheduler.threshold = _elbo_margin(scheduler.best, spec)
             scheduler.step(val)
         next_step = (epoch + 1) * steps + 1
         row["next_lr"] = (
