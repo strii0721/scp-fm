@@ -1,0 +1,5 @@
+_base_: exp_001.yaml
+preprocess:
+  output_root: /sketch/chenjiahe26/pop_fm_354ecd0
+refine:
+  data_id: 87f98db9798b170697fad643fa7f34456a0a1795f88de5bb44d0ef56bdb023dd
