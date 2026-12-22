@@ -8,6 +8,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from src.nn.flow_decoder import _CrossAttentionFlowBlock
+from src.nn.pop_reduction import population_mean
 
 
 def _positive(raw: torch.Tensor) -> torch.Tensor:
@@ -16,16 +17,19 @@ def _positive(raw: torch.Tensor) -> torch.Tensor:
 
 
 def expression_nll(
-    target: torch.Tensor, logits: torch.Tensor, mean: torch.Tensor, shape: torch.Tensor
+    target: torch.Tensor, logits: torch.Tensor, mean: torch.Tensor, shape: torch.Tensor,
+    *, cell_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Average the exact mixed log likelihood over all cells and genes."""
     detected = target > 0
-    binary = F.binary_cross_entropy_with_logits(logits, detected.float())
+    binary = population_mean(
+        F.binary_cross_entropy_with_logits(logits, detected.float(), reduction="none"), cell_mask
+    )
     # Never evaluate log(0), even on the branch masked out of the backward pass.
     x = torch.where(detected, target.float(), 1.0)
     rate = shape / mean
     gamma = rate * x + torch.lgamma(shape) - shape * rate.log() - (shape - 1) * x.log()
-    return binary + torch.where(detected, gamma, 0.0).mean()
+    return binary + population_mean(torch.where(detected, gamma, 0.0), cell_mask)
 
 
 class ConditionalCellVAE(nn.Module):
@@ -82,7 +86,8 @@ class ConditionalCellVAE(nn.Module):
         )
 
     def loss_components(
-        self, x_target: torch.Tensor, pop_emb: torch.Tensor, generator: torch.Generator
+        self, x_target: torch.Tensor, pop_emb: torch.Tensor, generator: torch.Generator,
+        *, cell_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """One reparameterized sample. Divide both terms by the number of genes."""
         mu, sigma = self.posterior(x_target, pop_emb)
@@ -91,9 +96,9 @@ class ConditionalCellVAE(nn.Module):
         )
         params = self.decode(mu + sigma * eps, pop_emb)
         with torch.autocast(x_target.device.type, enabled=False):
-            nll = expression_nll(x_target, *params)
+            nll = expression_nll(x_target, *params, cell_mask=cell_mask)
             kl = 0.5 * (mu.square() + sigma.square() - 1 - 2 * sigma.log())
-            return nll, kl.sum(dim=-1).mean() / self.gene_dim
+            return nll, population_mean(kl.sum(dim=-1), cell_mask) / self.gene_dim
 
     @torch.no_grad()
     def sample(

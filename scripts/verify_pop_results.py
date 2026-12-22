@@ -56,7 +56,7 @@ def verify_checkpoints(output):
     data_id = read_manifest(output / "data")["data_id"]
     cfg = load_config(output / "data/config.yaml")
     jobs = list(itertools.product(cfg["cases"], cfg["seeds"], cfg["methods"]))
-    if cfg["runtime"]["exp_name"] != output.name or not jobs:
+    if Path(cfg["runtime"]["exp_name"]).name != output.name or not jobs:
         raise ValueError(f"Unexpected experiment in {output}")
     for job in jobs:
         path = output / "runs" / job_id(job)
@@ -74,6 +74,17 @@ def verify_checkpoints(output):
 def verify(experiment, *, write_job_table=False, checkpoints_only=False):
     cfg = load_config(f"configs/experiments/{experiment}.yaml")
     output = Path(cfg["runtime"]["output_root"]) / experiment
+    if "supervision" in cfg:
+        from src.cli.supervision import arm_configs, report
+
+        if not checkpoints_only:
+            report(cfg, verify=True)
+        for arm in arm_configs(cfg):
+            if checkpoints_only:
+                verify_checkpoints(output / arm)
+            elif write_job_table:
+                job_table(output / arm, Path(cfg["runtime"]["log_root"]) / experiment / arm)
+        return
     if checkpoints_only:
         return verify_checkpoints(output)
     with tempfile.TemporaryDirectory() as directory:
@@ -96,7 +107,7 @@ def verify(experiment, *, write_job_table=False, checkpoints_only=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=["exp_001", "exp_002", "exp_003", "exp_004", "exp_013"])
+    parser.add_argument("experiment", choices=["exp_001", "exp_002", "exp_003", "exp_004", "exp_013", "exp_016"])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--checkpoints-only", action="store_true", help="audit stored fits at their recorded revisions"

@@ -67,11 +67,18 @@ class PopAutoencoder(nn.Module):
             return self.encoder(x, return_weights=True)
         return self.encoder(x)
 
-    def loss_components(self, cells: torch.Tensor, generator: torch.Generator):
+    def loss_components(
+        self, cells: torch.Tensor, generator: torch.Generator, *,
+        target: torch.Tensor | None = None, cell_mask: torch.Tensor | None = None,
+    ):
         """CVAE contributions normalized per gene, plus the population penalty."""
         if not self.is_cvae:
             raise ValueError("The cell posterior is only defined for the CVAE")
-        nll, kl = self.decoder.loss_components(cells, self.encoder(cells), generator)
+        population = self.encoder(cells) if cell_mask is None else self.encoder(cells, cell_mask=cell_mask)
+        # Only the cell posterior and its reconstruction target see the supervision sample.
+        nll, kl = self.decoder.loss_components(
+            cells if target is None else target, population, generator, cell_mask=cell_mask
+        )
         return nll, kl, self.encoder.orthogonality_loss()
 
     def losses(

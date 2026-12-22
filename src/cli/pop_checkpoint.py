@@ -53,6 +53,8 @@ def training_key(cfg, job, data_id, *, archived_revision=None):
     )
     if cfg["model"].get("decoder") == "cvae":
         files += ("nn/pop_cvae.py",)
+    if "supervision" in cfg["train"]:
+        files += ("data/paired_samples.py", "nn/pop_reduction.py")
     code = (
         code_id(*files) if archived_revision is None else _recorded_code(archived_revision, files)
     )
