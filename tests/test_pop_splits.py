@@ -5,7 +5,14 @@ from collections import Counter
 import numpy as np
 
 from src.preprocess.pop_fm_preprocess import train_statistics
-from src.preprocess.pop_splits import assign_folds, audit, partition, sizes, stratify
+from src.preprocess.pop_splits import (
+    UNUSED,
+    assign_folds,
+    audit,
+    partition,
+    sizes,
+    stratify,
+)
 from src.preprocess.transforms import cp10k_log1p
 
 SPEC = {
@@ -42,7 +49,10 @@ def test_five_fold_control_and_small_condition():
         reports = audit(labels, splits, mapping, SPEC, 128)
         assert splits.shape == (5, len(labels))
         assert np.all(splits[:, labels == "ctrl"] == splits[0, labels == "ctrl"])
-        assert sum(len(row["candidates"]) - 1 for row in reports) == 6
+        assert all("ctrl" not in row["candidates"] for row in reports)
+        assert sum(len(row["candidates"]) for row in reports) == 6
+        counts = np.bincount(splits[0, labels == "ctrl"], minlength=UNUSED + 1)
+        np.testing.assert_array_equal(counts, [480, 160, 0, 0, 960])
         np.testing.assert_array_equal(splits, partition(labels, batches, mapping, SPEC, i))
         for t in names[1:]:
             group = splits[:, labels == t]

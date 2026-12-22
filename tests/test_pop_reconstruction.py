@@ -148,7 +148,7 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
     data = SimpleNamespace(cells=4, case="B1", case_index=1)
     ids = np.array([[[0, 1, 2, 3]] * 2, [[4, 5, 6, 7], [8, 9, 10, 11]]])
     monkeypatch.setattr(
-        reconstruction, "sampling_plan", lambda *_: [(line, "target", "sample", ids)]
+        reconstruction, "sampling_plan", lambda *_: [(0, line, "target", "sample", ids)]
     )
     cfg = {
         "preprocess": {"control_label": "ctrl"},

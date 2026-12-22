@@ -6,9 +6,23 @@ import pytest
 from scripts.compare_pop_series import (
     center_usage,
     decomposition,
+    indexed,
     reference_check,
     score_check,
 )
+
+
+@pytest.mark.parametrize("archived", [True, False])
+def test_indexed_knockdowns_only(tmp_path, archived):
+    directory = tmp_path / "summary"
+    directory.mkdir()
+    header = "case,seed,line,condition,repeat"
+    row = "B1,17,a,gene,0"
+    if archived:
+        header += ",control"
+        row += ",False\nB1,17,a,non-targeting,0,True"
+    (directory / "draws.csv").write_text(f"{header}\n{row}\n")
+    assert list(indexed(tmp_path)) == [("B1", "17", "a", "gene", "0")]
 
 
 def test_decomposition():

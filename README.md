@@ -44,7 +44,9 @@ Each task only reads its own output directory and the shared private cache.
 Both sets of four tasks use five held-out target folds B1–B5 and seeds 17, 43, 89.
 Each series requires 45 distinct fits. A target has one fold across all
 cell lines. Each training perturbation has at least 128 cells. Validation
-and test perturbations need 512. Non-targeting controls use one fixed split.
+and test perturbations need 512. Across all five folds, the same 30% of
+non-targeting controls enter pretraining and 10% enter validation. The
+remaining 60% are unused. All four tests use held-out knockdowns only.
 The test pools have independent random streams. All tasks share the first
 20 pairs of 128 cells per knockdown. No task trains SC-FM.
 
@@ -144,8 +146,8 @@ Use disjoint samples from each training condition, each with the smaller of
 128 cells or half the available cells rounded down. Mask the padding for both
 input pooling and supervision. All folds fit the per-gene priors, the union
 ranking of high-variance genes and within-condition principal directions on
-training rows only. The checkpoint includes these tensors. Controls are
-reported separately from the held-out knockdowns.
+training rows only. The checkpoint includes these tensors. Validation logs report
+control distances separately from the knockdown distances.
 
 All three encoders include gene means. Pop-FM also records selected gene
 zero rates, raw second moments and statistics of fixed projections under
@@ -199,8 +201,7 @@ pools, check model selection and require a full set of scores.
   bound favors the baseline. See `skipped_corr.csv` for rounds with no
   eligible reference gene pairs.
 * Interval estimates resample whole target genes 2,000 times, preserving
-  equal weighting of the three cell lines. Control reconstructions are
-  reported separately.
+  equal weighting of the three cell lines.
 
 From the development machine, use `bash scripts/fetch_results.sh NAME-host exp_001 --verify`
 for each registered ID. Copy both `outputs/<experiment>/` and `logs/<experiment>/`.
@@ -228,15 +229,17 @@ checkpoint. Center numbers need not correspond between seeds or folds.
 
 The EXP_006 reference_checks.csv file checks every reference draw against
 EXP_002 and reports the maximum absolute difference in the two distances.
-EXP_008 repeated_scores.csv compares the same Pop-FM scores with EXP_007
-including controls, to distinguish GPU numerical variation from different
-input cells or noise. Neither check modifies a score.
+EXP_008 repeated_scores.csv compares the 4,260 paired knockdown scores
+with EXP_007 to distinguish GPU numerical variation from different input
+cells or noise. Neither check modifies a score.
 
 The comparison uses the difference of squared full and centered SW2 for
 each matching draw. Only then are quantities averaged by condition and
 cell line. The version comparisons have no role in checkpoint selection
-or formal decisions. Archived original results use the training fingerprint
-of their recorded Git revision when checked from a newer checkout.
+or formal decisions. For archived runs, verify each original report
+at its recorded Git revision. The updated split and scoring fingerprints
+prevent reusing old test outputs as new runs. The comparison script
+excludes the extra control rows when reading archived results.
 
 The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently

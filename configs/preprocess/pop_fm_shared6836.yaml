@@ -9,6 +9,8 @@ preprocess:
   train_min_cells: 128
   target_min_cells: 512
   split_seed: 6427
+  # NTC only: pretraining, validation, unused, unused. Keep the original
+  # four strata so rounding and batch sampling reproduce the registered IDs.
   split_ratios: [0.30, 0.10, 0.30, 0.30]
   folds: 5
   cp10k_target_sum: 10000.0

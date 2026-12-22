@@ -87,7 +87,7 @@ def evaluate(model, data, cfg, seed, dest, device):
 
         validation_check(data, cfg, device, dest)
         refspec = ev["reference"]
-    for index, (line, label, key, ids) in enumerate(sampling_plan(data, cfg)):
+    for index, line, label, key, ids in sampling_plan(data, cfg):
         if ids.shape != (2, ev["repeats"], data.cells) or key in draws:
             raise ValueError(f"Invalid draw plan: {key}")
         draws[key] = ids
@@ -95,7 +95,7 @@ def evaluate(model, data, cfg, seed, dest, device):
             with np.load(line.stats_path) as file:
                 stats[line.name] = dict(file)
         axes = stats[line.name]
-        if absolute and label != line.control:
+        if absolute:
             pools = line.test[label]
             pos = reference_positions(
                 pools, ids, refspec["repeats"], [ev["seed"], seed, data.case_index, index, 83]
@@ -142,7 +142,6 @@ def evaluate(model, data, cfg, seed, dest, device):
                     {
                         "line": line.name,
                         "condition": label,
-                        "control": label == line.control,
                         "repeat": r,
                         "sample_key": key,
                         "draw_hash": hashlib.sha256(ids[:, r].tobytes()).hexdigest(),
@@ -169,6 +168,7 @@ def _paired_rows(cfg, root, manifest):
             (entry["name"], label, r)
             for entry in manifest["datasets"]
             for label in entry["reports"][case]["candidates"]
+            if label != cfg["preprocess"]["control_label"]
             for r in range(cfg["evaluation"]["repeats"])
         }
         common = {}
@@ -178,6 +178,8 @@ def _paired_rows(cfg, root, manifest):
                 path = root / job_id((case, seed, method)) / "scores.json"
                 scores = json.loads(path.read_text(encoding="utf-8"))
                 for record in scores:
+                    if record.get("control", False):
+                        raise ValueError(f"Unexpected control in {path}")
                     for field in ERRORS:
                         value = record[field]
                         if field == "corr_rmse" and value is None:
@@ -190,15 +192,13 @@ def _paired_rows(cfg, root, manifest):
                 jobs[method] = by_draw
             for key in sorted(expected):
                 pop, ref = jobs["pop"][key], jobs[baseline][key]
-                fields = ("control", "sample_key", "draw_hash", "noise_hash")
-                if any(pop[field] != ref[field] for field in fields) or (
-                    pop["control"] != (key[1] == cfg["preprocess"]["control_label"])
-                ):
+                fields = ("sample_key", "draw_hash", "noise_hash")
+                if any(pop[field] != ref[field] for field in fields):
                     raise ValueError(f"Unpaired samples or noise: {case}, {seed}, {key}")
                 missing = pop["corr_rmse"] is None
                 if missing != (ref["corr_rmse"] is None):
                     raise ValueError(f"Unpaired correlation scores: {key}")
-                identity = (pop["draw_hash"], pop["control"], missing)
+                identity = (pop["draw_hash"], missing)
                 if common.setdefault(key, identity) != identity:
                     raise ValueError(f"Inconsistent draws across seeds: {case}, {key}")
                 row = {"split": case[0], "case": case, "seed": seed}
@@ -246,7 +246,7 @@ def comparison_report(cfg, root: Path, dest: Path, *, manifest):
     from src.cli.eval_pop_fm import write_csv
 
     rows = list(_paired_rows(cfg, root, manifest))
-    keys = ["split", "control"]
+    keys = ["split"]
     by_seed = group_average(rows, keys + ["line", "condition", "case", "seed"], FIELDS)
     conditions = group_average(by_seed, keys + ["line", "condition"], FIELDS)
     by_line = group_average(conditions, keys + ["line"], FIELDS)
@@ -257,15 +257,12 @@ def comparison_report(cfg, root: Path, dest: Path, *, manifest):
             for prefix in ("pop", "baseline", "delta"):
                 row[prefix + "_corr_rmse"] = None
 
-    def primary(row):
-        return row["split"] == "B" and not row["control"]
-
     lines = [entry["name"] for entry in manifest["datasets"]]
     paired, bootstrap = paired_intervals(
-        [r for r in conditions if primary(r)], lines, cfg["evaluation"], cfg["methods"][1]
+        [r for r in conditions if r["split"] == "B"], lines, cfg["evaluation"], cfg["methods"][1]
     )
     # The same Y is used across methods and seeds. Count each shared round once.
-    skip_keys = ("split", "case", "line", "condition", "control", "repeat")
+    skip_keys = ("split", "case", "line", "condition", "repeat")
     skipped = [
         {k: r[k] for k in skip_keys}
         for r in rows
@@ -309,7 +306,6 @@ def comparison_report(cfg, root: Path, dest: Path, *, manifest):
             "paired": paired,
             "records": len(rows),
             "skipped_corr_rounds": len(skipped),
-            "skipped_corr_rounds_B_perturbed": sum(primary(r) for r in skipped),
         },
         dest / "summary.json",
     )

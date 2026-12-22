@@ -22,9 +22,10 @@ def rows(folder, filename):
         return list(csv.DictReader(stream))
 
 
-def indexed(folder, *, controls=False):
+def indexed(folder):
+    """Use only knockdowns, including when reading pre-change reports."""
     entries = [
-        r for r in rows(folder, "draws.csv") if controls or r["control"] == "False"
+        r for r in rows(folder, "draws.csv") if r.get("control", "False") == "False"
     ]
     result = {tuple(row[k] for k in KEY): row for row in entries}
     if not entries or len(result) != len(entries):
@@ -156,7 +157,7 @@ def score_check(left, right):
     if left.keys() != right.keys() or not left:
         raise ValueError("Different paired scores")
     for key, a in left.items():
-        if any(a[k] != right[key][k] for k in ("draw_hash", "noise_hash", "control")):
+        if any(a[k] != right[key][k] for k in ("draw_hash", "noise_hash")):
             raise ValueError(f"Different repeated samples for {key}")
     for metric in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):
         field = "pop_" + metric
@@ -242,7 +243,7 @@ def compare(root):
             save(b / "analysis", "sw2_components.csv", detail)
         else:
             if i == 4:
-                inputs = [indexed(folder(k), controls=True) for k in (7, 8)]
+                inputs = [indexed(folder(k)) for k in (7, 8)]
                 save(b / "analysis", "repeated_scores.csv", list(score_check(*inputs)))
             left, right = (rows(p, "intervals.csv") for p in (a, b))
             for x, y in zip(left, right, strict=True):

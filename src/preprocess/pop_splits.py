@@ -73,7 +73,7 @@ def assign_folds(counts, spec):
 
 
 def partition(symbols, batches, fold_map, spec, line):
-    """One row per held-out target fold. Only control cells are split across roles."""
+    """Hold out targets by fold. Controls can enter training and validation only."""
     rng = np.random.default_rng([spec["split_seed"], line])
     k = spec["folds"]
     splits = np.full((k, len(symbols)), UNUSED, dtype=np.uint8)
@@ -82,7 +82,9 @@ def partition(symbols, batches, fold_map, spec, line):
     for label, pos, count in zip(labels, start, sizes_all):
         idx = order[pos : pos + count]
         if label == spec["control_label"]:
-            splits[:, idx] = stratify(batches[idx], sizes(count, spec["split_ratios"]), rng)
+            # Preserve the registered IDs and RNG state for subsequent knockdowns.
+            blocks = stratify(batches[idx], sizes(count, spec["split_ratios"]), rng)
+            splits[:, idx] = np.where(blocks <= VAL, blocks, UNUSED)
             continue
         if count < spec["train_min_cells"]:
             continue
@@ -121,7 +123,8 @@ def audit(symbols, splits, fold_map, spec, cells):
             if label == spec["control_label"]:
                 if not np.array_equal(group, splits[0, idx]):
                     raise ValueError("Control cell IDs differ between folds")
-                expected[:4] = sizes(n, spec["split_ratios"])
+                expected[:2] = sizes(n, spec["split_ratios"])[:2]
+                expected[UNUSED] = n - expected[:2].sum()
             else:
                 fold = fold_map[label]
                 if fold == i and n >= spec["target_min_cells"]:

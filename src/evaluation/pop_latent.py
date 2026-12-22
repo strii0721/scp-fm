@@ -37,7 +37,9 @@ def evaluate(encoder, data, cfg, dest, device):
     """Keep each full distance matrix so all tie scores can be recomputed."""
     encoder.eval()
     ev = cfg["evaluation"]
-    plans = {(line.name, label): (key, ids) for line, label, key, ids in sampling_plan(data, cfg)}
+    plans = {
+        (line.name, label): (key, ids) for _, line, label, key, ids in sampling_plan(data, cfg)
+    }
     rows = []
     for line in data.lines:
         labels = sorted(set(line.test) - {line.control})

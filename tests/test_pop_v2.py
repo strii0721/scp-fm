@@ -157,6 +157,7 @@ def test_all_v2_tasks_end_to_end(tmp_path):
                 f = json.loads((dest / "fit.json").read_text())
                 assert f["weights_sha256"] == hashes.setdefault(job, f["weights_sha256"])
                 m = f["best_monitor"]
+                assert "control" in m
                 assert f["best"]["validation"] == max(
                     m["generated_holdout_sw2"], m["generated_input_sw2"]
                 )
@@ -169,7 +170,10 @@ def test_all_v2_tasks_end_to_end(tmp_path):
                 out = reloaded.reconstruct_from_population(torch.rand(1, 4, 7), 3, num_steps=2)
                 assert out.shape == (1, 3, 7) and torch.isfinite(out).all()
         summarize(cfg, root)
-        assert (root.parent / "summary/summary.json").is_file()
+        report = json.loads((root.parent / "summary/summary.json").read_text())
+        assert "controls" not in report
+        assert "non-targeting" not in (root.parent / "summary/draws.csv").read_text()
+        assert report["records"] == (36 if i == 1 else 12)
     assert len(hashes) == 9
 
 
