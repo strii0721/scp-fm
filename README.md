@@ -31,10 +31,18 @@ requires a GPU with compute capability 7.5 or later.
 ## Shared Pop-FM dataset
 
 Run `bash scripts/preprocess_pop_fm.sh` on a compute node after `uv sync --locked`.
-The defaults live in `configs/preprocess/pop_fm_dataset.yaml`. Use `--cache PATH`
-for a different local matrix cache, `--output PATH` for another dataset directory
-and `--verify` for an offline check of an existing dataset. This command performs
-no model fitting. A completed dataset is published by renaming its staging directory.
+The defaults live in `configs/preprocess/pop_fm_dataset.yaml`. Each node stores
+the dataset under `/sketch/chenjiahe26/pop_fm_dataset/` and the expression
+matrices under `/sketch/chenjiahe26/pop_fm_354ecd0/`. Keep both outside the
+project and sync only experiment results and logs back to the project.
+
+The scratch disks are local to each node. When adding a node, copy the entire
+dataset directory from a verified node to the same path, including `sampling/`.
+Use `bash scripts/preprocess_pop_fm.sh --verify` to check the split, test
+draws and dataset ID. Run the command without `--verify` to also check
+the matrix cache. Use `--cache PATH` for a different matrix cache and
+`--output PATH` for a different dataset directory. This command performs
+no model training.
 
 One fixed split is shared by all models and seeds. A knockdown with at least
 512 cells in a given line contributes all its cells to the test set. Exclude
@@ -45,7 +53,7 @@ at least 128 cells. Shuffle the sorted training targets with Python seed
 fitting and 10% validation control cells retain their IDs. No controls enter
 the test set. Only fitting cells enter PCA, variance ranking and MMD calibration.
 
-Under `outputs/pop_fm/` the shared files are:
+Each dataset directory contains the following files.
 
 * `data/manifest.json` records settings, fit statistics and checksums.
 * `data/targets.json` lists training targets by internal role and the test targets.
