@@ -21,4 +21,4 @@ evaluation:
   genes: 200
   mmd_scales: [0.5, 1.0, 2.0]
 runtime:
-  output_root: /sketch/chenjiahe26/pop_fm_dataset
+  output_root: /sketch/chenjiahe26/pop-fm-dataset-exp-002

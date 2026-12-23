@@ -32,7 +32,7 @@ requires a GPU with compute capability 7.5 or later.
 
 Run `bash scripts/preprocess_pop_fm.sh` on a compute node after `uv sync --locked`.
 The defaults live in `configs/preprocess/pop_fm_dataset.yaml`. Each node stores
-the dataset under `/sketch/chenjiahe26/pop_fm_dataset/` and the expression
+the dataset under `/sketch/chenjiahe26/pop-fm-dataset-exp-002/` and the expression
 matrices under `/sketch/chenjiahe26/pop_fm_354ecd0/`. Keep both outside the
 project and sync only experiment results and logs back to the project.
 
