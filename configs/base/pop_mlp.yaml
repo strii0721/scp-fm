@@ -1,0 +1,5 @@
+variant:
+  mlp:
+    width: 512
+    hidden: 1024
+    blocks: 2

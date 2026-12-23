@@ -34,9 +34,24 @@ def update_schedule(state, epoch, value, spec):
     return None
 
 
-def fit(model, data, cfg, seed, dest, device, fingerprint):
+def _loss(model, x, generator, counts):
+    return model.losses(x, generator, counts=counts)
+
+
+def fit(
+    model,
+    data,
+    cfg,
+    seed,
+    dest,
+    device,
+    fingerprint,
+    *,
+    loss_fn=_loss,
+    monitor=diagnostics,
+):
     spec = cfg["train"]
-    check_schedule(spec)
+    check_schedule(spec, check_monitor=monitor is not None)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(
         params,
@@ -87,7 +102,7 @@ def fit(model, data, cfg, seed, dest, device, fingerprint):
             opt.param_groups[0]["lr"] = lr
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                dec, orth = model.losses(x, generator, counts=counts)
+                dec, orth = loss_fn(model, x, generator, counts)
                 loss = dec + spec["lambda_orth"] * orth
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(params, spec["grad_clip"])
@@ -101,9 +116,7 @@ def fit(model, data, cfg, seed, dest, device, fingerprint):
         gen = torch.Generator(device=device).manual_seed(spec["validation_noise_seed"])
         with torch.inference_mode():
             val = float(
-                torch.stack(
-                    [model.losses(x, gen, counts=counts)[0] for x, counts in fixed]
-                )
+                torch.stack([loss_fn(model, x, gen, counts)[0] for x, counts in fixed])
                 .double()
                 .mean()
             )
@@ -127,8 +140,8 @@ def fit(model, data, cfg, seed, dest, device, fingerprint):
             "wait": state["wait"],
             "stop_reason": stop,
         }
-        if epoch % spec["monitor"]["every"] == 0 or stop:
-            row["monitor"] = diagnostics(model, data, cfg, device)
+        if monitor is not None and (epoch % spec["monitor"]["every"] == 0 or stop):
+            row["monitor"] = monitor(model, data, cfg, device)
         row["seconds"] = time.monotonic() - start
         history.append(row)
         atomic_json_save(history, dest / "history.json")
@@ -161,8 +174,9 @@ def fit(model, data, cfg, seed, dest, device, fingerprint):
         "epochs": len(history),
         "reason": history[-1]["stop_reason"],
         "bf16": amp,
-        "monitor": diagnostics(model, data, cfg, device),
     }
+    if monitor is not None:
+        report["monitor"] = monitor(model, data, cfg, device)
     atomic_torch_save(best, dest / "best.pt")
     atomic_json_save(report, dest / "fit.json")
     latest.unlink(missing_ok=True)

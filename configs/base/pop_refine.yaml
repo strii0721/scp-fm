@@ -1,31 +1,11 @@
 _base_:
   - ../preprocess/pop_fm_shared.yaml
   - pop_fm_model.yaml
+  - pop_refine_training.yaml
 
 model:
   dec_param_mode: v_skip
-  normalize_keys: false
-variant:
-  counts: false
 train:
-  batch_size: 8
-  epochs: 200
-  min_epochs: 30
-  early_stop_patience: 20
-  min_relative_improvement: 0.001
-  steps_per_epoch: 250
-  validation_batches: 12
-  lr: 0.0003
-  warmup_steps: 625
-  lr_patience: 5
-  lr_factor: 0.5
-  min_lr_ratio: 0.05
-  weight_decay: 0.0001
-  grad_clip: 1.0
-  lambda_orth: 0.1
-  lambda_cons: 0
-  bf16: true
-  checkpoint_every: 10
   monitor:
     every: 5
     cells: 32
@@ -33,13 +13,12 @@ train:
     seed: 12122
     ode_method: heun
     ode_steps: 30
-  validation_seed: 12123
-  validation_noise_seed: 12124
   monitor_batch: 32
 generation:
   steps: 30
   method: heun
   batch_size: 10
+
 runtime:
   dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-002
   output_root: outputs
