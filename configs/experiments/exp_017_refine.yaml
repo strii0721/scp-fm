@@ -1,0 +1,10 @@
+_base_: ../base/pop_refine.yaml
+runtime:
+  exp_name: exp_017_refine
+variant:
+  groups: [pop, mean]
+  counts: true
+  count_cache: counts
+  counts_id: 589f1df6df619600e87c77cfb9b049f8df06a918b8f50b4ad2fd80c1f696c94f
+  monitor_seed: 17017
+  test_seed: 17018
