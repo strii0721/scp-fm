@@ -77,6 +77,14 @@ def test_prepare_train_test(tmp_path):
     )
     for label, draws in part.draws.items():
         assert draws.shape == (2, 6, 4) and np.isin(draws, part.test[label]).all()
+    stamp = tmp_path / "cache/toy.json"
+    stamp.unlink()
+    assert prepare(cfg) == manifest
+    assert not stamp.exists()
+    with (tmp_path / "cache/toy.npy").open("ab") as f:
+        f.write(b"corrupt")
+    with pytest.raises(ValueError, match="Unverified replica"):
+        prepare(cfg)
     (tmp_path / "raw.h5").unlink()
     (tmp_path / "cache/toy.npy").unlink()
     assert prepare(cfg, verify_only=True) == manifest

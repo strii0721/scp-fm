@@ -66,6 +66,24 @@ def condition_table(line, groups, spec):
     return rows
 
 
+def matrix(line, genes, spec, record=None):
+    """Allow checksum-verified replicas without overwriting an unlabelled matrix."""
+    cache = Path(spec["output_root"])
+    path = cache / (line["name"] + ".npy")
+    if path.exists() and not path.with_suffix(".json").exists():
+        if record is None:
+            raise ValueError(f"Missing cache stamp for {path}. Choose another --cache")
+        source = line["raw"].stat()
+        identity = record["identity"]
+        if (source.st_size, source.st_mtime_ns) != (
+            identity["size"],
+            identity["mtime"],
+        ) or checksum(path) != record["sha256"]:
+            raise ValueError(f"Unverified replica: {path}")
+        return np.load(path, mmap_mode="r"), record
+    return aligned_matrix(line, genes, spec, cache)
+
+
 def build_line(root, cfg, line, li, genes, groups):
     spec, ev = cfg["preprocess"], cfg["evaluation"]
     labels, name = line["labels"], line["name"]
@@ -91,7 +109,7 @@ def build_line(root, cfg, line, li, genes, groups):
         draws, conditions=sorted(testing), pairs=make_draws(testing, cfg, li)
     )
 
-    x, meta = aligned_matrix(line, genes, spec, Path(spec["output_root"]))
+    x, meta = matrix(line, genes, spec)
     # Internal validation rows must not influence feature selection or kernel parameters.
     explained = train_statistics(x, fit_ids, spec, ev, spec["split_seed"] + li, stats)
     widths = fit_bandwidths(
@@ -243,7 +261,7 @@ def prepare(cfg, *, verify_only=False):
                         for k in ("labels", "barcodes", "batches")
                     ):
                         raise ValueError("Raw cell metadata changed")
-                _, meta = aligned_matrix(line, genes, spec, Path(spec["output_root"]))
+                _, meta = matrix(line, genes, spec, record)
                 if meta["sha256"] != record["sha256"]:
                     raise ValueError("Expression matrix changed")
             return manifest
