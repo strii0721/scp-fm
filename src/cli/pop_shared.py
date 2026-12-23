@@ -56,11 +56,34 @@ def prepare_draws(root, dataset, spec):
             return publish(path, folder, {**spec, "conditions": conditions})
 
 
+def references(root, dataset, draws, cfg, device, *, verify):
+    from src.cli.pop_limits import audit, reference_settings, write_limits
+
+    folder = root / "shared" / "references"
+    spec = reference_settings(cfg, draws)
+    with exclusive(folder.parent / ".references.lock"):
+        if not verify and not folder.exists():
+            with tempfile.TemporaryDirectory(
+                dir=folder.parent, prefix=".references-"
+            ) as tmp:
+                path = Path(tmp)
+                write_limits(path, root, dataset, draws, cfg, device)
+                audit(path, root, dataset, draws, spec)
+                return publish(path, folder, spec)
+        record = validate(folder, spec)
+        audit(folder, root, dataset, draws, spec)
+        return record
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/preprocess/pop_fm_shared.yaml")
-    parser.add_argument("stage", choices=["draws"])
+    parser.add_argument("stage", choices=["draws", "references", "verify"])
+    parser.add_argument(
+        "--device", default="cuda:0", help="PyTorch device for batched statistics"
+    )
+    parser.add_argument("--workers", type=int, help="Number of CPU assignment workers")
     args = parser.parse_args()
     cfg = load_config(args.config)
     root = Path(cfg["runtime"]["output_root"])
@@ -68,8 +91,17 @@ def main():
     if any(dataset.get(k) != v for k, v in settings(cfg).items()):
         raise ValueError("Incompatible Pop-FM dataset configuration")
     spec = draw_settings(cfg, dataset["data_id"])
-    draws = prepare_draws(root, dataset, spec)
-    print(f"Draws {draws['data_id']}")
+    if args.stage == "draws":
+        draws = prepare_draws(root, dataset, spec)
+        print(f"Draws {draws['data_id']}")
+        return
+    if args.workers is not None:
+        cfg["shared"]["workers"] = args.workers
+    verify = args.stage == "verify"
+    draws = validate(root / "shared" / "draws", spec, skip_noise=not verify)
+    print(f"Draws {draws['data_id']}", flush=True)
+    bounds = references(root, dataset, draws, cfg, args.device, verify=verify)
+    print(f"References {bounds['data_id']}")
 
 
 if __name__ == "__main__":

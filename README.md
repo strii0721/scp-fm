@@ -75,6 +75,39 @@ entry in `manifest["datasets"]` to load row IDs and test draws. Historical exper
 their own validation split, checkpoints and evaluation protocol. Do not use
 the shared test samples for model selection or early stopping.
 
+### Fixed reconstruction draws and references
+
+Use `configs/preprocess/pop_fm_shared.yaml` after preparing the shared split.
+Run the first command on each node or copy the published files. Run the
+second once and copy its entire `shared/references/` directory to the other
+nodes. Verify the checksums and recompute the aggregate on each node.
+
+```bash
+bash scripts/prepare_pop_fm_shared.sh draws
+CUDA_VISIBLE_DEVICES=0 bash scripts/prepare_pop_fm_shared.sh references
+bash scripts/prepare_pop_fm_shared.sh verify
+```
+
+The output is inside the dataset directory. The draw manifest records the
+input dataset ID, sorted conditions, seed order, random streams and checksums.
+Use `SharedDraws.load(root / "shared" / "draws", manifest, line)` with the
+**draw** manifest. Its `batch(condition, round_index, seed)` returns raw
+row IDs, positions and standard normal noise. Rounds are zero based.
+
+* `shared/draws/<line>/input_ids.npy` fixes the first 20 X samples.
+  `positions.npy` stores 1,000 ordered draws per input and training seed.
+  Use `matrix[ids[positions[b]]]` to recover the b-th resample, including
+  duplicate cells. `noise.npy` stores one float32 matrix per input and seed
+  for EXP_002, EXP_009 and EXP_012 only.
+* `shared/references/<line>/scores.npy` holds errors against X, in condition,
+  round, training seed, replicate and metric order. `valid_genes.npy` flags
+  which training-selected genes vary in each X. All unordered pairs among
+  those genes enter the correlation error.
+* `shared/references/replicates.csv` averages rounds, then seeds, conditions
+  within each line, and finally lines with equal weight. `tau.csv` stores
+  the 950th smallest value in each column. All six registered reconstruction
+  experiments use the same reference file.
+
 ## Historical Pop-FM experiments
 
 Every task can run from an empty workspace. It prepares its data, trains any
