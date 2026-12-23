@@ -1,0 +1,29 @@
+_base_: ../base/pop_refine.yaml
+
+runtime:
+  exp_name: exp_018_refine
+
+variant:
+  groups: [pop, independent]
+  counts: true
+  count_cache: counts
+  counts_id: 589f1df6df619600e87c77cfb9b049f8df06a918b8f50b4ad2fd80c1f696c94f
+  monitor_seed: 18017
+  test_seed: 18018
+  copula:
+    rank: 32
+    hidden_dim: 512
+    # Keep the same target fits and loss settings as the original PopPert experiment.
+    pit_seed: 0
+    min_samples: 10
+    fit_epsilon: 1.0e-6
+    min_theta: 1.0e-3
+    max_theta: 1.0e+6
+    poisson_threshold: 10000
+    n_samples: 256
+    sample_max: 1000000
+    probability_floor: 1.0e-6
+    sampling_epsilon: 1.0e-8
+    dependence_weight: 0.2
+    min_parameter: 1.0e-4
+    max_parameter: 1.0e+6
