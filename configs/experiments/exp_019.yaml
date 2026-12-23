@@ -31,4 +31,5 @@ preprocess:
   split_seed: 6427
 evaluation:
   seed: 12121
+  rounds: 10
   threads: 4

@@ -1,5 +1,4 @@
 import csv
-import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -47,10 +46,12 @@ def test_registered_plan(cfg, toy):
     assert {"control", "A+control"} <= set(pop.fit)
     assert not (set(pop.valid) & set(pop.fit))
     assert set(pop.valid + pop.fit) == set(toy.train)
-    np.testing.assert_array_equal(pop.inputs["A+C"], toy.test["A+C"])
-    assert len(set(pop.inputs["A+D"])) == 128
-    for name, rows in NormanPopulations(toy, cfg, 1).inputs.items():
-        np.testing.assert_array_equal(rows, pop.inputs[name])
+    assert len(pop.inputs) == 10
+    for r, draw in enumerate(NormanPopulations(toy, cfg, 1).inputs):
+        np.testing.assert_array_equal(draw["A+C"], toy.test["A+C"])
+        assert len(set(draw["A+D"])) == 128
+        for name, rows in draw.items():
+            np.testing.assert_array_equal(rows, pop.inputs[r][name])
     for role, labels in (("fit", pop.fit), ("valid", pop.valid)):
         allowed = np.concatenate([toy.train[k] for k in labels])
         plan = pop.plan(role, 3, 8, 12123)
@@ -63,7 +64,7 @@ def test_registered_plan(cfg, toy):
 
 def test_minimum_population_size_only_applies_to_mmd(cfg, toy):
     toy.test["A+C"] = toy.test["A+C"][:1]
-    assert len(NormanPopulations(toy, cfg, 1).inputs["A+C"]) == 1
+    assert len(NormanPopulations(toy, cfg, 1).inputs[0]["A+C"]) == 1
     toy.train["A+B1"] = toy.train["A+B1"][:1]
     with pytest.raises(ValueError, match=r"MMD requires at least two cells for A\+B1"):
         NormanPopulations(toy, cfg, 1)
@@ -122,17 +123,20 @@ def test_joint_mmd_updates_encoder_and_decoder(model, cfg, toy):
 
 def test_variable_input_and_fixed_output(cfg, toy, model, monkeypatch, tmp_path):
     pop = NormanPopulations(toy, cfg, 3)
-    pred = task.reconstruct(model, pop, cfg, 17, torch.device("cpu"))
+    pred = task.reconstruct(model, pop, cfg, 17, torch.device("cpu"), 0)
     assert pred.shape == (2, 128, 6)
     assert np.isfinite(pred).all() and (pred >= 0).all()
-    np.testing.assert_array_equal(pred, task.reconstruct(model, pop, cfg, 17, "cpu"))
+    np.testing.assert_array_equal(pred, task.reconstruct(model, pop, cfg, 17, "cpu", 0))
+    assert not np.array_equal(
+        pred[0], task.reconstruct(model, pop, cfg, 17, "cpu", 1)[0]
+    )
     with pytest.raises(ValueError, match="Noise"):
         model(torch.ones(1, 48, 6), torch.ones(2, 128, 6))
 
     def check(generated, real, control, output, threads):
         assert output == tmp_path and threads == cfg["evaluation"]["threads"]
         assert len(real["A+D"]) == 222
-        for i, label in enumerate(pop.inputs):
+        for i, label in enumerate(pop.inputs[0]):
             np.testing.assert_array_equal(generated[label], pred[i][:, toy.eval_genes])
             np.testing.assert_array_equal(
                 real[label], toy.x[toy.test[label]][:, toy.eval_genes]
@@ -143,7 +147,9 @@ def test_variable_input_and_fixed_output(cfg, toy, model, monkeypatch, tmp_path)
         return {"score": 3}
 
     monkeypatch.setattr(task, "evaluate", check)
-    assert task.score(pop, pred, tmp_path, cfg["evaluation"]["threads"]) == {"score": 3}
+    assert task.score(pop, pred, tmp_path, cfg["evaluation"]["threads"], 0) == {
+        "score": 3
+    }
 
 
 def test_summary_requires_all_models_and_valid_identities(cfg, tmp_path):
@@ -154,27 +160,49 @@ def test_summary_requires_all_models_and_valid_identities(cfg, tmp_path):
         plan = {"split": split}
         stamp["plans"][str(split)] = key = task.digest(plan)
         task.atomic_json_save(plan, folder / "plan.json")
-        for i, seed in enumerate(cfg["seeds"]):
-            dest = folder / "runs" / f"seed_{seed}" / "done.json"
-            score = (split + i) / 10
+        for i, seed in enumerate([None, *cfg["seeds"]]):
+            d = folder / "sampled" if seed is None else folder / "runs" / f"seed_{seed}"
+            dest = d / "done.json"
+            identity = task.digest([key, seed])
+            rounds = [
+                {
+                    "round": r,
+                    "identity": task.digest([identity, r]),
+                    "valid_de": 37,
+                    "scores": dict.fromkeys(
+                        reversed(task.METRICS), (split + i + r) / 100
+                    ),
+                }
+                for r in range(10)
+            ]
             row = {
                 "split": split,
                 "seed": seed,
-                "identity": task.digest([key, seed]),
-                "scores": dict.fromkeys(task.METRICS, score),
+                "identity": identity,
+                "rounds": rounds,
+                "scores": task._average([record["scores"] for record in rounds]),
             }
             task.atomic_json_save(row, dest)
-    assert task.summarize(cfg, tmp_path, stamp) == pytest.approx(
-        dict.fromkeys(task.METRICS, 0.3)
-    )
+    result = task.summarize(cfg, tmp_path, stamp)
+    assert result["sampled"] == pytest.approx(dict.fromkeys(task.METRICS, 0.065))
+    assert result["pop"] == pytest.approx(dict.fromkeys(task.METRICS, 0.085))
     with (tmp_path / "summary/scores.csv").open() as f:
-        assert len(list(csv.DictReader(f))) == 15 + 5 + 1
-    task.atomic_json_save({**json.loads(dest.read_text()), "seed": 13}, dest)
+        assert len(list(csv.DictReader(f))) == 20 * 11 + 10 + 2
+    task.atomic_json_save({**row, "rounds": rounds[:-1]}, dest)
+    with pytest.raises(ValueError, match="Incomplete evaluation"):
+        task.summarize(cfg, tmp_path, stamp)
+    task.atomic_json_save({**row, "seed": 13}, dest)
     with pytest.raises(ValueError, match="Wrong split"):
         task.summarize(cfg, tmp_path, stamp)
     dest.unlink()
     with pytest.raises(FileNotFoundError):
         task.summarize(cfg, tmp_path, stamp)
+
+
+def test_average_does_not_turn_undefined_ranks_into_zero():
+    row = dict.fromkeys(task.METRICS, 0.5)
+    other = {**row, "de_spearman_lfc_sig": None}
+    assert task._average([row, other]) == other
 
 
 def test_one_job_per_gpu(cfg, monkeypatch, tmp_path):
@@ -206,27 +234,52 @@ def test_resume_revalidates_inputs_and_outputs(cfg, toy, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="revision"):
         task.prepare_all(cfg, tmp_path, "different")
     stamp = task._read(tmp_path / "prepared.json")
-    dest = tmp_path / "split_1/runs/seed_17"
-    dest.mkdir(parents=True)
-    for name in (
-        "best.pt",
-        "fit.json",
-        "reconstructed.npy",
-        "results.csv",
-        "agg_results.csv",
-    ):
-        (dest / name).write_bytes(b"fixture")
-    identity = task.digest([stamp["plans"]["1"], 17])
+    plan = task._read(tmp_path / "split_0" / "plan.json")
+    assert len(plan["inputs"]) == 10
+    assert len(plan["inputs"][0]["A+C"]) == 48
     task.atomic_json_save(
-        {"identity": identity, "artifacts": task._artifacts(dest)}, dest / "done.json"
+        {**plan, "inputs": plan["inputs"][:1]}, tmp_path / "split_0/plan.json"
     )
-    task.run_seed(cfg, tmp_path, stamp, 1, 17, torch.device("cpu"))
-    (dest / "best.pt").write_bytes(b"modified")
-    with pytest.raises(ValueError, match="Modified model"):
-        task.run_seed(cfg, tmp_path, stamp, 1, 17, torch.device("cpu"))
-    (dest / "reconstructed.npy").unlink()
-    with pytest.raises(FileNotFoundError):
-        task.run_seed(cfg, tmp_path, stamp, 1, 17, torch.device("cpu"))
+    with pytest.raises(ValueError, match="Modified sampling"):
+        task.run_seed(cfg, tmp_path, stamp, 0, 17, torch.device("cpu"))
+
+
+def test_paired_rounds_resume_and_coverage(cfg, toy, tmp_path, model, monkeypatch):
+    pop = NormanPopulations(toy, cfg, 2)
+    calls = []
+
+    def metric(candidate, real, control, output, threads):
+        r = int(output.name.split("_")[1])
+        calls.append((output.parent.name, r))
+        for label, ids in pop.inputs[r].items():
+            np.testing.assert_array_equal(
+                real[label], toy.x[toy.test[label]][:, toy.eval_genes]
+            )
+            if output.parent.name == "sampled":
+                np.testing.assert_array_equal(
+                    candidate[label], toy.x[ids][:, toy.eval_genes]
+                )
+            else:
+                assert candidate[label].shape == (128, len(toy.eval_genes))
+        task.atomic_json_save({"valid": len(real)}, output / "coverage.json")
+        for name in ["results.csv", "agg_results.csv"]:
+            (output / name).write_text("synthetic")
+        return dict.fromkeys(task.METRICS, r / 10)
+
+    monkeypatch.setattr(task, "evaluate", metric)
+    base = tmp_path / "sampled"
+    ref = task.evaluate_rounds(pop, cfg, base, "ref")
+    pred = task.evaluate_rounds(pop, cfg, tmp_path / "model", "model", 17, model, "cpu")
+    assert len(calls) == 20
+    assert (
+        ref["scores"]
+        == pred["scores"]
+        == pytest.approx(dict.fromkeys(task.METRICS, 0.45))
+    )
+    assert task.evaluate_rounds(pop, cfg, base, "ref") == ref and len(calls) == 20
+    (base / "round_04" / "results.csv").write_text("corrupted")
+    with pytest.raises(ValueError, match="modified evaluation"):
+        task.evaluate_rounds(pop, cfg, base, "ref")
 
 
 def test_bad_device_or_unregistered_run_cannot_start(cfg, monkeypatch):

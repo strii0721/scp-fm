@@ -40,22 +40,44 @@ class NormanPopulations:
             key: [data.train[k] for k in names]
             for key, names in (("fit", self.fit), ("valid", self.valid))
         }
-        self.inputs = {
-            label: _draw(
-                data.test[label],
-                self.cells,
-                np.random.default_rng([cfg["evaluation"]["seed"], 0, split, index]),
-            )
-            for index, label in enumerate(sorted(data.test))
-        }
+        evaluation = cfg["evaluation"]
+        rounds = evaluation["rounds"]
+        if type(rounds) is not int or rounds < 1:
+            raise ValueError("Expected a positive number of Norman evaluation rounds")
+        if not data.test:
+            raise ValueError("No Norman test conditions")
+        # The input stream never uses a model seed. Adding a round leaves earlier
+        # draws unchanged, and every model sees the same rows in the same order.
+        labels = sorted(data.test)
+        self.inputs = [
+            {
+                label: _draw(
+                    data.test[label],
+                    self.cells,
+                    np.random.default_rng([evaluation["seed"], 0, split, r, index]),
+                )
+                for index, label in enumerate(labels)
+            }
+            for r in range(rounds)
+        ]
 
     def plan(self, role, steps, batch, seed):
         rng = np.random.default_rng(seed)
         pools = self.pools[role]
+        if role == "valid" and batch != len(pools):
+            raise ValueError(
+                "Expected one group per validation condition in each batch"
+            )
         rows = np.full((steps, batch, self.cells), -1, dtype=np.int64)
-        for group in rows.reshape(-1, self.cells):
-            ids = _draw(pools[rng.integers(len(pools))], self.cells, rng)
-            group[: len(ids)] = ids
+        for step in rows:
+            for index, group in enumerate(step):
+                # Validation covers every condition once. Training continues to
+                # sample conditions uniformly and independently for every group.
+                pool = (
+                    pools[index] if role == "valid" else pools[rng.integers(len(pools))]
+                )
+                ids = _draw(pool, self.cells, rng)
+                group[: len(ids)] = ids
         return rows
 
     def batches(self, plans, device):

@@ -46,7 +46,9 @@ def _plan(pop, cfg, folder, signature):
         "split": pop.split,
         "fit": pop.fit,
         "validation": pop.valid,
-        "inputs": {k: rows.tolist() for k, rows in pop.inputs.items()},
+        "inputs": [
+            {k: rows.tolist() for k, rows in draw.items()} for draw in pop.inputs
+        ],
         "test_sizes": {k: len(rows) for k, rows in pop.data.test.items()},
         "eval_genes": pop.data.eval_genes.tolist(),
         "model_genes": pop.data.x.shape[1],
@@ -83,13 +85,15 @@ def prepare_all(cfg, out, revision, archive=None):
 
 
 @torch.inference_mode()
-def reconstruct(model, pop, cfg, seed, device):
+def reconstruct(model, pop, cfg, seed, device, round_id):
     """The number of generated cells is set by the noise, never the input size."""
     model.eval()
     outputs = []
-    for j, rows in enumerate(pop.inputs.values()):
+    for j, rows in enumerate(pop.inputs[round_id].values()):
         x = torch.from_numpy(pop.data.x[rows]).unsqueeze(0).to(device)
-        rng = np.random.default_rng([cfg["evaluation"]["seed"], 1, pop.split, seed, j])
+        rng = np.random.default_rng(
+            [cfg["evaluation"]["seed"], 1, pop.split, seed, round_id, j]
+        )
         noise = rng.standard_normal((1, cfg["cells"], x.shape[-1]), dtype=np.float32)
         pred = model(x, torch.from_numpy(noise).to(device))
         if pred.shape != noise.shape:
@@ -98,48 +102,116 @@ def reconstruct(model, pop, cfg, seed, device):
     return np.stack(outputs)
 
 
-def score(pop, predictions, dest, threads):
+def score(pop, predictions, dest, threads, round_id):
+    """Compare X or its reconstruction with Z on the same ordered genes."""
     genes, x = pop.data.eval_genes, pop.data.x
-    generated = {
-        label: values[:, genes]
-        for label, values in zip(pop.inputs, predictions, strict=True)
-    }
-    # Score against all observed cells, including those used as input.
+    draw = pop.inputs[round_id]
+    if predictions is None:
+        candidate = {label: x[np.ix_(rows, genes)] for label, rows in draw.items()}
+    else:
+        if predictions.shape != (len(draw), pop.cells, x.shape[1]):
+            raise ValueError("Invalid generated populations")
+        candidate = {
+            label: values[:, genes]
+            for label, values in zip(draw, predictions, strict=True)
+        }
     real = {k: x[np.ix_(v, genes)] for k, v in pop.data.test.items()}
     control = x[np.ix_(pop.data.train["control"], genes)]
-    return evaluate(generated, real, control, dest, threads)
+    return evaluate(candidate, real, control, dest, threads)
 
 
-def _artifacts(dest):
-    files = (
-        "fit.json",
-        "best.pt",
-        "reconstructed.npy",
-        "results.csv",
-        "agg_results.csv",
-    )
+def _average(results):
+    # Within each round DE is averaged over conditions with defined ranks.
+    # Do not silently drop an entire round, seed or split from a higher mean.
+    if not results:
+        raise ValueError("No evaluation results")
+    scores = {}
+    for metric in METRICS:
+        values = [row[metric] for row in results]
+        if metric == "de_spearman_lfc_sig" and None in values:
+            scores[metric] = None
+        elif None in values or not np.isfinite(values).all():
+            raise ValueError(f"Invalid scores for {metric}")
+        else:
+            scores[metric] = float(np.mean(values))
+    return scores
+
+
+def _artifacts(dest, generated):
+    files = ["results.csv", "agg_results.csv", "coverage.json"]
+    if generated:
+        files.append("reconstructed.npz")
     return {name: checksum(dest / name) for name in files}
+
+
+def evaluate_rounds(pop, cfg, dest, identity, seed=None, model=None, device=None):
+    generated = model is not None
+    if generated != (seed is not None):
+        raise ValueError("A reconstruction requires both model and seed")
+    rounds = []
+    for r in range(cfg["evaluation"]["rounds"]):
+        folder = dest / f"round_{r:02d}"
+        folder.mkdir(parents=True, exist_ok=True)
+        marker = folder / "done.json"
+        key = digest([identity, r])
+        if marker.exists():
+            record = _read(marker)
+            if record["identity"] != key or record["artifacts"] != _artifacts(
+                folder, generated
+            ):
+                raise ValueError(f"Incompatible or modified evaluation in {folder}")
+        else:
+            pred = None
+            if generated:
+                pred = reconstruct(model, pop, cfg, seed, device, r)
+                np.savez_compressed(
+                    folder / "reconstructed.npz",
+                    expression=pred,
+                    labels=list(pop.inputs[r]),
+                )
+            scores = score(pop, pred, folder, cfg["evaluation"]["threads"], r)
+            record = {
+                "identity": key,
+                "round": r,
+                "scores": scores,
+                "valid_de": _read(folder / "coverage.json")["valid"],
+                "artifacts": _artifacts(folder, generated),
+            }
+            atomic_json_save(record, marker)
+            print(f"split={pop.split} seed={seed} round={r} {scores}", flush=True)
+        rounds.append(record)
+    return {
+        "identity": identity,
+        "split": pop.split,
+        "seed": seed,
+        "rounds": rounds,
+        "scores": _average([row["scores"] for row in rounds]),
+    }
 
 
 def run_seed(cfg, out, stamp, split, seed, device):
     folder = out / f"split_{split}"
-    plan = _read(folder / "plan.json")
-    if digest(plan) != stamp["plans"][str(split)]:
+    key = stamp["plans"][str(split)]
+    if digest(_read(folder / "plan.json")) != key:
         raise ValueError("Modified sampling plan")
-    identity = digest([stamp["plans"][str(split)], seed])
+    pop = _load(cfg, split)
+    if _plan(pop, cfg, folder, stamp["signature"]) != key:
+        raise ValueError("Different Norman inputs")
+    # X and Z are shared. Only the first worker of a split evaluates X.
+    if seed == cfg["seeds"][0]:
+        reference = folder / "sampled"
+        result = evaluate_rounds(pop, cfg, reference, digest([key, None]))
+        atomic_json_save(result, reference / "done.json")
+
+    identity = digest([key, seed])
     dest = folder / "runs" / f"seed_{seed}"
     dest.mkdir(parents=True, exist_ok=True)
     done = dest / "done.json"
+    weights = dest / "best.pt"
     if done.exists():
-        previous = _read(done)
-        if previous["identity"] != identity:
-            raise ValueError("Incompatible completed run")
-        if previous["artifacts"] != _artifacts(dest):
-            raise ValueError(f"Modified model or results in {dest}")
-        return
-    pop = _load(cfg, split)
-    if _plan(pop, cfg, folder, stamp["signature"]) != stamp["plans"][str(split)]:
-        raise ValueError("Different Norman inputs")
+        prior = _read(done)
+        if prior["identity"] != identity or prior["checkpoint"] != checksum(weights):
+            raise ValueError(f"Modified model in {dest}")
     torch.manual_seed(seed)
     model = build(cfg, pop.data.x.shape[1], device)
     if not (dest / "fit.json").exists():
@@ -157,64 +229,81 @@ def run_seed(cfg, out, stamp, split, seed, device):
     trained = _read(dest / "fit.json")
     if trained["fingerprint"] != identity:
         raise ValueError("Incompatible fitted model")
-    weights = dest / "best.pt"
     model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
-    predictions = reconstruct(model, pop, cfg, seed, device)
-    np.save(dest / "reconstructed.npy", predictions)
-    scores = score(pop, predictions, dest, cfg["evaluation"]["threads"])
-    atomic_json_save(
-        {
-            "identity": identity,
-            "split": split,
-            "seed": seed,
-            "best_epoch": trained["best_epoch"],
-            "artifacts": _artifacts(dest),
-            "scores": scores,
-        },
-        done,
-    )
-    print(f"split={split} seed={seed}", scores, flush=True)
+    result = evaluate_rounds(pop, cfg, dest, identity, seed, model, device)
+    result.update(best_epoch=trained["best_epoch"], checkpoint=checksum(weights))
+    atomic_json_save(result, done)
 
 
-def summarize(cfg, out, stamp):
-    seeds = cfg["seeds"]
-    splits = cfg["norman"]["splits"]
-    rows, means = [], []
-    for split in splits:
+def _summary_rows(cfg, out, stamp):
+    """Average rounds within models, then seeds within splits, then splits."""
+    for split in cfg["norman"]["splits"]:
         folder = out / f"split_{split}"
         key = stamp["plans"][str(split)]
         if digest(_read(folder / "plan.json")) != key:
             raise ValueError("Sampling plan changed")
-        values = []
-        for seed in seeds:
-            done = _read(folder / "runs" / f"seed_{seed}" / "done.json")
+        for seed in [None, *cfg["seeds"]]:
+            path = (
+                folder / "sampled" if seed is None else folder / "runs" / f"seed_{seed}"
+            )
+            done = _read(path / "done.json")
+            identity = digest([key, seed])
             if (done["split"], done["seed"], done["identity"]) != (
                 split,
                 seed,
-                digest([key, seed]),
+                identity,
             ):
                 raise ValueError("Wrong split, seed or configuration")
-            scores = [done["scores"][k] for k in METRICS]
-            if not np.isfinite(scores).all():
-                raise ValueError("Incomplete cell-eval scores")
-            rows.append([split, seed, *scores])
-            values.append(scores)
-        means.append(np.mean(values, axis=0))
-        rows.append([split, "mean", *means[-1]])
-    overall = np.mean(means, axis=0).tolist()
-    rows.append(["mean", "mean", *overall])
+            rounds = done["rounds"]
+            if len(rounds) != cfg["evaluation"]["rounds"]:
+                raise ValueError("Incomplete evaluation rounds")
+            for r, record in enumerate(rounds):
+                if record["round"] != r or record["identity"] != digest([identity, r]):
+                    raise ValueError("Unexpected evaluation round")
+            scores = _average([row["scores"] for row in rounds])
+            if scores != done["scores"]:
+                raise ValueError("Invalid round average")
+            yield split, seed, scores, rounds
+
+
+def summarize(cfg, out, stamp):
+    groups = {"sampled": {}, "pop": {}}
+    rows = []
+    for split, seed, scores, rounds in _summary_rows(cfg, out, stamp):
+        label = "sampled" if seed is None else "pop"
+        groups[label].setdefault(split, []).append(scores)
+        for record in rounds:
+            rows.append(
+                [
+                    label,
+                    split,
+                    seed,
+                    record["round"],
+                    record["valid_de"],
+                    *(record["scores"][k] for k in METRICS),
+                ]
+            )
+        rows.append([label, split, seed, "mean", "", *scores.values()])
+    results = {}
+    for label, per_split in groups.items():
+        means = []
+        for split, values in per_split.items():
+            mean = _average(values)
+            means.append(mean)
+            rows.append([label, split, "mean", "mean", "", *mean.values()])
+        results[label] = _average(means)
+        rows.append([label, "mean", "mean", "mean", "", *results[label].values()])
     summary = out / "summary"
     summary.mkdir(exist_ok=True)
     table = summary / "scores.csv"
     with table.with_suffix(".tmp").open("w", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["split", "seed", *METRICS])
+        writer.writerow(["group", "split", "seed", "round", "valid_de", *METRICS])
         writer.writerows(rows)
     table.with_suffix(".tmp").replace(table)
-    scores = dict(zip(METRICS, overall, strict=True))
-    atomic_json_save(scores, summary / "mean.json")
-    print("EXP_019 Pop-FM", scores, flush=True)
-    return scores
+    atomic_json_save(results, summary / "mean.json")
+    print("EXP_019", results, flush=True)
+    return results
 
 
 def launch(config, cfg, log, cards):
