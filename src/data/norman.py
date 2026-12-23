@@ -19,7 +19,7 @@ from src.preprocess.pop_fm_preprocess import checksum
 
 _H5AD = "norman/norman.h5ad"
 _SPLITS = "norman/split_results.pkl"
-_VERSION = "norman-additive-8de47e7-1"
+_VERSION = "norman-additive-8de47e7-2"
 
 
 @dataclass(frozen=True)
@@ -132,6 +132,29 @@ def _write_matrix(path: Path, x) -> None:
     dest.flush()
 
 
+def _verify_genes(cfg, columns, genes, initial_hvg, folds):
+    """Check ordered feature identities, including all split-specific HVG masks."""
+    spec = cfg["gene_reference"]
+    path = Path(spec["path"])
+    if checksum(path) != spec["sha256"]:
+        raise ValueError("Norman gene reference checksum mismatch")
+    rows = np.loadtxt(
+        path, dtype=str, delimiter="\t", skiprows=1, ndmin=2, comments=None
+    )
+    if rows.shape != (len(genes), 3 + len(folds)):
+        raise ValueError("Unexpected number of Norman genes or splits")
+    if not np.array_equal(rows[:, 0].astype(int), columns) or not np.array_equal(
+        rows[:, 1], genes
+    ):
+        raise ValueError("Norman model gene names or column order differ from scDFM")
+    if not np.array_equal(rows[:, 2].astype(int), initial_hvg):
+        raise ValueError("Initial Norman HVGs differ from scDFM")
+    for i, fold in enumerate(folds):
+        expected = np.flatnonzero(rows[:, 3 + i] == "1")
+        if not np.array_equal(fold["eval_genes"], expected):
+            raise ValueError(f"Norman evaluation HVGs differ from scDFM for split {i}")
+
+
 def _build(path: Path, folds: list[dict], cfg: dict) -> None:
     import scanpy as sc
 
@@ -146,19 +169,11 @@ def _build(path: Path, folds: list[dict], cfg: dict) -> None:
     # scDFM computes the first HVG mask globally and adds measured target genes.
     sc.pp.highly_variable_genes(adata, n_top_genes=cfg["train_genes"], inplace=True)
     targets = {gene for name in np.unique(raw) for gene in name.split("+")}
-    keep = np.asarray(adata.var["highly_variable"], bool) | np.isin(
-        adata.var_names, list(targets)
-    )
+    initial = np.asarray(adata.var["highly_variable"], bool)
+    keep = initial | np.isin(adata.var_names, list(targets))
+    columns = np.flatnonzero(keep)
     data = adata[:, keep].copy()
     del adata
-    _write_matrix(path / "x.npy", data.X)
-    np.savez(
-        path / "index.npz",
-        cells=np.asarray(data.obs_names, dtype=str),
-        genes=np.asarray(data.var_names, dtype=str),
-        conditions=raw,
-        labels=labels,
-    )
     for fold in folds:
         # Select from the model's columns, on real test and control cells only.
         reference = data[control | np.isin(labels, fold["test"]), :].copy()
@@ -170,6 +185,19 @@ def _build(path: Path, folds: list[dict], cfg: dict) -> None:
             raise ValueError("No Norman evaluation genes")
         fold["eval_genes"] = indices.tolist()  # Keep Scanpy's cutoff ties.
         del reference
+
+    genes = np.asarray(data.var_names, dtype=str)
+    _verify_genes(cfg, columns, genes, initial[keep], folds)
+    _write_matrix(path / "x.npy", data.X)
+    np.savez(
+        path / "index.npz",
+        cells=np.asarray(data.obs_names, dtype=str),
+        genes=genes,
+        source_columns=columns,
+        initial_hvg=initial[keep],
+        conditions=raw,
+        labels=labels,
+    )
 
 
 def _digest(record: dict) -> str:
@@ -225,7 +253,11 @@ def load_split(root: Path, split: int, cfg: dict) -> NormanSplit:
     x = np.load(path / "x.npy", mmap_mode="r", allow_pickle=False)
     with np.load(path / "index.npz", allow_pickle=False) as index:
         labels = index["labels"]
-        if x.dtype != np.float32 or x.shape != (len(labels), len(index["genes"])):
+        genes = index["genes"]
+        _verify_genes(
+            cfg, index["source_columns"], genes, index["initial_hvg"], manifest["folds"]
+        )
+        if x.dtype != np.float32 or x.shape != (len(labels), len(genes)):
             raise ValueError("Inconsistent Norman data shape")
     fold = manifest["folds"][split]
     held_out = np.isin(labels, fold["test"])

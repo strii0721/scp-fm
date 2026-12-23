@@ -4,6 +4,7 @@ import hashlib
 import json
 import pickle
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -11,7 +12,8 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-from src.data.norman import load_split, prepare
+from src.data.norman import _verify_genes, load_split, prepare
+from src.utils.config import load_config
 
 DOUBLES = ["A+B", "A+C", "A+D", "B+C", "B+D"]
 LABELS = np.array(["ctrl", "A+ctrl", "ctrl+B", "C+ctrl", "D+ctrl", *DOUBLES, "ctrl"])
@@ -25,13 +27,23 @@ def _folds():
     ]
 
 
+def _gene_reference(tmp_path, ids, names, initial, tests):
+    ref = tmp_path / "genes.tsv"
+    rows = np.column_stack((ids, names, initial, *tests))
+    np.savetxt(ref, rows, fmt="%s", delimiter="\t", header="synthetic genes")
+    return {"path": str(ref), "sha256": hashlib.sha256(ref.read_bytes()).hexdigest()}
+
+
 def _archive(tmp_path, folds=None, h5ad=b"synthetic"):
     archive = tmp_path / "toy.zip"
     payload = pickle.dumps(_folds() if folds is None else folds, protocol=4)
     with ZipFile(archive, "w") as z:
         z.writestr("norman/norman.h5ad", h5ad)
         z.writestr("norman/split_results.pkl", payload)
+    ids = [0, 1, 2, 4, 5]
+    mask = [1, 1, 0, 0, 0]
     return archive, {
+        "gene_reference": _gene_reference(tmp_path, ids, GENES[ids], mask, [mask] * 5),
         "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         "h5ad_sha256": hashlib.sha256(h5ad).hexdigest(),
         "splits_sha256": hashlib.sha256(payload).hexdigest(),
@@ -180,13 +192,57 @@ def test_scanpy_synthetic_h5ad(tmp_path):
     data.write_h5ad(raw)
     archive, cfg = _archive(tmp_path, h5ad=raw.read_bytes())
     cfg.update(train_genes=40, eval_genes=15)
-    prepare(archive, tmp_path, cfg)
-    split = load_split(tmp_path, 0, cfg)
     sc.pp.highly_variable_genes(data, n_top_genes=40)
     keep = data.var["highly_variable"] | data.var_names.isin(["A", "B", "C", "D"])
-    np.testing.assert_array_equal(split.x, x[:, keep])
-    reference = data[np.isin(labels, ["ctrl", "A+B"]), keep].copy()
-    sc.pp.highly_variable_genes(reference, n_top_genes=15)
-    np.testing.assert_array_equal(
-        split.eval_genes, np.flatnonzero(reference.var["highly_variable"])
+    masks = []
+    for target in DOUBLES:
+        reference = data[np.isin(labels, ["ctrl", target]), keep].copy()
+        sc.pp.highly_variable_genes(reference, n_top_genes=15)
+        masks.append(reference.var["highly_variable"].to_numpy(dtype=int))
+    cfg["gene_reference"] = _gene_reference(
+        tmp_path,
+        np.flatnonzero(keep),
+        data.var_names[keep],
+        data.var["highly_variable"][keep].to_numpy(dtype=int),
+        masks,
     )
+    prepare(archive, tmp_path, cfg)
+    for i, mask in enumerate(masks):
+        split = load_split(tmp_path, i, cfg)
+        np.testing.assert_array_equal(split.x, x[:, keep])
+        np.testing.assert_array_equal(split.eval_genes, np.flatnonzero(mask))
+
+
+def test_exp_019_gene_reference():
+    cfg = load_config("configs/experiments/exp_019.yaml")["norman"]
+    path = Path(cfg["gene_reference"]["path"])
+    table = np.loadtxt(path, dtype=str, delimiter="\t", skiprows=1, comments=None)
+    cols = table[:, 0].astype(int)
+    genes = table[:, 1].copy()
+    mask = table[:, 2].astype(int)
+    assert np.all(np.diff(cols) > 0)
+    assert len(genes) == len(set(genes)) == 5029
+    assert mask.sum() == cfg["train_genes"] == 5000
+    folds = [
+        {"eval_genes": np.flatnonzero(table[:, i + 3] == "1")} for i in cfg["splits"]
+    ]
+    assert all(len(f["eval_genes"]) == cfg["eval_genes"] == 1000 for f in folds)
+    assert len({tuple(f["eval_genes"]) for f in folds}) == 5
+    _verify_genes(cfg, cols, genes, mask, folds)
+    with pytest.raises(ValueError, match="column order"):
+        _verify_genes(cfg, cols, genes[::-1], mask, folds)
+    with pytest.raises(ValueError, match="column order"):
+        _verify_genes(cfg, cols + 1, genes, mask, folds)
+    with pytest.raises(ValueError, match="Initial"):
+        _verify_genes(cfg, cols, genes, np.roll(mask, 1), folds)
+    folds[1], folds[2] = folds[2], folds[1]
+    with pytest.raises(ValueError, match="split 1"):
+        _verify_genes(cfg, cols, genes, mask, folds)
+
+
+def test_corrupt_gene_table_stops_cached_run(tmp_path, selections):
+    archive, cfg = _archive(tmp_path)
+    prepare(archive, tmp_path, cfg)
+    Path(cfg["gene_reference"]["path"]).write_text("different genes")
+    with pytest.raises(ValueError, match="reference checksum"):
+        load_split(tmp_path, 0, cfg)
