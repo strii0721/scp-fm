@@ -28,7 +28,40 @@ to refresh it. Pass `--live` for a read-only usage check. A mount of `/`
 means that `/sketch` shares the root volume. The installed PyTorch wheel
 requires a GPU with compute capability 7.5 or later.
 
-## Pop-FM experiments
+## Shared Pop-FM dataset
+
+Run `bash scripts/preprocess_pop_fm.sh` on a compute node after `uv sync --locked`.
+The defaults live in `configs/preprocess/pop_fm_dataset.yaml`. Use `--cache PATH`
+for a different local matrix cache, `--output PATH` for another dataset directory
+and `--verify` for an offline check of an existing dataset. This command performs
+no model fitting. A completed dataset is published by renaming its staging directory.
+
+The five folds use the same target assignment across the three cell lines.
+Each fold holds out one target group and trains on the remaining four. Include
+a training knockdown with at least 128 cells. The original 30% stratified training
+controls retain their row IDs. Test only knockdowns with at least 512 cells in the
+held-out group. Smaller held-out conditions stay excluded throughout that fold.
+
+Under `outputs/pop_fm/` the shared files are:
+
+* `data/manifest.json` records target folds, seed settings, counts and hashes.
+* `data/folds.csv` and `data/conditions.csv` report group sizes and assignments.
+  The training cell total includes controls. The training condition count excludes them.
+* `data/<line>/rows.npz` contains raw-order labels, batches, barcodes and two
+  Boolean masks `train` and `test`. Rows with neither flag are excluded.
+* `data/<line>/B*.npz` contains statistics fitted on that fold's training cells.
+  Each fold report in the manifest also records its three training MMD bandwidths.
+* `sampling/<line>/B*.npz` stores sorted condition names and `pairs` with axes
+  condition, X/Y, round, cell. For each of 100 rounds, permute all test rows
+  in the condition and keep two disjoint consecutive groups of 128. Reuse
+  the first 20 X draws for reconstruction across models and training seeds.
+
+Use `PopulationFold.load(root, manifest, case, line)` in `src.data.pop_partitions`
+to read the shared tables. Historical experiment entry points below retain
+their own validation split, checkpoints and evaluation protocol. Do not use
+the shared test samples for model selection or early stopping.
+
+## Historical Pop-FM experiments
 
 Every task can run from an empty workspace. It prepares its data, trains any
 missing models and evaluates the checkpoint with the lowest validation loss.

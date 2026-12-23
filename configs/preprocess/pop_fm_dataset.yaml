@@ -1,0 +1,18 @@
+_base_: pop_fm_shared6836.yaml
+
+# Shared population data. The folds are defined independently of any experiment.
+preprocess:
+  output_root: /sketch/chenjiahe26/pop_fm_354ecd0
+  expected_training: [1636, 1649, 1630, 1617, 1640]
+  control_training: original
+cells: 128
+evaluation:
+  seed: 12121
+  rounds: 100
+  reconstruction_rounds: 20
+  components: 50
+  directions: 256
+  genes: 200
+  mmd_scales: [0.5, 1.0, 2.0]
+runtime:
+  output_root: outputs/pop_fm
