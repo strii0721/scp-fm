@@ -1,0 +1,5 @@
+_base_: ../base/pop_refine.yaml
+runtime:
+  exp_name: exp_013_refine
+variant:
+  generation_seeds: [13017, 13018]  # Prior, detection and Gamma draws for validation and testing.
