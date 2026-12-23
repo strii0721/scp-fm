@@ -1,9 +1,10 @@
-"""Build or verify the shared Pop-FM train/test tables, independently of model fitting."""
+"""Prepare and audit the shared Pop-FM train/test dataset without training models."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import os
 import tempfile
 from collections import Counter
@@ -12,7 +13,13 @@ from pathlib import Path
 import numpy as np
 
 from src.cli.preprocess import digest, exclusive, read_manifest
-from src.data.pop_partitions import PopulationFold, grouped_rows, masks, test_draws
+from src.data.pop_partitions import (
+    PopulationData,
+    grouped_rows,
+    make_draws,
+    masks,
+    target_groups,
+)
 from src.evaluation.pop_mmd import fit_bandwidths
 from src.preprocess.pop_fm_preprocess import (
     aligned_matrix,
@@ -20,240 +27,192 @@ from src.preprocess.pop_fm_preprocess import (
     metadata,
     train_statistics,
 )
-from src.preprocess.pop_splits import assign_folds
 from src.utils.config import load_config, save_effective_config
 from src.utils.io import atomic_json_save
 
 
 def settings(cfg):
-    """Moving the matrix cache between nodes does not change the dataset."""
-    spec = cfg["preprocess"]
+    """The same dataset can use different node-local matrix caches."""
     return {
-        "schema": "pop-fm/train-test/1",
-        "preprocess": {k: v for k, v in spec.items() if k != "output_root"},
+        "schema": "pop-fm/fixed-train-test/1",
+        "preprocess": {
+            k: v for k, v in cfg["preprocess"].items() if k != "output_root"
+        },
         "evaluation": cfg["evaluation"],
         "cells": cfg["cells"],
     }
 
 
-def build_line(root, cfg, line, li, genes, mapping, cases):
+def condition_table(line, groups, spec):
+    """Record each condition once, including both reasons for exclusion."""
+    name = line["name"]
+    control = spec["control_label"]
+    roles = {t: role for role, targets in groups.items() for t in targets}
+    rows = []
+    for t, n in sorted(line["counts"].items()):
+        if t == control:
+            continue
+        if n < spec["train_min_cells"]:
+            role = "under_minimum"
+        elif roles[t] == "test" and n < spec["target_min_cells"]:
+            role = "excluded_test_target"
+        else:
+            role = roles[t]
+        rows.append((name, t, n, role))
+    totals = Counter(row[-1] for row in rows)
+    keys = ["under_minimum", "excluded_test_target", "fit", "validation", "test"]
+    if [totals[k] for k in keys] != spec["expected_conditions"][name]:
+        raise ValueError(f"Unexpected condition counts in {name}: {totals}")
+    return rows
+
+
+def build_line(root, cfg, line, li, genes, groups):
     spec, ev = cfg["preprocess"], cfg["evaluation"]
     labels, name = line["labels"], line["name"]
-    train, test = masks(labels, line["batches"], mapping, spec, li)
-    directory, sampling = root / "data" / name, root / "sampling" / name
+    fit, val, test = masks(labels, line["batches"], groups, spec, li)
+    directory = root / "data" / name
     directory.mkdir(parents=True)
-    sampling.mkdir(parents=True)
     rows = directory / "rows.npz"
+    training = directory / "train.npz"
+    stats = directory / "statistics.npz"
+    draws = root / "sampling" / f"{name}.npz"
     np.savez_compressed(
         rows,
         labels=labels,
-        train=train,
+        train=fit | val,
         test=test,
         batches=line["batches"],
         barcodes=line["barcodes"],
     )
-    x, meta = aligned_matrix(line, genes, spec, Path(spec["output_root"]))
-    record = dict(
-        meta,
-        name=name,
-        original_shape=list(line["shape"]),
-        row_hash=checksum(rows),
-        reports={},
+    fit_ids = np.flatnonzero(fit)
+    np.savez_compressed(training, fit=fit_ids, validation=np.flatnonzero(val))
+    testing = grouped_rows(labels, test)
+    np.savez_compressed(
+        draws, conditions=sorted(testing), pairs=make_draws(testing, cfg, li)
     )
-    for fold, case in enumerate(cases):
-        stats, draws = directory / f"{case}.npz", sampling / f"{case}.npz"
-        training = grouped_rows(labels, train[fold])
-        testing = grouped_rows(labels, test[fold])
-        pairs = test_draws(testing, cfg, fold, li)
-        np.savez_compressed(draws, conditions=sorted(testing), pairs=pairs)
-        train_ids = np.flatnonzero(train[fold])
-        seed = spec["split_seed"] + 10 * li + fold
-        explained = train_statistics(x, train_ids, spec, ev, seed, stats)
-        bandwidths = fit_bandwidths(
-            x, [train_ids], seed=[ev["seed"], fold, li], scales=ev["mmd_scales"]
-        )
-        ntc = training.get(spec["control_label"], ())
-        record["reports"][case] = {
-            "training_conditions": len(training)
-            - int(spec["control_label"] in training),
-            "training_cells": len(train_ids),
-            "training_controls": len(ntc),
-            "test_conditions": len(testing),
-            "test_cells": int(test[fold].sum()),
-            "explained": explained,
-            "mmd_bandwidths": bandwidths.tolist(),
-            "statistics_sha256": checksum(stats),
-            "draws_sha256": checksum(draws),
-        }
-        print(
-            f"{case} {name}: train={len(train_ids)} test={test[fold].sum()} "
-            f"test_conditions={len(testing)}",
-            flush=True,
-        )
-    return record
 
-
-def write_tables(root, manifest, lines, control):
-    """Record human-readable counts by fold, and condition membership for every line."""
-    cases = manifest["cases"]
-    with (root / "data/conditions.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(
-            [
-                "line",
-                "condition",
-                "raw_cells",
-                "held_out_fold",
-                *[f"{case}_{k}" for case in cases for k in ("train", "test")],
-            ]
-        )
-        for line in lines:
-            with np.load(root / "data" / line["name"] / "rows.npz") as rows:
-                labels, train, test = rows["labels"], rows["train"], rows["test"]
-            names, inverse = np.unique(labels, return_inverse=True)
-            counts = np.stack(
-                [
-                    np.bincount(inverse[mask], minlength=len(names))
-                    for fold in zip(train, test)
-                    for mask in fold
-                ]
-            )
-            for j, name in enumerate(names):
-                held = "" if name == control else manifest["target_fold"][name]
-                writer.writerow(
-                    [line["name"], name, line["counts"][name], held, *counts[:, j]]
-                )
-    fields = [
-        "training_conditions",
-        "training_cells",
-        "training_controls",
-        "test_conditions",
-        "test_cells",
-    ]
-    with (root / "data/folds.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["fold", *fields])
-        for case in cases:
-            writer.writerow(
-                [
-                    case,
-                    *[
-                        sum(d["reports"][case][f] for d in manifest["datasets"])
-                        for f in fields
-                    ],
-                ]
-            )
+    x, meta = aligned_matrix(line, genes, spec, Path(spec["output_root"]))
+    # Internal validation rows must not influence feature selection or kernel parameters.
+    explained = train_statistics(x, fit_ids, spec, ev, spec["split_seed"] + li, stats)
+    widths = fit_bandwidths(
+        x, [fit_ids], seed=[ev["seed"], li], scales=ev["mmd_scales"]
+    )
+    control = labels == spec["control_label"]
+    counts = {}
+    for role, mask in (("fit", fit), ("validation", val), ("test", test)):
+        counts[role + "_conditions"] = len(np.unique(labels[mask & ~control]))
+        counts[role + "_cells"] = int(mask.sum())
+        counts[role + "_controls"] = int((mask & control).sum())
+    print(name, counts, flush=True)
     return {
-        name: checksum(root / "data" / name) for name in ("conditions.csv", "folds.csv")
+        **meta,
+        "name": name,
+        "original_shape": list(line["shape"]),
+        "counts": counts,
+        "explained": explained,
+        "mmd_bandwidths": widths.tolist(),
+        "files": {
+            str(p.relative_to(root)): checksum(p)
+            for p in (rows, training, stats, draws)
+        },
     }
 
 
 def build(root, cfg):
     spec = cfg["preprocess"]
     lines, genes, missing = metadata(cfg)
-    cases = [f"B{i + 1}" for i in range(spec["folds"])]
-    mapping, eligible = assign_folds([line["counts"] for line in lines], spec)
-    if not np.array_equal(eligible, spec["expected_folds"]):
-        raise ValueError(f"Unexpected eligible condition counts {eligible}")
+    groups = target_groups([line["counts"] for line in lines], spec)
+    directory = root / "data"
+    directory.mkdir(parents=True)
+    (root / "sampling").mkdir()
+    atomic_json_save(
+        {
+            "train": {"fit": groups["fit"], "validation": groups["validation"]},
+            "test": groups["test"],
+        },
+        directory / "targets.json",
+    )
+    with (directory / "conditions.csv").open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["line", "condition", "cells", "role"])
+        for line in lines:
+            writer.writerows(condition_table(line, groups, spec))
+
+    datasets = [
+        build_line(root, cfg, line, li, genes, groups) for li, line in enumerate(lines)
+    ]
+    with (directory / "summary.csv").open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["line", *datasets[0]["counts"]])
+        for entry in datasets:
+            writer.writerow([entry["name"], *entry["counts"].values()])
+        writer.writerow(
+            [
+                "total",
+                *[sum(d["counts"][k] for d in datasets) for k in datasets[0]["counts"]],
+            ]
+        )
+    save_effective_config(cfg, directory / "config.yaml")
     symbols = dict(zip(lines[0]["genes"], lines[0]["names"]))
     manifest = {
         **settings(cfg),
-        "cases": cases,
         "genes": genes,
         "symbols": [symbols[g] for g in genes],
         "missing_target_ids": missing,
-        "target_fold": {t: cases[i] for t, i in mapping.items()},
-        "datasets": [
-            build_line(root, cfg, line, li, genes, mapping, cases)
-            for li, line in enumerate(lines)
-        ],
+        "datasets": datasets,
+        "tables": {
+            f: checksum(directory / f)
+            for f in ("conditions.csv", "summary.csv", "targets.json")
+        },
     }
-    save_effective_config(cfg, root / "data/config.yaml")
-    manifest["tables"] = write_tables(root, manifest, lines, spec["control_label"])
     manifest["data_id"] = digest(manifest)
-    atomic_json_save(manifest, root / "data/manifest.json")
+    atomic_json_save(manifest, directory / "manifest.json")
 
 
 def verify(root, cfg):
-    """Validate metadata and every saved draw without requiring access to the raw matrices."""
-    manifest = read_manifest(root / "data")
+    """Replay the split and test draws from saved row metadata, without the raw matrices."""
+    directory = root / "data"
+    manifest = read_manifest(directory)
     spec = cfg["preprocess"]
     if any(manifest.get(k) != v for k, v in settings(cfg).items()):
         raise ValueError("Incompatible Pop-FM dataset configuration")
     for name, expected in manifest["tables"].items():
-        if checksum(root / "data" / name) != expected:
+        if checksum(directory / name) != expected:
             raise ValueError(f"Changed table {name}")
-    cases = manifest["cases"]
-    assigned = manifest["target_fold"]
-    if Counter(assigned.values()) != {case: spec["targets_per_fold"] for case in cases}:
-        raise ValueError("Incorrect target grouping")
-    control = spec["control_label"]
-    totals = np.zeros(len(cases), dtype=int)
-    eligible = np.zeros((len(cases), len(manifest["datasets"])), dtype=int)
-    tested = set()
+    counts = []
+    for entry in manifest["datasets"]:
+        with np.load(directory / entry["name"] / "rows.npz") as rows:
+            counts.append(Counter(rows["labels"]))
+    groups = target_groups(counts, spec)
+    saved = json.loads((directory / "targets.json").read_text())
+    if {**saved["train"], "test": saved["test"]} != groups:
+        raise ValueError("Incorrect test or internal validation targets")
     for li, entry in enumerate(manifest["datasets"]):
         name = entry["name"]
-        with np.load(root / "data" / name / "rows.npz") as rows:
-            labels, train, test = rows["labels"], rows["train"], rows["test"]
-            if (
-                train.shape != (len(cases), len(labels))
-                or test.shape != train.shape
-                or train.dtype != bool
-                or test.dtype != bool
-                or (train & test).any()
-                or len(np.unique(rows["barcodes"])) != len(labels)
-            ):
-                raise ValueError(f"Invalid cell assignments in {name}")
-        counts = Counter(labels)
-        for fold, case in enumerate(cases):
-            part = PopulationFold.load(root, manifest, case, name)
-            expected_train = {
-                t
-                for t, n in counts.items()
-                if t != control and assigned[t] != case and n >= spec["train_min_cells"]
-            }
-            expected_test = {
-                t
-                for t, n in counts.items()
-                if t != control
-                and assigned[t] == case
-                and n >= spec["target_min_cells"]
-            }
-            if (
-                set(part.train) - {control} != expected_train
-                or set(part.test) != expected_test
-            ):
-                raise ValueError(f"Wrong conditions in {case} {name}")
-            for t in expected_train | expected_test:
-                if (
-                    len(part.train[t] if t in expected_train else part.test[t])
-                    != counts[t]
-                ):
-                    raise ValueError(f"Partial condition {case} {name} {t}")
-            if control in counts and (
-                len(part.train.get(control, ())) < cfg["cells"]
-                or not np.array_equal(
-                    train[fold, labels == control], train[0, labels == control]
-                )
-            ):
-                raise ValueError(f"Inconsistent control rows for {name}")
+        data = PopulationData.load(root, entry)
+        with np.load(directory / name / "rows.npz") as rows:
+            labels = rows["labels"]
+            if len(np.unique(rows["barcodes"])) != len(labels):
+                raise ValueError(f"Duplicate barcodes in {name}")
+            expected = masks(labels, rows["batches"], groups, spec, li)
+        for mask, actual in zip(
+            expected, (data.fit, data.validation, data.test), strict=True
+        ):
             if not np.array_equal(
-                np.stack(list(part.draws.values())),
-                test_draws(part.test, cfg, fold, li),
+                np.flatnonzero(mask), np.sort(np.concatenate(list(actual.values())))
             ):
-                raise ValueError(f"Incorrect test draw sequence for {case} {name}")
-            totals[fold] += len(expected_train)
-            eligible[fold, li] = len(expected_test)
-            tested.update(expected_test)
-    if (
-        not np.array_equal(eligible, spec["expected_folds"])
-        or totals.tolist() != spec["expected_training"]
-        or len(tested) != spec["expected_targets"]
-    ):
-        raise ValueError(f"Invalid fold counts: training {totals}, test {eligible}")
-    print(
-        f"Verified {eligible.sum()} conditions across {len(cases)} folds: {manifest['data_id']}"
-    )
+                raise ValueError(f"Cell membership changed in {name}")
+        if any(
+            len(rows) < cfg["cells"]
+            for pool in (data.fit, data.validation)
+            for rows in pool.values()
+        ):
+            raise ValueError(f"Undersized training condition in {name}")
+        if not np.array_equal(
+            np.stack(list(data.draws.values())), make_draws(data.test, cfg, li)
+        ):
+            raise ValueError(f"Incorrect test draw sequence for {name}")
+    print(f"Verified fixed train/test dataset {manifest['data_id']}")
     return manifest
 
 
@@ -278,6 +237,12 @@ def prepare(cfg, *, verify_only=False):
             if genes != manifest["genes"]:
                 raise ValueError("Gene order changed")
             for line, record in zip(lines, manifest["datasets"], strict=True):
+                with np.load(root / "data" / line["name"] / "rows.npz") as rows:
+                    if any(
+                        not np.array_equal(line[k], rows[k])
+                        for k in ("labels", "barcodes", "batches")
+                    ):
+                        raise ValueError("Raw cell metadata changed")
                 _, meta = aligned_matrix(line, genes, spec, Path(spec["output_root"]))
                 if meta["sha256"] != record["sha256"]:
                     raise ValueError("Expression matrix changed")

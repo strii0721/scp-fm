@@ -5,7 +5,7 @@ import pytest
 
 from src.data.pop_sampling import draw_pairs
 
-STREAM = {"seed": 12121, "fold": 0, "line": 1, "condition": 2}
+STREAM = {"seed": 12121, "line": 1, "condition": 2}
 
 
 def test_shared_prefix_and_full_condition_permutations():
@@ -24,7 +24,9 @@ def test_shared_prefix_and_full_condition_permutations():
 def test_exactly_two_batches_and_stream_identity():
     rows = np.arange(16)
     draws = draw_pairs(rows, 8, 5, **STREAM)
-    for both in draws.transpose(1, 0, 2):
+    for r, both in enumerate(draws.transpose(1, 0, 2)):
+        expected = np.random.default_rng([12121, 1, 2, r]).permutation(rows)
+        np.testing.assert_array_equal(both.ravel(), expected)
         np.testing.assert_array_equal(np.sort(both.ravel()), rows)
     for key, value in STREAM.items():
         changed = {**STREAM, key: value + 1}
@@ -41,7 +43,7 @@ def test_invalid_rows(rows):
 
 
 @pytest.mark.parametrize(
-    "bad", [{"rounds": 0}, {"cells": 0}, {"fold": -1}, {"line": 1.5}]
+    "bad", [{"rounds": 0}, {"cells": 0}, {"condition": -1}, {"line": 1.5}]
 )
 def test_invalid_sizes_or_stream(bad):
     with pytest.raises(ValueError):

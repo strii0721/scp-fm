@@ -1,10 +1,16 @@
 _base_: pop_fm_shared6836.yaml
 
-# Shared population data. The folds are defined independently of any experiment.
 preprocess:
   output_root: /sketch/chenjiahe26/pop_fm_354ecd0
-  expected_training: [1636, 1649, 1630, 1617, 1640]
-  control_training: original
+  validation_fraction: 0.10
+  # Replay historical control IDs exactly, including rounding across two unused blocks.
+  control_strata: [0.30, 0.10, 0.30, 0.30]
+  expected_targets: {fit: 1161, validation: 129, test: 55}
+  # Counts exclude controls. Columns: under 128, excluded same target, fit, validation, test.
+  expected_conditions:
+    Replogle_22_RPE1: [1890, 14, 424, 39, 26]
+    Nadig_24_Jurkat: [1810, 17, 492, 51, 23]
+    Replogle_22_K562_essential: [1100, 15, 823, 97, 22]
 cells: 128
 evaluation:
   seed: 12121

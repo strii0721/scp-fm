@@ -36,28 +36,34 @@ for a different local matrix cache, `--output PATH` for another dataset director
 and `--verify` for an offline check of an existing dataset. This command performs
 no model fitting. A completed dataset is published by renaming its staging directory.
 
-The five folds use the same target assignment across the three cell lines.
-Each fold holds out one target group and trains on the remaining four. Include
-a training knockdown with at least 128 cells. The original 30% stratified training
-controls retain their row IDs. Test only knockdowns with at least 512 cells in the
-held-out group. Smaller held-out conditions stay excluded throughout that fold.
+One fixed split is shared by all models and seeds. A knockdown with at least
+512 cells in a given line contributes all its cells to the test set. Exclude
+every test target across all cell lines from training, even in lines where
+it has fewer than 512 cells. Other conditions enter the training set with
+at least 128 cells. Shuffle the sorted training targets with Python seed
+6427 and reserve the first 10% for internal validation. The original 30%
+fitting and 10% validation control cells retain their IDs. No controls enter
+the test set. Only fitting cells enter PCA, variance ranking and MMD calibration.
 
 Under `outputs/pop_fm/` the shared files are:
 
-* `data/manifest.json` records target folds, seed settings, counts and hashes.
-* `data/folds.csv` and `data/conditions.csv` report group sizes and assignments.
-  The training cell total includes controls. The training condition count excludes them.
+* `data/manifest.json` records settings, fit statistics and checksums.
+* `data/targets.json` lists training targets by internal role and the test targets.
+* `data/summary.csv` and `data/conditions.csv` report counts and exclusions.
+  Cell totals include controls. The condition counts exclude them.
 * `data/<line>/rows.npz` contains raw-order labels, batches, barcodes and two
   Boolean masks `train` and `test`. Rows with neither flag are excluded.
-* `data/<line>/B*.npz` contains statistics fitted on that fold's training cells.
-  Each fold report in the manifest also records its three training MMD bandwidths.
-* `sampling/<line>/B*.npz` stores sorted condition names and `pairs` with axes
+* `data/<line>/train.npz` holds the original row indices for fitting and internal
+  validation. Their disjoint union is exactly the training set.
+* `data/<line>/statistics.npz` contains the PCA, projections and feature ranking.
+  The manifest records the three MMD bandwidths for the line.
+* `sampling/<line>.npz` stores sorted condition names and `pairs` with axes
   condition, X/Y, round, cell. For each of 100 rounds, permute all test rows
   in the condition and keep two disjoint consecutive groups of 128. Reuse
   the first 20 X draws for reconstruction across models and training seeds.
 
-Use `PopulationFold.load(root, manifest, case, line)` in `src.data.pop_partitions`
-to read the shared tables. Historical experiment entry points below retain
+Use `PopulationData.load(root, entry)` in `src.data.pop_partitions` for each
+entry in `manifest["datasets"]` to load row IDs and test draws. Historical experiment entry points below retain
 their own validation split, checkpoints and evaluation protocol. Do not use
 the shared test samples for model selection or early stopping.
 

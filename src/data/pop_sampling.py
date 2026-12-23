@@ -3,10 +3,10 @@
 import numpy as np
 
 
-def draw_pairs(rows, cells, rounds, *, seed, fold, line, condition):
+def draw_pairs(rows, cells, rounds, *, seed, line, condition):
     """Return row indices [query/candidate, round, cell] in permutation order.
 
-    Fold, cell line and condition are zero-based. The test seed is independent
+    Cell line and condition indices are zero-based. The test seed is independent
     of the training seed. Both evaluations use the same prefixes of these draws.
     """
     rows = np.asarray(rows)
@@ -16,7 +16,7 @@ def draw_pairs(rows, cells, rounds, *, seed, fold, line, condition):
     if np.any(ordered < 0) or np.any(ordered[1:] == ordered[:-1]):
         raise ValueError("Expected distinct nonnegative int64 row indices")
 
-    stream = (seed, fold, line, condition)
+    stream = (seed, line, condition)
     for value in (*stream, cells, rounds):
         if (
             isinstance(value, bool)
