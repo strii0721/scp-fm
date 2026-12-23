@@ -1,11 +1,9 @@
-_base_: ../base/pop_refine.yaml
+_base_:
+  - ../base/pop_refine.yaml
+  - ../base/pop_mlp.yaml
 runtime:
   exp_name: exp_009_refine
 variant:
   encoder_checkpoint: outputs/exp_002_refine/runs/seed_{seed}/best.pt
-  mlp:
-    width: 512
-    hidden: 1024
-    blocks: 2
 train:
   lambda_orth: 0.0

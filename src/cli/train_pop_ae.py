@@ -31,7 +31,7 @@ def load_pop_autoencoder_checkpoint(ckpt_path, gene_dim, model_cfg, device):
     return model
 
 
-def check_schedule(spec):
+def check_schedule(spec, *, check_monitor=True):
     if not 1 <= spec["min_epochs"] <= spec["epochs"]:
         raise ValueError("Invalid training epoch limits")
     if not 0 <= spec["warmup_steps"] < spec["min_epochs"] * spec["steps_per_epoch"]:
@@ -44,6 +44,8 @@ def check_schedule(spec):
         raise ValueError("Invalid learning rate settings")
     if type(spec["checkpoint_every"]) is not int or spec["checkpoint_every"] < 1:
         raise ValueError("checkpoint_every must be a positive integer")
+    if not check_monitor:
+        return
     settings = spec["monitor"]
     for field in ("cells", "every", "repeats", "ode_steps"):
         minimum = 2 if field == "cells" else 1

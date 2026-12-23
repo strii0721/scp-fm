@@ -24,6 +24,10 @@ run_py() {
   local module="$1"
   shift
 
+  local runner=(uv run --no-sync)
+  if [[ -n "${SCP_TASK_REQUIREMENTS:-}" ]]; then
+    runner+=(--with-requirements "$SCP_TASK_REQUIREMENTS")
+  fi
   local daemon_mode=0
   local exp_name=""
   local cfg_path=""
@@ -70,11 +74,11 @@ run_py() {
       mkdir -p "$log_dir"
     fi
     local console_log="${log_dir}/console.log"
-    nohup setsid uv run --no-sync python -m "$module" "${fwd_args[@]}" </dev/null >> "$console_log" 2>&1 &
+    nohup setsid "${runner[@]}" python -m "$module" "${fwd_args[@]}" </dev/null >> "$console_log" 2>&1 &
     local pid=$!
     echo "$pid" > "${log_dir}/run.pid"
     echo "[scp-fm] Started daemon PID=${pid} (exp=${exp_name}), console log: ${console_log}"
   else
-    uv run --no-sync python -m "$module" "${fwd_args[@]}"
+    "${runner[@]}" python -m "$module" "${fwd_args[@]}"
   fi
 }
