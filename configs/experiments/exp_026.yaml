@@ -1,0 +1,41 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_026/mmd
+  archive: data/PerturbDiff/replogle.h5ad
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-026
+  output_root: outputs
+  log_root: logs
+
+benchmark: perturbdiff
+cache_matrix_on_gpu: true
+perturbdiff:
+  protocol: perturbdiff
+  sha256: 2c53aadd1bbbaee7604b579b2592034a0b9d9bfa9eecfc6cdc622a9d2e205c77
+  split_file: replogle.yaml
+  split_sha256: 2ef0b31d4a9a33071e57ee72d2fb53097a1d52a0cbf430d64012ea8d360e4291
+  gene_file: replogle_real_selected_genes.pkl
+  gene_sha256: e2c1ddfb36b1e9c11ad3320ba7c6d57551a895b7203d51f8c80d2bee350dae79
+  splits: [1]
+  n_obs: 643413
+  n_vars: 6642
+  n_genes: 2000
+  heldout_line: hepg2
+  control_label: non-targeting
+  # The YAML lists candidates. Some have no measured cells in HepG2.
+  requested_targets: {validation: 104, test: 624}
+  observed_conditions: {train: 5319, validation: 60, test: 380}
+  perturbation_cells: {train: 572545, validation: 4825, test: 26878}
+  control_cells: {hepg2: 4976, jurkat: 12013, k562: 10691, rpe1: 11485}
+
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: all
+evaluation:
+  seed: 12121
+  rounds: 10
+  threads: 4

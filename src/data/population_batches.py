@@ -24,7 +24,8 @@ class PopulationBatches:
         self.fit, self.valid = sorted(train), sorted(valid)
         if (
             not self.valid
-            or "control" not in train
+            or not self.fit
+            or ("control" not in train and cfg.get("benchmark") != "perturbdiff")
             or set(train) & set(valid)
             or (set(train) | set(valid)) & set(data.test)
         ):

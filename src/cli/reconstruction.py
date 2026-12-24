@@ -18,7 +18,7 @@ import torch
 
 from src.cli.preprocess import digest, exclusive
 from src.cli.refine_train import fit
-from src.data import norman_biolord
+from src.data import norman_biolord, perturbdiff
 from src.data.norman import load_split, prepare
 from src.data.norman_sampling import NormanPopulations, population_loss
 from src.data.population_batches import PopulationBatches
@@ -28,6 +28,12 @@ from src.nn.variant_019 import build
 from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.config import load_config, resolve_exp_dirs, save_effective_config
 from src.utils.io import atomic_json_save
+
+_H5AD = {
+    "cellflow": norman_biolord,
+    "biolord": norman_biolord,
+    "perturbdiff": perturbdiff,
+}
 
 
 def _read(path):
@@ -48,8 +54,8 @@ def _metrics(cfg):
 
 def _load(cfg, split):
     root = Path(cfg["runtime"]["dataset_root"])
-    if cfg.get("benchmark") in ("cellflow", "biolord"):
-        data = norman_biolord.load_split(root, split, _dataset(cfg))
+    if cfg.get("benchmark") in _H5AD:
+        data = _H5AD[cfg["benchmark"]].load_split(root, split, _dataset(cfg))
         return PopulationBatches(data, cfg, split, data.train, data.valid)
     return NormanPopulations(load_split(root, split, cfg["norman"]), cfg, split)
 
@@ -75,9 +81,12 @@ def _plan(pop, cfg, folder, signature):
         "eval_genes": pop.data.eval_genes.tolist(),
         "model_genes": pop.data.x.shape[1],
     }
-    if cfg.get("benchmark") in ("cellflow", "biolord"):
+    if cfg.get("benchmark") in _H5AD:
         record["test_order"] = sorted(pop.data.test)
         record["groups"] = pop.data.groups
+    if cfg.get("benchmark") == "perturbdiff":
+        record["control_rows"] = pop.data.control.tolist()
+        record["genes"] = pop.data.genes.tolist()
     if cfg.get("benchmark") == "biolord":
         record["no_perturb_mse"] = cfg["evaluation"]["no_perturb_mse"][pop.split]
     folder.mkdir(parents=True, exist_ok=True)
@@ -99,8 +108,8 @@ def prepare_all(cfg, out, revision, archive=None):
     with exclusive(out / ".prepare.lock"):
         if stamp.exists() and _read(stamp)["signature"] != signature:
             raise ValueError("Configuration or revision differs from prior run")
-        h5ad = cfg.get("benchmark") in ("cellflow", "biolord")
-        prepare_fn = norman_biolord.prepare if h5ad else prepare
+        h5ad = _H5AD.get(cfg.get("benchmark"))
+        prepare_fn = h5ad.prepare if h5ad else prepare
         root = Path(rt["dataset_root"])
         with exclusive(root / ".prepare.lock") if h5ad else nullcontext():
             prepare_fn(Path(archive or rt["archive"]), root, _dataset(cfg))
@@ -159,7 +168,7 @@ def _average(results, metrics=METRICS):
     scores = {}
     for metric in metrics:
         values = [row[metric] for row in results]
-        if metric == "de_spearman_lfc_sig" and None in values:
+        if metric in ("de_spearman_lfc_sig", "de_spearman_sig") and None in values:
             scores[metric] = None
         elif None in values or not np.isfinite(values).all():
             raise ValueError(f"Invalid scores for {metric}")
@@ -240,8 +249,17 @@ def run_seed(cfg, out, stamp, split, seed, device):
         result = evaluate_rounds(pop, cfg, reference, digest([key, None]))
         atomic_json_save(result, reference / "done.json")
 
-    identity = digest([key, seed])
     dest = folder / "runs" / f"seed_{seed}"
+    identity = digest([key, seed])
+    model, trained = _fit_model(cfg, pop, dest, identity, seed, device)
+    result = evaluate_rounds(pop, cfg, dest, identity, seed, model, device)
+    result.update(
+        best_epoch=trained["best_epoch"], checkpoint=checksum(dest / "best.pt")
+    )
+    atomic_json_save(result, dest / "done.json")
+
+
+def _fit_model(cfg, pop, dest, identity, seed, device):
     dest.mkdir(parents=True, exist_ok=True)
     done = dest / "done.json"
     weights = dest / "best.pt"
@@ -267,9 +285,7 @@ def run_seed(cfg, out, stamp, split, seed, device):
     if trained["fingerprint"] != identity:
         raise ValueError("Incompatible fitted model")
     model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
-    result = evaluate_rounds(pop, cfg, dest, identity, seed, model, device)
-    result.update(best_epoch=trained["best_epoch"], checkpoint=checksum(weights))
-    atomic_json_save(result, done)
+    return model, trained
 
 
 def _summary_rows(cfg, out, stamp):
@@ -430,7 +446,9 @@ def main(expected=None):
     parser.add_argument("--config", required=True)
     parser.add_argument("--gpus", default="0")
     parser.add_argument(
-        "--stage", choices=("all", "prepare", "run", "summary"), default="all"
+        "--stage",
+        choices=("all", "prepare", "train", "reference", "run", "summary"),
+        default="all",
     )
     parser.add_argument("--seed", type=int)
     parser.add_argument("--split", type=int)
@@ -438,12 +456,14 @@ def main(expected=None):
     args = parser.parse_args()
     cfg = load_config(args.config)
     benchmark = cfg.get("benchmark", "norman")
-    if benchmark not in ("norman", "cellflow", "biolord") or (
-        expected and benchmark != expected
-    ):
+    if benchmark not in ("norman", *_H5AD) or (expected and benchmark != expected):
         parser.error("The selected benchmark does not match this entry point")
-    if benchmark in ("cellflow", "biolord") and _dataset(cfg)["protocol"] != benchmark:
+    if benchmark in _H5AD and _dataset(cfg)["protocol"] != benchmark:
         parser.error("The dataset protocol differs from the benchmark")
+    if args.stage in {"reference", "train"} and benchmark != "perturbdiff":
+        parser.error(
+            "A separate reference or training stage is only available for PerturbDiff"
+        )
     if benchmark == "biolord":
         references = cfg["evaluation"]["no_perturb_mse"]
         if set(references) != set(_dataset(cfg)["splits"]) or not all(
@@ -457,7 +477,7 @@ def main(expected=None):
     cards = args.gpus.split(",")
     if not all(c.isdecimal() for c in cards) or len(set(map(int, cards))) != len(cards):
         parser.error("Provide distinct GPU indices separated by commas")
-    if args.stage == "run":
+    if args.stage in {"run", "train"}:
         if (
             len(cards) != 1
             or args.seed not in cfg["seeds"]
@@ -482,6 +502,10 @@ def main(expected=None):
     stamp = _read(out / "prepared.json")
     if stamp["signature"] != digest([cfg, revision]):
         raise ValueError("Configuration or revision changed after preparation")
+    if benchmark == "perturbdiff":
+        from src.cli.exp_026 import execute
+
+        return execute(args, cfg, out, stamp, log, cards)
     if args.stage == "run":
         with exclusive(out / f".split-{args.split}-seed-{args.seed}.lock"):
             run_seed(cfg, out, stamp, args.split, args.seed, torch.device("cuda:0"))
