@@ -1,0 +1,4 @@
+benchmark: cellflow
+checkpoints: retrain
+target_cells: 500
+generation_batch_size: 8
