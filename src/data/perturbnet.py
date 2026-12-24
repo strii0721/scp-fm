@@ -32,6 +32,7 @@ class PerturbNetSplit:
     fingerprint: str
     groups: dict[str, str]
     table4: frozenset[str]
+    full_test: dict[str, np.ndarray] | None = None
 
 
 def _markers(data, genes, conditions, cfg):
@@ -231,6 +232,7 @@ def load_split(root: Path, split: int, cfg: dict) -> PerturbNetSplit:
         return grouped_rows(labels, keep & np.isin(labels, fold[role]))
 
     test = pools("test")
+    full_test = dict(test)
     for k, ids in fold["capped"].items():
         if (
             len(set(ids)) != len(ids)
@@ -244,6 +246,7 @@ def load_split(root: Path, split: int, cfg: dict) -> PerturbNetSplit:
         train=pools("train"),
         valid=pools("valid"),
         test=test,
+        full_test=full_test,
         eval_genes=np.asarray(
             [manifest["markers"][k] for k in sorted(test)], dtype=np.int64
         ),
