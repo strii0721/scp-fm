@@ -12,6 +12,7 @@ pooled=0
 args=()
 while (( $# )); do
   case "$1" in
+    --full-input) pooled=1; args+=("$1"); shift ;;
     --pooled) pooled=1; shift ;;
     --loss)
       case "${2:-}" in
