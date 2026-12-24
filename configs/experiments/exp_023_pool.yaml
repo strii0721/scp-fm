@@ -1,0 +1,4 @@
+benchmark: perturbnet
+checkpoints: retrain
+target_cells: observed
+generation_batch_size: 8
