@@ -81,7 +81,15 @@ def evaluate(pop, predictions, dest, round_id):
         or any(len(np.unique(g)) != N_DE for g in genes)
     ):
         raise ValueError("Inconsistent PerturbNet conditions or DE genes")
-    if predictions is not None and predictions.shape != (
+    if isinstance(predictions, dict):
+        if set(predictions) != set(labels) or any(
+            not isinstance(values, np.ndarray)
+            or values.shape != (len(data.test[k]), data.x.shape[1])
+            for k, values in predictions.items()
+        ):
+            raise ValueError("Invalid pooled PerturbNet predictions")
+        predictions = [predictions[k] for k in labels]
+    elif predictions is not None and predictions.shape != (
         len(labels),
         pop.cells,
         data.x.shape[1],
