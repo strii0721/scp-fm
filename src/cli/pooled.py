@@ -86,13 +86,15 @@ def get_model(cfg, pop, seed, plan, source, dest, policy, device, train):
     marker = folder / "model.json"
     if marker.exists() and base._read(marker) != receipt:
         raise ValueError("Weights or registered model changed")
-    atomic_json_save(receipt, marker)
+    if not marker.exists():
+        atomic_json_save(receipt, marker)
     return model.eval(), receipt
 
 
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full-input", action="store_true")
     parser.add_argument("--config", required=True)
     parser.add_argument("--protocol", required=True)
     parser.add_argument("--stage", choices=("train", "run", "summary"), required=True)
@@ -106,6 +108,12 @@ def main():
     cfg_root = cfg["runtime"]
     source = Path(cfg_root["output_root"]) / cfg_root["exp_name"]
     dest = source.parent / "pooled" / source.name
+    pool_root = dest
+    if args.full_input:
+        if source.name != "mk_mmd" or args.stage == "train":
+            parser.error("Full input requires the fitted multi-kernel model")
+        spec = dict(spec, full_input=True)
+        dest = source.parent / "full_input" / source.name
     if args.stage == "summary":
         from src.cli.pooled_scores import summarize
 
@@ -128,11 +136,19 @@ def main():
             args.seed,
             plan,
             source,
-            dest,
+            pool_root,
             spec["checkpoints"],
             device,
             args.stage == "train",
         )
+        if args.full_input:
+            rel = folder.relative_to(dest)
+            paired = base._read(pool_root / rel / "done.json")
+            if any(paired.get(k) != v for k, v in meta.items()) or paired[
+                "protocol"
+            ] != load_config(args.protocol):
+                raise ValueError("Different fitted model or evaluation protocol")
+            atomic_json_save(meta, folder / "model.json")
         if args.stage == "run":
             from src.cli.pooled_scores import run
 

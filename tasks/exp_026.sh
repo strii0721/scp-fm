@@ -18,6 +18,7 @@ while (( $# )); do
       esac
       args+=("$1" "$2")
       shift 2 ;;
+    --full-input) pooled=1; args+=("$1"); shift ;;
     --pooled) pooled=1; shift ;;
     --loss)
       case "${2:-}" in
