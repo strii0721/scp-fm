@@ -21,6 +21,7 @@ class PopulationBatches:
         self.data = data
         self.split = split
         self.cells = cfg["cells"]
+        self.evaluation_threads = cfg["evaluation"].get("threads", 1)
         self.fit, self.valid = sorted(train), sorted(valid)
         if (
             not self.valid

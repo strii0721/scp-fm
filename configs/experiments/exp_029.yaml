@@ -1,0 +1,80 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_029/mmd
+  archive: data/PopPert
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-029
+  output_root: outputs
+  log_root: logs
+
+benchmark: poppert
+cache_matrix_on_gpu: true
+poppert:
+  protocol: poppert
+  splits: [1, 2, 3]
+  vocab: vocab.json
+  vocab_sha256: 70631ddb76d70b1fc75e824c7d02779631aac601dfc10dfa1ed28df679e2dcfa
+  # PopPert inference.py samples controls in source-row order before scoring.
+  # EXP_029 restricts this pool to the evaluated cell line.
+  control_limit: 2000
+  control_seed: 42
+  datasets:
+    - name: norman
+      file: norman_data.pt
+      sha256: f08c99fc93f8ebe93872d1298097ca09afe31add0d20a714366b89de7c8ef296
+      split_file: configs/norman.toml
+      split_sha256: 3d3bf03dbd4de413dcd7e69da07f485497d5959288e218f80dad8d519695900f
+      controlled_line: K562
+      n_source: 53508
+      n_hvg: 5000
+      n_genes: 4356
+      gene_sha256: 1b65671caeab1170fa87c9c445560bba33b3f304a1d4fc7180ef3deceb5f5ecc
+      cells: {K562: 53508}
+      conditions: {K562: 101}
+      controls: {K562: 7353}
+      validation_cells: 4113
+      test_cells: 9923
+      split_conditions: [71, 10, 20]
+    - name: adamson
+      file: adamson_data.pt
+      sha256: 458fd4f42b23a12031ca83d72d06cf97aa957ae5bdd20236c47e58fa81319ca5
+      split_file: configs/adamson.toml
+      split_sha256: 54da451d2b692d92ce856a8b195ac9132e465d27c620cb57033a486f2a8d1558
+      controlled_line: K562
+      n_source: 63585
+      n_hvg: 5000
+      n_genes: 4399
+      gene_sha256: 888d23f04625bd76c6a00d49fd31c5e25e3879b2f1549a07e702189e22e0524e
+      cells: {K562: 63585}
+      conditions: {K562: 76}
+      controls: {K562: 24263}
+      validation_cells: 3859
+      test_cells: 6601
+      split_conditions: [54, 7, 15]
+    - name: replogle
+      file: replogle.h5ad
+      sha256: 2c53aadd1bbbaee7604b579b2592034a0b9d9bfa9eecfc6cdc622a9d2e205c77
+      split_file: configs/replogle.toml
+      split_sha256: 5bffa5332bcaf8d1f190daeaadbe38ca18831b15dd7b0816901578726f28f7a1
+      controlled_line: hepg2
+      n_source: 643413
+      n_hvg: 2000
+      n_genes: 1964
+      gene_sha256: 06145d6762348f6d0c7cb165484dc833d0921b512bb8634ee2a09bdc96902e71
+      cells: {hepg2: 95536, jurkat: 181846, k562: 185440, rpe1: 172125}
+      conditions: {hepg2: 1320, jurkat: 1508, k562: 1358, rpe1: 1477}
+      controls: {hepg2: 4976, jurkat: 12013, k562: 10691, rpe1: 11485}
+      validation_cells: 4825
+      test_cells: 26569
+      split_conditions: [887, 60, 373]
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: all
+evaluation:
+  seed: 12121
+  rounds: 10
+  threads: 4
