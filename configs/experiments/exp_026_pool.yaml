@@ -1,0 +1,4 @@
+benchmark: perturbdiff
+checkpoints: restore
+target_cells: observed
+generation_batch_size: 8

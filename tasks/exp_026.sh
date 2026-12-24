@@ -8,6 +8,7 @@ source "$(dirname "$0")/../scripts/_common.sh"
 export CUDA_DEVICE_ORDER=PCI_BUS_ID OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export PYTHONDONTWRITEBYTECODE=1
 config=configs/experiments/exp_026.yaml
+pooled=0
 args=()
 while (( $# )); do
   case "$1" in
@@ -17,6 +18,7 @@ while (( $# )); do
       esac
       args+=("$1" "$2")
       shift 2 ;;
+    --pooled) pooled=1; shift ;;
     --loss)
       case "${2:-}" in
         mmd) config=configs/experiments/exp_026.yaml ;;
@@ -27,4 +29,8 @@ while (( $# )); do
     *) args+=("$1"); shift ;;
   esac
 done
+if (( pooled )); then
+  run_py src.cli.pooled --config "$config" --protocol configs/experiments/exp_026_pool.yaml "${args[@]}"
+  exit
+fi
 run_py src.cli.reconstruction --config "$config" "${args[@]}"
