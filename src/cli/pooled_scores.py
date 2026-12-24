@@ -44,16 +44,23 @@ def run(cfg, spec, pop, model, device, meta, folder):
             _check(dest, identity)
             continue
         plan = make_plan(pop, spec, evaluation["seed"], r)
-        values = reconstruct(
-            model,
-            pop,
-            plan,
-            meta["seed"],
-            evaluation["seed"],
-            r,
-            device,
-            spec["generation_batch_size"],
-        )
+        if spec.get("full_input"):
+            from src.data.full_input import reconstruct_full
+
+            values, plan = reconstruct_full(
+                model, pop, plan, meta["seed"], evaluation["seed"], r, device
+            )
+        else:
+            values = reconstruct(
+                model,
+                pop,
+                plan,
+                meta["seed"],
+                evaluation["seed"],
+                r,
+                device,
+                spec["generation_batch_size"],
+            )
         scores = pooled_adapter.evaluate(pop, values, dest, evaluation_cfg, r)
         save_output(dest / "reconstructed.npz", values, plan)
         del values
@@ -101,7 +108,11 @@ def summarize(cfg, spec, source, dest):
                 continue
             folder = dest / f"split_{split}" / "runs" / f"seed_{seed}"
             meta = _read(folder / "model.json")
-            weights = source if spec["checkpoints"] == "restore" else dest
+            weights = (
+                source
+                if spec["checkpoints"] == "restore"
+                else source.parent / "pooled" / source.name
+            )
             if (
                 meta["plan"] != prior["plans"][str(split)]
                 or meta["seed"] != seed
