@@ -46,10 +46,10 @@ def _metrics(cfg):
     }[cfg.get("benchmark", "norman")]
 
 
-def _load(cfg, split):
+def _load(cfg, split, dataset=None):
     root = Path(cfg["runtime"]["dataset_root"])
-    if cfg.get("benchmark") in ("cellflow", "biolord"):
-        data = norman_biolord.load_split(root, split, _dataset(cfg))
+    if dataset or cfg.get("benchmark") in ("cellflow", "biolord"):
+        data = (dataset or norman_biolord).load_split(root, split, _dataset(cfg))
         return PopulationBatches(data, cfg, split, data.train, data.valid)
     return NormanPopulations(load_split(root, split, cfg["norman"]), cfg, split)
 
@@ -78,6 +78,11 @@ def _plan(pop, cfg, folder, signature):
     if cfg.get("benchmark") in ("cellflow", "biolord"):
         record["test_order"] = sorted(pop.data.test)
         record["groups"] = pop.data.groups
+    if hasattr(pop.data, "control") and hasattr(pop.data, "genes"):
+        record["test_order"] = sorted(pop.data.test)
+        record["groups"] = pop.data.groups
+        record["genes"] = pop.data.genes.tolist()
+        record["control_rows"] = pop.data.control.tolist()
     if cfg.get("benchmark") == "biolord":
         record["no_perturb_mse"] = cfg["evaluation"]["no_perturb_mse"][pop.split]
     folder.mkdir(parents=True, exist_ok=True)
@@ -92,22 +97,24 @@ def _plan(pop, cfg, folder, signature):
     return digest(record)
 
 
-def prepare_all(cfg, out, revision, archive=None):
+def prepare_all(cfg, out, revision, archive=None, dataset=None):
     rt = cfg["runtime"]
     signature = digest([cfg, revision])
     stamp = out / "prepared.json"
     with exclusive(out / ".prepare.lock"):
         if stamp.exists() and _read(stamp)["signature"] != signature:
             raise ValueError("Configuration or revision differs from prior run")
-        h5ad = cfg.get("benchmark") in ("cellflow", "biolord")
-        prepare_fn = norman_biolord.prepare if h5ad else prepare
+        h5ad = dataset or cfg.get("benchmark") in ("cellflow", "biolord")
+        prepare_fn = (dataset or norman_biolord).prepare if h5ad else prepare
         root = Path(rt["dataset_root"])
         with exclusive(root / ".prepare.lock") if h5ad else nullcontext():
             prepare_fn(Path(archive or rt["archive"]), root, _dataset(cfg))
         plans = {}
         for split in _dataset(cfg)["splits"]:
             folder = out / f"split_{split}"
-            plans[str(split)] = _plan(_load(cfg, split), cfg, folder, signature)
+            plans[str(split)] = _plan(
+                _load(cfg, split, dataset), cfg, folder, signature
+            )
         result = {"signature": signature, "revision": revision, "plans": plans}
         if stamp.exists() and _read(stamp) != result:
             raise ValueError("The prepared inputs changed")
@@ -240,8 +247,17 @@ def run_seed(cfg, out, stamp, split, seed, device):
         result = evaluate_rounds(pop, cfg, reference, digest([key, None]))
         atomic_json_save(result, reference / "done.json")
 
-    identity = digest([key, seed])
     dest = folder / "runs" / f"seed_{seed}"
+    identity = digest([key, seed])
+    model, trained = _fit_model(cfg, pop, dest, identity, seed, device)
+    result = evaluate_rounds(pop, cfg, dest, identity, seed, model, device)
+    result.update(
+        best_epoch=trained["best_epoch"], checkpoint=checksum(dest / "best.pt")
+    )
+    atomic_json_save(result, dest / "done.json")
+
+
+def _fit_model(cfg, pop, dest, identity, seed, device):
     dest.mkdir(parents=True, exist_ok=True)
     done = dest / "done.json"
     weights = dest / "best.pt"
@@ -267,9 +283,7 @@ def run_seed(cfg, out, stamp, split, seed, device):
     if trained["fingerprint"] != identity:
         raise ValueError("Incompatible fitted model")
     model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
-    result = evaluate_rounds(pop, cfg, dest, identity, seed, model, device)
-    result.update(best_epoch=trained["best_epoch"], checkpoint=checksum(weights))
-    atomic_json_save(result, done)
+    return model, trained
 
 
 def _summary_rows(cfg, out, stamp):
@@ -383,7 +397,7 @@ def summarize(cfg, out, stamp):
     return results
 
 
-def launch(config, cfg, log, cards):
+def launch(config, cfg, log, cards, module="src.cli.reconstruction"):
     jobs = list(product(_dataset(cfg)["splits"], cfg["seeds"]))
 
     def worker(card, assigned):
@@ -396,7 +410,7 @@ def launch(config, cfg, log, cards):
                         sys.executable,
                         "-u",
                         "-m",
-                        "src.cli.reconstruction",
+                        module,
                         "--config",
                         config,
                         "--stage",
@@ -424,25 +438,28 @@ def launch(config, cfg, log, cards):
             w.result()
 
 
-def main(expected=None):
+def main(expected=None, *, dataset=None, evaluator=None, module=None):
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--gpus", default="0")
-    parser.add_argument(
-        "--stage", choices=("all", "prepare", "run", "summary"), default="all"
-    )
+    stages = ["all", "prepare", "run", "summary"]
+    if dataset is not None:
+        stages.extend(("reference", "train"))
+    parser.add_argument("--stage", choices=stages, default="all")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--split", type=int)
     parser.add_argument("--archive", help="Local copy of the source dataset")
     args = parser.parse_args()
     cfg = load_config(args.config)
     benchmark = cfg.get("benchmark", "norman")
-    if benchmark not in ("norman", "cellflow", "biolord") or (
+    if (dataset is None and benchmark not in ("norman", "cellflow", "biolord")) or (
         expected and benchmark != expected
     ):
         parser.error("The selected benchmark does not match this entry point")
-    if benchmark in ("cellflow", "biolord") and _dataset(cfg)["protocol"] != benchmark:
+    if (dataset or benchmark in ("cellflow", "biolord")) and _dataset(cfg)[
+        "protocol"
+    ] != benchmark:
         parser.error("The dataset protocol differs from the benchmark")
     if benchmark == "biolord":
         references = cfg["evaluation"]["no_perturb_mse"]
@@ -457,7 +474,7 @@ def main(expected=None):
     cards = args.gpus.split(",")
     if not all(c.isdecimal() for c in cards) or len(set(map(int, cards))) != len(cards):
         parser.error("Provide distinct GPU indices separated by commas")
-    if args.stage == "run":
+    if args.stage in {"run", "train"}:
         if (
             len(cards) != 1
             or args.seed not in cfg["seeds"]
@@ -465,6 +482,11 @@ def main(expected=None):
         ):
             parser.error("run requires one GPU, a registered --split and --seed")
         os.environ["CUDA_VISIBLE_DEVICES"] = cards[0]
+    elif args.stage == "reference":
+        if args.seed is not None or (
+            args.split is not None and args.split not in _dataset(cfg)["splits"]
+        ):
+            parser.error("reference accepts only a registered split and no seed")
     elif args.split is not None or args.seed is not None:
         parser.error("Use --stage run to specify one split and seed")
     if args.archive and args.stage not in {"all", "prepare"}:
@@ -478,10 +500,14 @@ def main(expected=None):
     _, out, log = resolve_exp_dirs(cfg)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if args.stage in {"all", "prepare"}:
-        prepare_all(cfg, out, revision, args.archive)
+        prepare_all(cfg, out, revision, args.archive, dataset)
     stamp = _read(out / "prepared.json")
     if stamp["signature"] != digest([cfg, revision]):
         raise ValueError("Configuration or revision changed after preparation")
+    if dataset is not None:
+        from src.cli.paired import execute
+
+        return execute(args, cfg, out, stamp, log, cards, dataset, evaluator, module)
     if args.stage == "run":
         with exclusive(out / f".split-{args.split}-seed-{args.seed}.lock"):
             run_seed(cfg, out, stamp, args.split, args.seed, torch.device("cuda:0"))
