@@ -86,7 +86,7 @@ def pooled_scores(paths):
     return _medians(values)
 
 
-def evaluate(pop, predictions, dest, round_id):
+def evaluate(pop, predictions, dest, round_id, *, target_cells=None):
     """Write one score per test condition and the within-split medians."""
     data, draw = pop.data, pop.inputs[round_id]
     labels = sorted(data.test)
@@ -99,7 +99,21 @@ def evaluate(pop, predictions, dest, round_id):
         or not np.isfinite(pca).all()
     ):
         raise ValueError("Inconsistent CellFlow conditions, groups or PCA")
-    if predictions is not None and (
+    if isinstance(predictions, dict):
+        if (
+            not isinstance(target_cells, int)
+            or target_cells <= 0
+            or set(predictions) != set(labels)
+            or any(
+                not isinstance(values, np.ndarray)
+                or values.shape != (target_cells, data.x.shape[1])
+                or not np.isfinite(values).all()
+                for values in predictions.values()
+            )
+        ):
+            raise ValueError("Invalid pooled CellFlow predictions")
+        predictions = [predictions[k] for k in labels]
+    elif predictions is not None and (
         predictions.shape != (len(labels), pop.cells, data.x.shape[1])
         or not np.isfinite(predictions).all()
     ):
