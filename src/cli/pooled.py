@@ -41,7 +41,9 @@ def get_model(cfg, pop, seed, plan, source, dest, policy, device, train):
     if policy == "restore":
         prior = source / rel
         record = base._read(prior / "done.json")
-        if record["identity"] != identity or record["checkpoint"] != checksum(prior / "best.pt"):
+        if record["identity"] != identity or record["checkpoint"] != checksum(
+            prior / "best.pt"
+        ):
             raise ValueError("Mismatched original model or weights")
         weights = prior / "best.pt"
     elif policy == "retrain":
@@ -55,8 +57,17 @@ def get_model(cfg, pop, seed, plan, source, dest, policy, device, train):
                     shutil.copyfile(valid, copied)
                 if checksum(copied) != checksum(valid):
                     raise ValueError("Different fixed validation populations")
-            fit(model, pop, cfg, seed, folder, device, identity,
-                loss_fn=population_loss, monitor=None)
+            fit(
+                model,
+                pop,
+                cfg,
+                seed,
+                folder,
+                device,
+                identity,
+                loss_fn=population_loss,
+                monitor=None,
+            )
     else:
         raise ValueError("Expected restore or retrain")
     trained = base._read(prior / "fit.json")
@@ -64,8 +75,14 @@ def get_model(cfg, pop, seed, plan, source, dest, policy, device, train):
         raise ValueError("Model does not belong to this split and seed")
     sha = checksum(weights)
     model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
-    receipt = {"plan": plan, "seed": seed, "split": pop.split, "checkpoint": sha,
-               "source": policy, "best_epoch": trained["best_epoch"]}
+    receipt = {
+        "plan": plan,
+        "seed": seed,
+        "split": pop.split,
+        "checkpoint": sha,
+        "source": policy,
+        "best_epoch": trained["best_epoch"],
+    }
     marker = folder / "model.json"
     if marker.exists() and base._read(marker) != receipt:
         raise ValueError("Weights or registered model changed")
@@ -78,7 +95,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--protocol", required=True)
-    parser.add_argument("--stage", choices=("train",), required=True)
+    parser.add_argument("--stage", choices=("train", "run", "summary"), required=True)
     parser.add_argument("--gpus", default="0")
     parser.add_argument("--split", type=int)
     parser.add_argument("--seed", type=int)
@@ -89,7 +106,14 @@ def main():
     cfg_root = cfg["runtime"]
     source = Path(cfg_root["output_root"]) / cfg_root["exp_name"]
     dest = source.parent / "pooled" / source.name
-    if args.seed not in cfg["seeds"] or args.split not in cfg[cfg["benchmark"]]["splits"]:
+    if args.stage == "summary":
+        from src.cli.pooled_scores import summarize
+
+        return summarize(cfg, spec, source, dest)
+    if (
+        args.seed not in cfg["seeds"]
+        or args.split not in cfg[cfg["benchmark"]]["splits"]
+    ):
         parser.error("Specify a registered --seed and --split")
     if not args.gpus.isdecimal():
         parser.error("Use one GPU per worker")
@@ -98,9 +122,24 @@ def main():
     pop, plan = load_population(cfg, source, args.split)
     folder = dest / f"split_{args.split}" / "runs" / f"seed_{args.seed}"
     with exclusive(folder / ".worker.lock"):
-        get_model(cfg, pop, args.seed, plan, source, dest,
-                                spec["checkpoints"], device, args.stage == "train")
-    print("Finished", args.stage, cfg_root["exp_name"], args.split, args.seed, flush=True)
+        model, meta = get_model(
+            cfg,
+            pop,
+            args.seed,
+            plan,
+            source,
+            dest,
+            spec["checkpoints"],
+            device,
+            args.stage == "train",
+        )
+        if args.stage == "run":
+            from src.cli.pooled_scores import run
+
+            run(cfg, spec, pop, model, device, meta, folder)
+    print(
+        "Finished", args.stage, cfg_root["exp_name"], args.split, args.seed, flush=True
+    )
 
 
 if __name__ == "__main__":

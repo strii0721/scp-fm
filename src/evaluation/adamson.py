@@ -17,7 +17,16 @@ def evaluate(pop, predictions, dest, reference_mse, round_id):
         raise ValueError("Inconsistent order of test conditions")
     if not np.isfinite(reference_mse) or reference_mse <= 0:
         raise ValueError("Expected positive no-perturbation MSE")
-    if predictions is not None and (
+    if isinstance(predictions, dict):
+        if set(predictions) != set(labels) or any(
+            not isinstance(values, np.ndarray)
+            or values.shape != (len(data.test[k]), data.x.shape[1])
+            or not np.isfinite(values).all()
+            for k, values in predictions.items()
+        ):
+            raise ValueError("Invalid pooled predictions for measured cell counts")
+        predictions = [predictions[k] for k in labels]
+    elif predictions is not None and (
         predictions.shape != (len(labels), pop.cells, data.x.shape[1])
         or not np.isfinite(predictions).all()
     ):
