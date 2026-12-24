@@ -76,7 +76,10 @@ def fit(
         best_val = min(row["validation"] for row in history)
         del saved
     validation = data.plan(
-        "valid", spec["validation_batches"], batch, spec["validation_seed"]
+        "valid",
+        spec["validation_batches"],
+        spec.get("validation_batch_size", batch),
+        spec["validation_seed"],
     )
     saved_plan = np.load(dest.parent.parent / "validation.npy")
     np.testing.assert_array_equal(validation, saved_plan)
