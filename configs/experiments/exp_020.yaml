@@ -1,0 +1,38 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_020/mmd
+  archive: data/CellFlow/norman2019_biolord.h5ad
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-020
+  output_root: outputs
+  log_root: logs
+
+benchmark: cellflow
+cache_matrix_on_gpu: true
+cellflow:
+  protocol: cellflow
+  sha256: 02711fcc842000bc51c10e6c1277ebcab9333988e356ee1472231fc7716e76b1
+  splits: [1, 2, 3, 4, 5]
+  n_obs: 89357
+  n_vars: 5045
+  test_conditions: [107, 117, 109, 111, 117]
+  control_seed: 2024
+  heldout_controls: 500
+  # Rows used for each PCA fit in the published preprocessing notebook.
+  cellflow_sizes:
+    - [49349, 11254, 29254]
+    - [50535, 4550, 34772]
+    - [47615, 11472, 30770]
+    - [51692, 8205, 29960]
+    - [47694, 8568, 33595]
+
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: all
+evaluation:
+  seed: 12121
+  rounds: 10
