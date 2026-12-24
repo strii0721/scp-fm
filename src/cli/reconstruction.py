@@ -18,16 +18,19 @@ import torch
 
 from src.cli.preprocess import digest, exclusive
 from src.cli.refine_train import fit
-from src.data import norman_biolord
+from src.data import norman_biolord, perturbnet
 from src.data.norman import load_split, prepare
 from src.data.norman_sampling import NormanPopulations, population_loss
 from src.data.population_batches import PopulationBatches
 from src.evaluation import biolord, cellflow
+from src.evaluation import perturbnet as perturbnet_scores
 from src.evaluation.norman import METRICS, evaluate
 from src.nn.variant_019 import build
 from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.config import load_config, resolve_exp_dirs, save_effective_config
 from src.utils.io import atomic_json_save
+
+H5AD = {"cellflow": norman_biolord, "biolord": norman_biolord, "perturbnet": perturbnet}
 
 
 def _read(path):
@@ -41,6 +44,7 @@ def _dataset(cfg):
 def _metrics(cfg):
     return {
         "cellflow": cellflow.METRICS,
+        "perturbnet": perturbnet_scores.METRICS,
         "biolord": biolord.METRICS,
         "norman": METRICS,
     }[cfg.get("benchmark", "norman")]
@@ -48,8 +52,8 @@ def _metrics(cfg):
 
 def _load(cfg, split):
     root = Path(cfg["runtime"]["dataset_root"])
-    if cfg.get("benchmark") in ("cellflow", "biolord"):
-        data = norman_biolord.load_split(root, split, _dataset(cfg))
+    if cfg.get("benchmark") in H5AD:
+        data = H5AD[cfg["benchmark"]].load_split(root, split, _dataset(cfg))
         return PopulationBatches(data, cfg, split, data.train, data.valid)
     return NormanPopulations(load_split(root, split, cfg["norman"]), cfg, split)
 
@@ -78,6 +82,17 @@ def _plan(pop, cfg, folder, signature):
     if cfg.get("benchmark") in ("cellflow", "biolord"):
         record["test_order"] = sorted(pop.data.test)
         record["groups"] = pop.data.groups
+    if cfg.get("benchmark") == "perturbnet":
+        # Store the exact capped reference populations, including their original row IDs.
+        record["test_order"] = sorted(pop.data.test)
+        source = Path(cfg["evaluation"]["table4_list"])
+        if checksum(source) != cfg["evaluation"]["table4_sha256"]:
+            raise ValueError("PerturbNet Table 4 condition list changed")
+        included = sorted(pop.data.table4)
+        if included != _read(source)[str(pop.split)]:
+            raise ValueError("PerturbNet subgroup differs from the authors' Table 4")
+        record["table4"] = included
+        record["reference_rows"] = {key: v.tolist() for key, v in pop.data.test.items()}
     if cfg.get("benchmark") == "biolord":
         record["no_perturb_mse"] = cfg["evaluation"]["no_perturb_mse"][pop.split]
     folder.mkdir(parents=True, exist_ok=True)
@@ -99,8 +114,8 @@ def prepare_all(cfg, out, revision, archive=None):
     with exclusive(out / ".prepare.lock"):
         if stamp.exists() and _read(stamp)["signature"] != signature:
             raise ValueError("Configuration or revision differs from prior run")
-        h5ad = cfg.get("benchmark") in ("cellflow", "biolord")
-        prepare_fn = norman_biolord.prepare if h5ad else prepare
+        h5ad = cfg.get("benchmark") in H5AD
+        prepare_fn = H5AD[cfg["benchmark"]].prepare if h5ad else prepare
         root = Path(rt["dataset_root"])
         with exclusive(root / ".prepare.lock") if h5ad else nullcontext():
             prepare_fn(Path(archive or rt["archive"]), root, _dataset(cfg))
@@ -202,6 +217,8 @@ def evaluate_rounds(pop, cfg, dest, identity, seed=None, model=None, device=None
                 )
             if cfg.get("benchmark") == "cellflow":
                 scores = cellflow.evaluate(pop, pred, folder, r)
+            elif cfg.get("benchmark") == "perturbnet":
+                scores = perturbnet_scores.evaluate(pop, pred, folder, r)
             elif cfg.get("benchmark") == "biolord":
                 denom = cfg["evaluation"]["no_perturb_mse"][pop.split]
                 scores = biolord.evaluate(pop, pred, folder, denom, r)
@@ -297,7 +314,7 @@ def _summary_rows(cfg, out, stamp):
             for r, record in enumerate(rounds):
                 if record["round"] != r or record["identity"] != digest([identity, r]):
                     raise ValueError("Unexpected evaluation round")
-            if cfg.get("benchmark") in ("cellflow", "biolord"):
+            if cfg.get("benchmark") in H5AD:
                 for record in rounds:
                     round_dir = path / f"round_{record['round']:02d}"
                     if (
@@ -311,8 +328,11 @@ def _summary_rows(cfg, out, stamp):
             yield split, seed, scores, rounds
 
 
-def _cellflow_summary(cfg, out, rows):
+def _pooled_summary(cfg, out, rows, **options):
     """Pool condition/split pairs per category before averaging over draws and seeds."""
+    evaluator = {"cellflow": cellflow, "perturbnet": perturbnet_scores}[
+        cfg["benchmark"]
+    ]
     splits = _dataset(cfg)["splits"]
     metrics = _metrics(cfg)
     results = {}
@@ -326,7 +346,7 @@ def _cellflow_summary(cfg, out, rows):
                     out / f"split_{s}" / name / f"round_{r:02d}" / "results.csv"
                     for s in splits
                 ]
-                scores = cellflow.pooled_scores(tables)
+                scores = evaluator.pooled_scores(tables, **options)
                 draw_scores.append(scores)
                 rows.append(
                     [label, "pooled", seed, r, "", *(scores[k] for k in metrics)]
@@ -358,8 +378,8 @@ def summarize(cfg, out, stamp):
                 ]
             )
         rows.append([label, split, seed, "mean", "", *scores.values()])
-    if cfg.get("benchmark") == "cellflow":
-        results = _cellflow_summary(cfg, out, rows)
+    if cfg.get("benchmark") in ("cellflow", "perturbnet"):
+        results = _pooled_summary(cfg, out, rows)
     else:
         results = {}
         for label, per_split in groups.items():
@@ -372,6 +392,11 @@ def summarize(cfg, out, stamp):
             rows.append([label, "mean", "mean", "mean", "", *results[label].values()])
     summary = out / "summary"
     summary.mkdir(exist_ok=True)
+    if cfg.get("benchmark") == "perturbnet":
+        # The full set is retained separately. Only the published subset is
+        # comparable to the authors' aggregation over 284 condition/split pairs.
+        full = _pooled_summary(cfg, out, [], table4_only=False)
+        atomic_json_save(full, summary / "all_conditions.json")
     table = summary / "scores.csv"
     with table.with_suffix(".tmp").open("w", newline="") as handle:
         writer = csv.writer(handle)
@@ -438,11 +463,9 @@ def main(expected=None):
     args = parser.parse_args()
     cfg = load_config(args.config)
     benchmark = cfg.get("benchmark", "norman")
-    if benchmark not in ("norman", "cellflow", "biolord") or (
-        expected and benchmark != expected
-    ):
+    if benchmark not in ("norman", *H5AD) or (expected and benchmark != expected):
         parser.error("The selected benchmark does not match this entry point")
-    if benchmark in ("cellflow", "biolord") and _dataset(cfg)["protocol"] != benchmark:
+    if benchmark in H5AD and _dataset(cfg)["protocol"] != benchmark:
         parser.error("The dataset protocol differs from the benchmark")
     if benchmark == "biolord":
         references = cfg["evaluation"]["no_perturb_mse"]

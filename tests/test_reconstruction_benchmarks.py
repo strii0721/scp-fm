@@ -63,7 +63,7 @@ def test_cellflow_aggregates_conditions_before_rounds(tmp_path):
                             w.writerow(
                                 [f"{g}_{x}", g, 128, 140, 1 - score / 200, score]
                             )
-    out = job._cellflow_summary(cfg, tmp_path, [])
+    out = job._pooled_summary(cfg, tmp_path, [])
     for g in cellflow.GROUPS:
         assert out["sampled"][f"e_{g}"] == pytest.approx(3)
         assert out["pop"][f"e_{g}"] == pytest.approx(33)

@@ -1,0 +1,30 @@
+{
+  "doi": "10.1038/s44320-025-00131-3",
+  "table": 4,
+  "url": "https://pmc-oa-opendata.s3.amazonaws.com/PMC12322087.1/44320_2025_131_MOESM9_ESM.zip",
+  "archive_sha256": "e72b53ebde630d6b8558533bfcc78b36074f92ba0264c20bd27b15a5df061dc4",
+  "file": "table4/benchmark_df_norman.csv",
+  "csv_sha256": "14187a356421915608f04eee08d8b40bde39d5140c3ce60db316fc29d4469e06",
+  "model": "PerturbNet",
+  "holdouts": {
+    "1": "holdout6",
+    "2": "holdout7",
+    "3": "holdout8",
+    "4": "holdout9",
+    "5": "holdout10"
+  },
+  "conditions": [
+    46,
+    61,
+    64,
+    57,
+    56
+  ],
+  "table4_json_sha256": "38ec59f8679f03585c9cb26f613ca6a86c11d7d2bc9172595f332a41215b0b4f",
+  "scores": {
+    "median_r2": 0.941799811,
+    "mean_r2": 0.9282355820246478,
+    "median_r2_deg": 0.6289453855,
+    "mean_r2_deg": 0.5349202594507042
+  }
+}

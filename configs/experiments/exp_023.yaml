@@ -1,0 +1,40 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_023/mmd
+  archive: data/PerturbNet/Norman_count.h5ad
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-023
+  output_root: outputs
+  log_root: logs
+
+benchmark: perturbnet
+cache_matrix_on_gpu: true
+perturbnet:
+  protocol: perturbnet
+  sha256: cc54c2e1a12693e8997b7e183cea41ae3029616fe51b0ba7c2d472bee186c251
+  n_obs: 109738
+  n_vars: 2279
+  n_kept: 94676
+  splits: [1, 2, 3, 4, 5]
+  test_conditions: [95, 109, 104, 120, 118]
+  table4_conditions: [46, 61, 64, 57, 56]
+  split_seed: 6427
+  validation_fraction: 0.10
+  reference_seed: 2023
+  max_reference_cells: 1000
+  target_sum: 10000
+  de_key: rank_genes_groups_t_test
+  n_de: 50
+
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: all
+evaluation:
+  table4_list: configs/experiments/exp_023/table4.json
+  table4_sha256: 38ec59f8679f03585c9cb26f613ca6a86c11d7d2bc9172595f332a41215b0b4f
+  seed: 12121
+  rounds: 10
