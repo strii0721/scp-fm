@@ -68,7 +68,7 @@ def _distances(a, b):
     return {"emd": _emd(a, b), "energy_distance": _energy(a, b)}
 
 
-def evaluate(pop, predictions, dest, round_id):
+def evaluate(pop, predictions, dest, round_id, *, target_cells=None):
     data = pop.data
     draw = pop.inputs[round_id]
     labels = sorted(data.test)
@@ -81,15 +81,35 @@ def evaluate(pop, predictions, dest, round_id):
         raise ValueError("PopPert needs one complete test set")
     if len(set(data.genes)) != data.x.shape[1] or len(data.genes) != data.x.shape[1]:
         raise ValueError("Invalid PopPert gene list")
-    if predictions is not None and (
-        predictions.shape != (len(draw), pop.cells, len(data.genes))
-        or not np.isfinite(predictions).all()
-        or np.any(predictions < 0)
-    ):
-        raise ValueError("Invalid PopPert reconstructions")
     group = data.groups[labels[0]]
-    by_label = {} if predictions is None else dict(zip(draw, predictions, strict=True))
-    pred = {k: data.x[draw[k]] if predictions is None else by_label[k] for k in labels}
+    if predictions is None:
+        pred = {k: data.x[draw[k]] for k in labels}
+    else:
+        # Pooled outputs can exceed both the encoder batch size and the
+        # number of measured cells. Preserve labels without stacking a copy.
+        if isinstance(predictions, dict):
+            if predictions.keys() != data.test.keys() or target_cells is None:
+                raise ValueError("Invalid PopPert pooled conditions or size")
+            pred = {k: predictions[k] for k in labels}
+            size = target_cells
+        else:
+            if not isinstance(predictions, np.ndarray) or predictions.shape != (
+                len(draw),
+                pop.cells,
+                len(data.genes),
+            ):
+                raise ValueError("Invalid PopPert reconstructions")
+            by_label = dict(zip(draw, predictions, strict=True))
+            pred = {k: by_label[k] for k in labels}
+            size = pop.cells
+        if any(
+            not isinstance(x, np.ndarray)
+            or x.shape != (size, len(data.genes))
+            or not np.isfinite(x).all()
+            or np.any(x < 0)
+            for x in pred.values()
+        ):
+            raise ValueError("Invalid PopPert reconstructions")
     real = {k: data.x[data.test[k]] for k in labels}
     control = data.x[data.control]
     threads = pop.evaluation_threads
