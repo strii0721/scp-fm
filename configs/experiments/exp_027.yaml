@@ -1,0 +1,83 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_027/mmd
+  archive: data/scBIG
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-027
+  output_root: outputs
+  log_root: logs
+
+benchmark: scbig
+cache_matrix_on_gpu: true
+scbig:
+  protocol: scbig
+  splits: [1, 2, 3]
+  datasets:
+    - name: additive
+      n_genes: 2051
+      control_cells: 11855
+      test_groups: {additive: 32}
+      train:
+        file: norman_additive/norman_train_filtered.h5ad
+        sha256: 76f15a8ce6651bd76f308aab18a41c0e6d3e9b0caa44e501c9f027f0b2a727d1
+        cells: 89926
+        conditions: 167
+      val:
+        file: norman_additive/norman_val_filtered.h5ad
+        sha256: df00b70a7c724c6ebd5d0c6c759bf1255bfd87bb2940d9abe6ed7eb21ab6d3ba
+        cells: 8311
+        conditions: 32
+      test:
+        file: norman_additive/norman_test_filtered.h5ad
+        sha256: 737ed6aa9e123265d1f2c838deddfd2873061f331f5edd0f081084de03a0b4a9
+        cells: 10990
+        conditions: 32
+    - name: holdout
+      n_genes: 2051
+      control_cells: 11855
+      test_groups: {single: 21, double: 5}
+      train:
+        file: norman_holdout/norman_holdout_train_filtered.h5ad
+        sha256: d44003827be15560de908df8ed2695b03ffca01cbc719ce62cac2fc3dfe2c45f
+        cells: 92213
+        conditions: 190
+      val:
+        file: norman_holdout/norman_holdout_val_filtered.h5ad
+        sha256: bfa7df18548ac9d3494f533c4319ce36c0bd49824a1091708ffbc7b446c4631c
+        cells: 7905
+        conditions: 21
+      test:
+        file: norman_holdout/norman_holdout_test_filtered.h5ad
+        sha256: 3c8421433c325e414f2cf516022d81ac133a1943bcd62b0201b3191dbeb3e204
+        cells: 11327
+        conditions: 26
+    - name: rpe1
+      n_genes: 3754
+      control_cells: 11483
+      test_groups: {rpe1: 384}
+      train:
+        file: RPE1/RPE1_train_filtered-002.h5ad
+        sha256: 2f3e44a62520460edd1ddd4dcd74b16da6e071e4aceef2448938b9cf9842aad4
+        cells: 109929
+        conditions: 1037
+      val:
+        file: RPE1/RPE1_val_filtered.h5ad
+        sha256: 645639b1f5096a6b954c6c8b8657d88570d61a2e8600f804f48a5b606ad3dc20
+        cells: 11191
+        conditions: 115
+      test:
+        file: RPE1/RPE1_test_filtered.h5ad
+        sha256: 929f7125bc2de2ac7bf8bf457537511912e0c74eaa942da29ccb99d3bbbb9795
+        cells: 41999
+        conditions: 384
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: all
+evaluation:
+  seed: 12121
+  rounds: 10
+  threads: 4
