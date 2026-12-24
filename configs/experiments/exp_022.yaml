@@ -1,0 +1,38 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_022/mmd
+  archive: data/biolord/adamson_biolord.h5ad
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-022
+  output_root: outputs
+  log_root: logs
+
+benchmark: adamson
+cache_matrix_on_gpu: true
+adamson:
+  sha256: a43fd25bfe686d8fe2575aa6167490ffba2c0cacdba80e48063445bda45d6939
+  splits: [1, 2, 3, 4, 5]
+  n_obs: 65899
+  n_vars: 5060
+  test_conditions: 21
+  de_key: top_non_zero_de_20
+  n_de: 20
+
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: 6
+evaluation:
+  seed: 12121
+  rounds: 10
+  # GEARS no_perturb, unseen_single / mse_de, indexed by biolord split.
+  # https://github.com/nitzanlab/biolord_reproducibility/blob/16bfefccc0caa013b11d222f9b02aaf535807f85/data/perturbations/adamson/no_perturb_subgroup_analysis.pkl
+  no_perturb_mse:
+    1: 0.384904682636261
+    2: 0.42069998383522034
+    3: 0.33915671706199646
+    4: 0.2887197732925415
+    5: 0.3171346187591553

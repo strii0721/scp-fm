@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli import exp_019 as task
+from src.cli import reconstruction as task
 from src.data.norman import NormanSplit
 from src.data.norman_sampling import NormanPopulations, population_loss
 from src.nn.pop_autoencoder import PopAutoencoder
