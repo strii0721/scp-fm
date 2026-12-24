@@ -193,21 +193,38 @@ def evaluate(pop, predictions, dest, round_id):
         or len(set(genes)) != len(genes)
     ):
         raise ValueError("Mismatched scBIG conditions, groups or genes")
-    if predictions is not None and (
-        predictions.shape != (len(draw), pop.cells, len(genes))
-        or not np.isfinite(predictions).all()
-        or np.any(predictions < 0)
+    # Legacy arrays follow draw order. Pooled matrices have one row per
+    # observed cell and can have different lengths across conditions.
+    if predictions is None:
+        candidates = None
+    elif isinstance(predictions, dict):
+        candidates = predictions
+        if candidates.keys() != data.test.keys() or any(
+            not isinstance(x, np.ndarray) or x.shape != (len(data.test[k]), len(genes))
+            for k, x in candidates.items()
+        ):
+            raise ValueError("Invalid scBIG matched counts or conditions")
+    else:
+        if not isinstance(predictions, np.ndarray) or predictions.shape != (
+            len(draw),
+            pop.cells,
+            len(genes),
+        ):
+            raise ValueError("Invalid scBIG generated expression")
+        candidates = dict(zip(draw, predictions, strict=True))
+    if candidates is not None and any(
+        not np.isfinite(x).all() or np.any(x < 0) for x in candidates.values()
     ):
         raise ValueError("Invalid scBIG generated expression")
     # The reference uses obs.condition.unique() for the tie-breaking order.
-    # The prediction tensor follows draw order, which can differ.
     labels = tuple(sorted(data.test, key=lambda k: int(np.min(data.test[k]))))
     control, true, significant = _reference(pop, labels)
-    means = {
-        k: (data.x[draw[k]] if predictions is None else predictions[i]).mean(axis=0)
-        for i, k in enumerate(draw)
-    }
-    pred = np.stack([means[k] for k in labels])
+    pred = np.stack(
+        [
+            (data.x[draw[k]] if candidates is None else candidates[k]).mean(axis=0)
+            for k in labels
+        ]
+    )
     rows = []
     for i, (rank, pds) in enumerate(_pds(labels, genes, pred, true)):
         k = labels[i]
@@ -215,7 +232,9 @@ def evaluate(pop, predictions, dest, round_id):
             {
                 "condition": k,
                 "group": data.groups[k],
-                "n_candidate": len(draw[k]) if predictions is None else pop.cells,
+                "n_candidate": len(draw[k])
+                if candidates is None
+                else len(candidates[k]),
                 "n_real": len(data.test[k]),
                 "n_de": len(significant[i]),
                 "pds_rank": rank,
