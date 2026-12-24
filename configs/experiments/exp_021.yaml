@@ -1,0 +1,39 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+runtime:
+  exp_name: exp_021/mmd
+  archive: data/biolord/norman2019_biolord.h5ad
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-021
+  output_root: outputs
+  log_root: logs
+
+benchmark: biolord
+cache_matrix_on_gpu: true
+biolord:
+  protocol: biolord
+  sha256: 02711fcc842000bc51c10e6c1277ebcab9333988e356ee1472231fc7716e76b1
+  splits: [1, 2, 3, 4, 5]
+  n_obs: 89357
+  n_vars: 5045
+  test_conditions: [71, 80, 74, 74, 77]
+  de_key: top_non_zero_de_20
+  n_de: 20
+
+seeds: [17, 43, 89]
+cells: 128
+train:
+  validation_batch_size: all
+evaluation:
+  seed: 12121
+  rounds: 10
+  # biolord_reproducibility, GEARS no_perturb, combo_seen0/1/2, mse_de.
+  # https://github.com/nitzanlab/biolord_reproducibility/blob/16bfefccc0caa013b11d222f9b02aaf535807f85/data/perturbations/norman/no_perturb_subgroup_analysis.pkl
+  no_perturb_mse:
+    1: {D0: 0.36536023020744324, D1: 0.488387793302536, D2: 0.6092319488525391}
+    2: {D0: 0.6817669868469238, D1: 0.5526655316352844, D2: 0.5144702196121216}
+    3: {D0: 0.7452218532562256, D1: 0.5357590317726135, D2: 0.5225222706794739}
+    4: {D0: 0.43063676357269287, D1: 0.45155924558639526, D2: 0.5045316815376282}
+    5: {D0: 0.752053439617157, D1: 0.6308644413948059, D2: 0.5423223972320557}

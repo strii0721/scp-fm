@@ -1,0 +1,5 @@
+_base_: exp_021.yaml
+runtime:
+  exp_name: exp_021/mk_mmd
+variant:
+  scdfm_mmd_scales: [0.5, 1.0, 2.0, 4.0]
