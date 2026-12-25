@@ -1,0 +1,8 @@
+_base_: ../base/block_accuracy.yaml
+runtime:
+  exp_name: exp_058
+audit:
+  module: src.evaluation.deep_expression_tree
+dictionary:
+  depth: 16
+  genes_per_block: 2
