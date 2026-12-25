@@ -1,0 +1,10 @@
+_base_: ../base/spectral_population.yaml
+runtime:
+  exp_name: exp_055
+audit:
+  module: src.evaluation.block_sampling
+  dictionary: outputs/exp_052
+  replicates: 100
+  reference_draws: 1000
+  workers: 3
+  batch: 50
