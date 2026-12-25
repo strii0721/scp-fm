@@ -1,0 +1,6 @@
+_base_: ../base/interval_population.yaml
+runtime:
+  exp_name: exp_038
+method:
+  module: src.nn.stratified_population
+  arms: [latin_adjusted, adjusted, latin_linear, linear, latin_raw, adaptive]
