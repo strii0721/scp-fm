@@ -1,0 +1,14 @@
+_base_: ../base/pop_diagnosis.yaml
+runtime:
+  exp_name: exp_032
+probe:
+  draws: 12
+  seed: 12124
+  ridge: [0.000001, 0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
+  mlp:
+    hidden: 512
+    batch: 70
+    lr: 0.0003
+    weight_decay: 0.0001
+    epochs: 200
+    patience: 20
