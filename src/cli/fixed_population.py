@@ -37,6 +37,16 @@ def job_id(cfg, name):
                 "nn/interval_moments.py",
                 "nn/stratified_population.py",
                 "cli/fixed_population.py",
+                *(
+                    (
+                        "nn/spectral_population.py",
+                        "cli/fit_spectrum.py",
+                        "evaluation/spectral_reconstruction.py",
+                        "evaluation/refine_scores.py",
+                    )
+                    if "spectrum" in cfg
+                    else ()
+                ),
             ),
         ]
     )
