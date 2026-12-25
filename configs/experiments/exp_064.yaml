@@ -1,0 +1,11 @@
+_base_:
+  - ../base/interval_population.yaml
+  - ../base/fine_whole_blocks.yaml
+runtime:
+  exp_name: exp_064
+encoding:
+  context_budget: 687378
+  shared: outputs/exp_064/shared
+method:
+  width: 1171
+  split: 1
