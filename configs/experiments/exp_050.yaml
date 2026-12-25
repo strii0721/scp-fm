@@ -1,0 +1,10 @@
+_base_: ../base/spectral_population.yaml
+runtime:
+  exp_name: exp_050
+audit:
+  module: src.evaluation.spectral_retrieval
+  sizes: [16, 32, 64, 128]
+  rounds: 100
+  bootstrap: 10000
+  permutations: 10000
+  batch: 8
