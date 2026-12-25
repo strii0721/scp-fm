@@ -38,6 +38,15 @@ def job_id(cfg, name):
                 "nn/stratified_population.py",
                 "cli/fixed_population.py",
                 *(
+                    (
+                        "nn/restore_blocks.py",
+                        "nn/block_population.py",
+                        "evaluation/repeated_scores.py",
+                    )
+                    if "dictionary" in cfg.get("audit", {})
+                    else ()
+                ),
+                *(
                     ("nn/block_population.py", "evaluation/block_reconstruction.py")
                     if "dictionary" in cfg
                     else ()

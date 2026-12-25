@@ -4,6 +4,33 @@ SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
 
+## Independent sampling with the epsilon model
+
+Use the fitted two-gene dictionaries with the original 128-cell populations.
+The inputs must be in the same log-normalized space and order as the selected
+cell line. This example draws a new batch from the reconstructed population.
+
+```python
+from src.nn.restore_blocks import PopFMBlocks
+
+model = PopFMBlocks.from_outputs("outputs", "Replogle_22_RPE1")
+code = model.encode(x, genes=gene_ids)
+support = model.reconstruct(code, support_size=len(x))
+sample = model.decode(code, support_size=len(x), cells=128, seed=17)
+```
+
+Choose `Nadig_24_Jurkat`, `Replogle_22_K562_essential`, or `Replogle_22_RPE1`.
+The loader requires the corresponding training projection in
+`outputs/exp_048/shared/<line>` and dictionary files in `outputs/exp_052/<line>`.
+It checks their digests. The per-population code has no table of original cells.
+It contains two packed double-precision moments and one single-precision matrix.
+Keep both dtypes intact. The model distinguishes a fixed reconstruction and
+independent sampling with replacement from it. Repeated rows are expected.
+
+The discrete leaf assignments were validated for reconstruction of observed
+populations. Predicted moments may change those assignments. The decoder is
+not designed for backpropagation through the lookup operation.
+
 ## Pop-FM epsilon
 
 The spectral encoder averages projection products and per-gene interval features.
