@@ -1,0 +1,52 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+benchmark: primeflow
+runtime:
+  exp_name: exp_028
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-028
+  output_root: outputs
+  log_root: logs
+
+data:
+  directory: data/PRiMeFlow
+  control: control
+  io_chunk: 2048
+datasets:
+  1:
+    name: jiang24
+    sha256: 5d876c0fa5770dc632ad8ed8b211ad7aef00ccc93481f6ac029d439a0d7cd4d9
+    csv: jiang24_split.csv
+    csv_sha256: 5af7da86a5b3994d570c0b1957d91f17cebb9f9b1943bac738b74fdb14b2ef5d
+    covariates: [cell_type, treatment]
+    cells: [1216453, 189264, 222759]
+    genes: 15473
+    conditions: [1186, 216, 224]
+    cache_on_gpu: false
+    cache_validation: true
+    chunk_size: 16
+  2:
+    name: norman19
+    sha256: 5e36bfa440c8ad1107a2559dcf3c760b596ccd6783902937f0b41722f061ef9b
+    # Hash of one byte per row emitted by PerturBench c84038b (train=0/val=1/test=2).
+    assignment_sha256: 4a2bbdb1bbe826314d2b8b1c29b8a139ba09d14831043ab41b02d89d3e950803
+    seed: 42
+    holdout: 0.70
+    covariates: [cell_type]
+    cells: [62913, 13055, 15200]
+    genes: 5575
+    conditions: [145, 45, 46]
+    cache_on_gpu: true
+    chunk_size: 32
+seeds: [17, 43, 89]
+cells: 128
+multi_kernel_scales: [0.5, 1.0, 2.0, 4.0]
+evaluation:
+  seed: 12121
+  rounds: 10
+  full_cells: 1000
+  threads: 4
+  perturbench_seed: 245
+  max_control_cells_per_covariate: 1000

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 import numpy as np
@@ -165,7 +166,24 @@ class Population:
         return plan
 
     def batches(self, plans, device):
-        if self.cfg["datasets"][self.split]["cache_on_gpu"] and self._device_x is None:
+        spec = self.cfg["datasets"][self.split]
+        if spec.get("cache_validation") and np.array_equal(plans, self.validation):
+            # The Jiang24 matrix exceeds one GPU. Store only distinct validation
+            # cells and remap fixed inputs; the training pools remain on disk.
+            subset = copy.copy(self)
+            ids, inverse = np.unique(plans, return_inverse=True)
+            subset._device_x = torch.empty(
+                (len(ids), self.x.shape[1]), device=device, dtype=torch.float32
+            )
+            for start in range(0, len(ids), 1024):
+                sel = slice(start, start + 1024)
+                block = self.x[ids[sel].clip(min=0)]
+                subset._device_x[sel].copy_(torch.from_numpy(block))
+            remapped = np.where(plans < 0, -1, inverse.reshape(plans.shape))
+            for step in torch.as_tensor(remapped, device=device):
+                yield (subset, step, device), None
+            return
+        if spec["cache_on_gpu"] and self._device_x is None:
             self._device_x = torch.as_tensor(self.x, device=device)
         # Keep the ragged population length. Padding never contributes to the
         # encoding, bandwidth, or loss. Retain indices instead of validation tensors.
