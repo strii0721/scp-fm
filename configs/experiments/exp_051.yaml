@@ -1,0 +1,6 @@
+_base_: ../base/spectral_population.yaml
+runtime:
+  exp_name: exp_051
+audit:
+  module: src.evaluation.independent_spectrum
+  batch: 4
