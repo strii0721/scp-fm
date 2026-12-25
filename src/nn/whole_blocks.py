@@ -31,7 +31,10 @@ def prepare(cfg, data, basis, marker, device):
         raise ValueError("Unexpected population capacity or projection shape")
     with exclusive(path.with_suffix(".lock")):
         if not path.with_suffix(".json").exists():
-            gen = rng(cfg, 52, cfg["study"]["split"])
+            split = cfg["study"].get("split", opt.get("split"))
+            if not isinstance(split, int) or split < 1:
+                raise ValueError("Missing training split identity")
+            gen = rng(cfg, 52, split)
             ids = np.asarray([gen.choice(data.train[k]) for k in sorted(data.train)])
             if (
                 len(np.unique(ids)) != len(ids)
