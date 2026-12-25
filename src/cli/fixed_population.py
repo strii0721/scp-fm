@@ -37,6 +37,7 @@ def job_id(cfg, name):
                 "nn/interval_moments.py",
                 "nn/stratified_population.py",
                 "cli/fixed_population.py",
+                *(("data/reserved_conditions.py",) if "reserved" in cfg else ()),
                 *(
                     ("evaluation/block_retrieval.py",)
                     if "permutations" in cfg.get("audit", {})
