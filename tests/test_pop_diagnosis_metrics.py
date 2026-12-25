@@ -35,8 +35,11 @@ def test_rank_ties_against_reference(n, m, device):
     u, p = mannwhitneyu(
         x.astype("d"), c.astype("d"), axis=0, method="asymptotic", use_continuity=True
     )
-    np.testing.assert_array_equal(effect, u / (n * m))
-    np.testing.assert_array_equal(result.u, effect)
+    # Twice U is integral even in the presence of ties. GPU division via
+    # the reciprocal can round to the adjacent float64 value.
+    np.testing.assert_array_equal(np.rint(effect * (2 * n * m)), 2 * u)
+    np.testing.assert_array_equal(result.u, u / (n * m))
+    np.testing.assert_array_max_ulp(effect, result.u, maxulp=1)
     np.testing.assert_allclose(result.q, false_discovery_control(p), atol=1e-14)
     assert (
         result.log_fc[0] == 0
