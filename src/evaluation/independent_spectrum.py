@@ -19,7 +19,9 @@ def midpoint_support(g, z, n):
     ids = np.searchsorted(c / c[-1], (np.arange(n) + 0.5) / n, side="right").clip(
         max=len(c) - 1
     )
-    return g.assign(z, ids, np.full((n, 1), 0.5, dtype=np.float32))["corrected"]
+    return g.assign(z, ids, np.full((n, z.marginal.shape[0]), 0.5, dtype=np.float32))[
+        "corrected"
+    ]
 
 
 def draw(cfg, g, z, n, seeds, li, j, r):
