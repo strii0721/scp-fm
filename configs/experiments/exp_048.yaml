@@ -1,0 +1,5 @@
+_base_: ../base/spectral_population.yaml
+runtime:
+  exp_name: exp_048
+audit:
+  module: src.evaluation.equal_budget
