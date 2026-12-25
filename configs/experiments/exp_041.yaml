@@ -1,0 +1,8 @@
+_base_: ../base/interval_population.yaml
+runtime:
+  exp_name: exp_041
+method:
+  module: src.nn.compact_groups
+  arms: [compact_groups, adjusted]
+  prepare_module: src.nn.grouped_population
+  groups: [1, 2, 4, 8]
