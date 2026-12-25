@@ -39,6 +39,14 @@ def job_id(cfg, name):
                 "cli/fixed_population.py",
                 *(
                     (
+                        "evaluation/block_accuracy.py",
+                        "evaluation/block_reconstruction.py",
+                    )
+                    if "accuracy" in cfg
+                    else ()
+                ),
+                *(
+                    (
                         "nn/restore_blocks.py",
                         "nn/block_population.py",
                         "evaluation/repeated_scores.py",
