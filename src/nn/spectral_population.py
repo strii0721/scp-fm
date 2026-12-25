@@ -124,9 +124,13 @@ class SpectralPopulation:
     def generate(self, components, n, gen):
         """Two paired outputs: initial ranks and one projection update."""
         ids = systematic(components.probabilities.cpu().numpy(), n, gen)
+        jitter = gen.random((n, len(self.v)), dtype=np.float32)
+        return self.assign(components, ids, jitter)
+
+    def assign(self, components, ids, jitter):
+        n = len(ids)
         u = components.scores[torch.as_tensor(ids, device=self.device)]
         z = u @ self.v.T + self.loc
-        jitter = gen.random((n, len(self.v)), dtype=np.float32)
         grid = torch.arange(n, device=self.device, dtype=z.dtype).unsqueeze(1)
         quantiles = (torch.as_tensor(jitter, device=self.device) + grid) / n
         columns = self.marginal.draw(components.marginal, quantiles).sort(dim=0).values

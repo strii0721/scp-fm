@@ -70,3 +70,24 @@ def test_correction_and_nonunique_input():
         m.decode(code, 0, 42)
     with pytest.raises(ValueError):
         packed_size(12, 1, 5, 4)
+
+
+def test_fixed_output_has_one_score_only():
+    a = [
+        dict(target="a", arm="iid", seed=s, round=r, **dict.fromkeys(METRICS, float(s)))
+        for r in [0, 1]
+        for s in [1, 3]
+    ]
+    a.extend(
+        [
+            dict(
+                target="a", arm="fixed", seed=-1, round=r, **dict.fromkeys(METRICS, 3.0)
+            )
+            for r in [0, 1]
+        ]
+    )
+    q = summarize([a], ["fixed", "iid"], [1, 3], 2, [1], ("fixed",))
+    np.testing.assert_allclose(q["iid"], 2.0)
+    np.testing.assert_allclose(q["fixed"], 3.0)
+    with pytest.raises(ValueError):
+        summarize([a], ["fixed", "iid"], [1, 3], 2, [1])

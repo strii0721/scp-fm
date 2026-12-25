@@ -15,7 +15,14 @@ from src.utils.io import atomic_json_save
 ARMS = ("corrected", "initial")
 
 
-def evaluate_spectral(cfg, data, models, li, home, device, dimension):
+def _seeds(arms, fixed, seeds):
+    # Use -1 only to label deterministic outputs. Do not count them as trials.
+    return {k: ([-1] if k in fixed else seeds) for k in arms}
+
+
+def evaluate_spectral(
+    cfg, data, models, li, home, device, dimension, *, arms=ARMS, fixed=(), draw=None
+):
     pc, meta = spectrum(cfg, data, device)
     old = models["iid"]
     width = cfg["dataset"]["cells"]
@@ -32,13 +39,14 @@ def evaluate_spectral(cfg, data, models, li, home, device, dimension):
     }
 
     seeds = cfg["evaluation"]["seeds"]
+    schedule = _seeds(arms, fixed, seeds)
     rows = []
     rounds = cfg["evaluation"]["reconstruction_rounds"]
 
     def collect(label, job):
         scored = job.result()
         for arm, scores in scored.items():
-            for i, s in enumerate(seeds):
+            for i, s in enumerate(schedule[arm]):
                 for r in range(rounds):
                     rows.append(
                         dict(
@@ -61,7 +69,10 @@ def evaluate_spectral(cfg, data, models, li, home, device, dimension):
         for j, name in enumerate(data.labels):
             x = data.x[data.inputs.input_ids[j]]
             # Every archived input is encoded once with all its cells.
-            y = {arm: np.empty((len(seeds), *x.shape), dtype=x.dtype) for arm in ARMS}
+            y = {
+                arm: np.empty((len(stream), *x.shape), dtype=x.dtype)
+                for arm, stream in schedule.items()
+            }
             for r, a in enumerate(x):
                 code = g.encode(torch.as_tensor(a, device=device))
                 z = g.recover(code)
@@ -77,24 +88,37 @@ def evaluate_spectral(cfg, data, models, li, home, device, dimension):
                         "gap": z.key_separation,
                     }
                 )
-                for i, s in enumerate(seeds):
-                    for arm, out in g.generate(
-                        z, len(a), rng(cfg, 48, s, li, j, r)
-                    ).items():
-                        y[arm][i, r] = out.cpu().numpy()
+                if draw is None:
+                    for i, s in enumerate(seeds):
+                        for arm, out in g.generate(
+                            z, len(a), rng(cfg, 48, s, li, j, r)
+                        ).items():
+                            y[arm][i, r] = out.cpu().numpy()
+                else:
+                    draws = draw(cfg, g, z, len(a), seeds, li, j, r)
+                    if set(draws) != set(schedule):
+                        raise ValueError("Missing output")
+                    for arm, out in draws.items():
+                        if tuple(out.shape) != y[arm][:, r].shape:
+                            raise ValueError("Wrong sample size")
+                        y[arm][:, r] = out.cpu().numpy()
             for arm, values in y.items():
                 y[arm] = values.reshape(-1, *x.shape[1:])
 
             # Submit moderate-sized CPU chunks to the unchanged evaluator.
             def score(y, x, active):
                 chunks = {arm: [] for arm in y}
-                for start in range(0, len(x), cfg["audit"]["batch"]):
-                    sl = slice(start, start + cfg["audit"]["batch"])
-                    d = score_batch(
-                        {k: a[sl] for k, a in y.items()}, x[sl], data.stats, active[sl]
-                    )
-                    for k, v in d.items():
-                        chunks[k].append(v)
+                for length in sorted({len(a) for a in y.values()}):
+                    for start in range(0, length, cfg["audit"]["batch"]):
+                        sl = slice(start, min(length, start + cfg["audit"]["batch"]))
+                        d = score_batch(
+                            {k: a[sl] for k, a in y.items() if len(a) == length},
+                            x[sl],
+                            data.stats,
+                            active[sl],
+                        )
+                        for k, v in d.items():
+                            chunks[k].append(v)
                 return {k: np.concatenate(v) for k, v in chunks.items()}
 
             pending.append(
@@ -121,7 +145,8 @@ def evaluate_spectral(cfg, data, models, li, home, device, dimension):
     return [home / "scores.csv", home / "diagnostics.csv", home / "diagnostic.json"]
 
 
-def summarize(blocks, arms, seeds, rounds, counts):
+def summarize(blocks, arms, seeds, rounds, counts, fixed=()):
+    schedule = _seeds(arms, fixed, seeds)
     outputs = {k: [] for k in arms}
     for rows, n in zip(blocks, counts, strict=True):
         targets = sorted({d["target"] for d in rows})
@@ -131,7 +156,7 @@ def summarize(blocks, arms, seeds, rounds, counts):
         if (
             not len(targets) == n
             or len(rows) != len(idx)
-            or len(idx) != len(seeds) * len(arms) * n * rounds
+            or len(idx) != sum(map(len, schedule.values())) * n * rounds
         ):
             raise ValueError("Unexpected record count")
         for k in arms:
@@ -139,21 +164,22 @@ def summarize(blocks, arms, seeds, rounds, counts):
                 [
                     [float(idx[k, t, s, r][m]) for m in METRICS]
                     for t in targets
-                    for s in seeds
+                    for s in schedule[k]
                     for r in range(rounds)
                 ]
             )
-            outputs[k].append(q.reshape(n, len(seeds), rounds, len(METRICS)))
+            outputs[k].append(q.reshape(n, len(schedule[k]), rounds, len(METRICS)))
     return {k: aggregate(v) for k, v in outputs.items()}
 
 
-def report(cfg, names, home, tau):
+def report(cfg, names, home, tau, *, arms=ARMS, fixed=()):
     summary = summarize(
         [read_rows(home / name / "scores.csv") for name in names],
-        ARMS,
+        arms,
         cfg["evaluation"]["seeds"],
         cfg["evaluation"]["reconstruction_rounds"],
         cfg["dataset"]["conditions"],
+        fixed,
     )
     summary["tau"] = tau
     rows = [
