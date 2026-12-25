@@ -1,0 +1,5 @@
+_base_: spectral_population.yaml
+dictionary:
+  depth: 12
+audit:
+  module: src.evaluation.block_reconstruction

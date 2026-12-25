@@ -38,6 +38,11 @@ def job_id(cfg, name):
                 "nn/stratified_population.py",
                 "cli/fixed_population.py",
                 *(
+                    ("nn/block_population.py", "evaluation/block_reconstruction.py")
+                    if "dictionary" in cfg
+                    else ()
+                ),
+                *(
                     (
                         "nn/spectral_population.py",
                         "cli/fit_spectrum.py",

@@ -21,14 +21,31 @@ def _seeds(arms, fixed, seeds):
 
 
 def evaluate_spectral(
-    cfg, data, models, li, home, device, dimension, *, arms=ARMS, fixed=(), draw=None
+    cfg,
+    data,
+    models,
+    li,
+    home,
+    device,
+    dimension,
+    *,
+    arms=ARMS,
+    fixed=(),
+    draw=None,
+    build=None,
+    observe=None,
 ):
     pc, meta = spectrum(cfg, data, device)
     old = models["iid"]
     width = cfg["dataset"]["cells"]
     marg = old.experts[0].marginal
-    d = dimension(len(data.genes), width, marg.centers.shape[1], old.info["size"])
-    g = SpectralPopulation(marg, pc, width, d, device)
+    extras = []
+    if build is None:
+        d = dimension(len(data.genes), width, marg.centers.shape[1], old.info["size"])
+        g = SpectralPopulation(marg, pc, width, d, device)
+    else:
+        g, extras = build(cfg, data, pc, li, home, device)
+        d = g.v.shape[1]
     print("Projection size", d, "Float32 equivalents", g.size, flush=True)
     health = []
     details = {
@@ -102,6 +119,8 @@ def evaluate_spectral(
                         if tuple(out.shape) != y[arm][:, r].shape:
                             raise ValueError("Wrong sample size")
                         y[arm][:, r] = out.cpu().numpy()
+                if observe is not None:
+                    health[-1].update(observe(g, z, torch.as_tensor(a, device=device)))
             for arm, values in y.items():
                 y[arm] = values.reshape(-1, *x.shape[1:])
 
@@ -142,7 +161,12 @@ def evaluate_spectral(
     details["deficient"] = sum(q["rank"] < width for q in health)
     details["worst_weight_error"] = max(q["weight_error"] for q in health)
     atomic_json_save(details, home / "diagnostic.json")
-    return [home / "scores.csv", home / "diagnostics.csv", home / "diagnostic.json"]
+    return [
+        home / "scores.csv",
+        home / "diagnostics.csv",
+        home / "diagnostic.json",
+        *extras,
+    ]
 
 
 def summarize(blocks, arms, seeds, rounds, counts, fixed=()):

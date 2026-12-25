@@ -47,11 +47,11 @@ def match_columns(values, order):
     )
 
 
-class SpectralPopulation:
-    def __init__(self, marginal, pc, width, d, device):
-        self.marginal = marginal
-        g, bins = marginal.centers.shape
-        self.size = packed_size(g, bins, width, d)
+class MomentBasis:
+    """A symmetric moment pair plus arbitrary per-cell value features."""
+
+    def __init__(self, pc, width, d, device):
+        g = len(pc["location"])
         self.device = device
         self.loc = torch.as_tensor(pc["location"], device=device, dtype=torch.float32)
         self.v = torch.as_tensor(
@@ -77,7 +77,7 @@ class SpectralPopulation:
         z[self.iy, self.ix] = a
         return z
 
-    def encode(self, x):
+    def project(self, x):
         if (
             x.ndim != 2
             or not len(x)
@@ -85,14 +85,17 @@ class SpectralPopulation:
             or x.dtype != torch.float32
         ):
             raise ValueError("Expected a nonempty float32 population")
-        u = ((x - self.loc) @ self.v).double()
-        h = torch.cat((u.new_ones((len(u), 1)), u[:, : self.width] / self.scale), 1)
-        r = (h.T @ h) / len(x)
-        t = (h.T @ (h * h[:, 1:2])) / len(x)
-        b = (h.T @ u[:, self.width :]) / len(x)
-        return Moments(
-            self.marginal.encode(x), r[self.ix, self.iy], t[self.ix, self.iy], b.float()
+        return ((x - self.loc) @ self.v).double()
+
+    def compress(self, projection, values, marginal):
+        n = len(projection)
+        h = torch.cat(
+            (projection.new_ones((n, 1)), projection[:, : self.width] / self.scale), 1
         )
+        r = (h.T @ h) / n
+        t = (h.T @ (h * h[:, 1:2])) / n
+        b = (h.T @ values.double()) / n
+        return Moments(marginal, r[self.ix, self.iy], t[self.ix, self.iy], b.float())
 
     def recover(self, code):
         """For linearly independent feature rows, recover scores up to order."""
@@ -120,6 +123,18 @@ class SpectralPopulation:
             values[positive][0].item(),
             key.diff().min().item() if len(key) > 1 else 0.0,
         )
+
+
+class SpectralPopulation(MomentBasis):
+    def __init__(self, marginal, pc, width, d, device):
+        self.marginal = marginal
+        g, bins = marginal.centers.shape
+        self.size = packed_size(g, bins, width, d)
+        super().__init__(pc, width, d, device)
+
+    def encode(self, x):
+        u = self.project(x)
+        return self.compress(u, u[:, self.width :], self.marginal.encode(x))
 
     def generate(self, components, n, gen):
         """Two paired outputs: initial ranks and one projection update."""
