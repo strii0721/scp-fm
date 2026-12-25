@@ -1,0 +1,6 @@
+_base_: ../base/block_accuracy.yaml
+runtime:
+  exp_name: exp_059
+audit:
+  module: src.evaluation.count_spacing
+  batch: 50
