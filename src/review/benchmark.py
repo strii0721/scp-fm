@@ -260,24 +260,59 @@ def work_id(env, plan, training, seed, r):
     )
 
 
+def restore_projection(env, pop, dest):
+    """Recreate deleted scoring artifacts under the original numerical settings."""
+    import torch
+    from threadpoolctl import threadpool_limits
+
+    from src.evaluation.primeflow import projection
+
+    out = dest / f"split_{pop.split}"
+    original = read(Path(env["archive_root"]) / "exp_028" / out.name / "test_pca.json")
+    with guard(out / ".projection.lock"):
+        if not (out / "test_pca.json").exists():
+            with tempfile.TemporaryDirectory(dir=dest) as temp:
+                child = Path(temp) / out.name
+                child.mkdir()
+                torch.set_float32_matmul_precision("highest")
+                with (
+                    torch.inference_mode(),
+                    threadpool_limits(limits=pop.cfg["evaluation"]["threads"]),
+                ):
+                    projection(pop, Path(temp), torch.device("cuda:0"))
+                generated = read(child / "test_pca.json")
+                save(
+                    out / "pca_check.json",
+                    {
+                        "original": original,
+                        "restored": generated,
+                        "code": env["code"],
+                        "device": torch.cuda.get_device_name(),
+                    },
+                )
+                if generated != original:
+                    raise ValueError("PRiMeFlow test projection differs from original")
+                for file in ("test_pca.npz", "test_pca.json"):
+                    os.replace(child / file, out / file)
+        if (
+            read(out / "test_pca.json") != original
+            or sha(out / "test_pca.npz") != original["sha256"]
+        ):
+            raise ValueError("Different PRiMeFlow scoring basis")
+    print("Verified original PCA", pop.split, original["sha256"], flush=True)
+
+
 def score(env, split, dest):
     out = dest / f"split_{split}"
     pop, cfg, plan, _, _ = load_split(env, split, dest)
     if read(out / "plan.json") != plan:
         raise ValueError("Score inputs differ from fit stage")
     if env["source"] == 28:
-        import torch
-
-        from src.evaluation.primeflow import projection
-
-        projection(pop, dest, torch.device("cuda:0"))
-        original = read(
-            Path(env["archive_root"]) / "exp_028" / out.name / "test_pca.json"
-        )
-        regenerated = read(out / "test_pca.json")
-        save(out / "pca_check.json", {"original": original, "restored": regenerated})
-        if regenerated != original:
-            raise ValueError("PRiMeFlow test projection differs from original")
+        restore_projection(env, pop, dest)
+    if env["stage"] == "projection":
+        if env["source"] != 28:
+            raise ValueError("A separate projection is only defined for PRiMeFlow")
+        return
     training = read(out / "fit.json")
     if training["plan"] != tag(plan):
         raise ValueError("Wrong fit or missing source")

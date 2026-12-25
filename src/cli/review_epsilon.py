@@ -47,7 +47,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument(
-        "--stage", choices=["all", "prepare", "fit", "score", "summary"], default="all"
+        "--stage",
+        choices=["all", "prepare", "projection", "fit", "score", "summary"],
+        default="all",
     )
     parser.add_argument("--gpus", default="0", help="One GPU index per worker or cpu")
     parser.add_argument("--split", type=int, nargs="+")
