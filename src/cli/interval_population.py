@@ -42,12 +42,22 @@ def location(cfg, arm, seed):
     return root / arm / f"seed_{seed}"
 
 
+def evaluation_factory(method):
+    factory = import_module(method.get("prepare_module") or method["module"])
+    if not callable(getattr(factory, "create", None)):
+        raise TypeError(f"No evaluation factory in {factory.__name__}")
+    return factory
+
+
 def entry(cfg, arm, seed, info):
     md = None
     extra = None
     if arm not in REFERENCES:
-        md = import_module(cfg["method"]["module"])
-        extra = [checksum(Path(md.__file__)), cfg["method"]]
+        builder = import_module(cfg["method"]["module"])
+        md = evaluation_factory(cfg["method"])
+        extra = [checksum(Path(builder.__file__)), cfg["method"]]
+        if md is not builder:
+            extra.append(checksum(Path(md.__file__)))
         if hasattr(md, "checkpoint"):
             extra.append(md.checkpoint(cfg, arm, seed))
     key = code_id(
