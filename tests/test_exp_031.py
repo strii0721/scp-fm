@@ -70,3 +70,16 @@ def test_evaluate_real_and_generated_controls(tmp_path):
         json.loads((tmp_path / "paired.json").read_text())["mmd"]["ov100"]["n_valid"]
         == 2
     )
+
+
+def test_audit_uses_actual_measured_denominator_and_checks_next_rank():
+    from scripts.audit_exp_031_ranks import inspect_top
+
+    top = np.array([0, 2, 3, -1])
+    fc = np.array([np.inf, -np.inf, np.inf, 0])
+    zeros = np.array([True, False, False, False])
+    r = inspect_top(top, fc, 2, zeros)
+    assert r["both_zero_fraction"] == 0.5
+    assert r["infinite_fraction"] == 1
+    assert r["boundary_infinite_tie"] == 1
+    assert inspect_top(top, fc, 3, zeros)["boundary_infinite_tie"] == 0
