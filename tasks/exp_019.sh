@@ -12,6 +12,16 @@ args=()
 while (( $# )); do
   case "$1" in
     --full-input) module=src.cli.exp_019_full; shift ;;
+    --stage|--stage=*)
+      stage="${1#--stage=}"
+      if [[ "$1" == --stage ]]; then
+        stage="${2:?Missing --stage value}"
+        shift
+      fi
+      # Exporting an existing model's predictions needs no scoring packages.
+      if [[ "$stage" == infer ]]; then SCP_TASK_REQUIREMENTS=""; fi
+      args+=(--stage "$stage")
+      shift ;;
     --loss)
       case "${2:-}" in
         mmd) config=configs/experiments/exp_019.yaml ;;

@@ -56,3 +56,50 @@ def test_full_variable_counts():
     pred, _ = reconstruct_full(model, pop, plan, 17, 22, 0, "cpu")
     assert model.shapes == [((1, 5, 3), (1, 5, 3)), ((1, 191, 3), (1, 191, 3))]
     assert len(pred["a"]) == 5 and len(pred["b"]) == 191
+
+
+def test_infer_full_direct_counts_and_label_selection():
+    test = {"b": np.arange(4, 504), "a": np.arange(4)}
+    pop = SimpleNamespace(
+        split=1,
+        cells=128,
+        data=SimpleNamespace(x=np.ones((504, 4), dtype=np.float32), test=test),
+    )
+    model = Echo()
+
+    def generate(count, label=None, r=0):
+        return reconstruct_full(
+            model, pop, None, 43, 123, r, "cpu", output_cells=count, condition=label
+        )
+
+    fixed, plan = generate(512)
+    assert model.shapes == [((1, 4, 4), (1, 512, 4)), ((1, 500, 4), (1, 512, 4))]
+    assert [len(plan[k].batches) for k in ("a", "b")] == [1, 1]
+    for label, rows in test.items():
+        np.testing.assert_array_equal(plan[label].batches[0], rows)
+    selected, _ = generate(512, "b")
+    assert list(selected) == ["b"] and len(model.shapes) == 3
+    np.testing.assert_array_equal(selected["b"], fixed["b"])
+    assert not np.array_equal(generate(512, "b", 1)[0]["b"], fixed["b"])
+    measured, _ = generate("observed")
+    assert measured["a"].shape == (4, 4)
+    assert measured["b"].shape == (500, 4)
+    assert generate(1, "b")[0]["b"].shape == (1, 4)
+
+
+def test_invalid_direct_request_is_rejected_before_encoding():
+    import pytest
+
+    model = Echo()
+    pop = SimpleNamespace(
+        data=SimpleNamespace(x=np.zeros((4, 2), np.float32), test={"a": np.arange(4)}),
+        split=0,
+    )
+    for bad in [0, -2, 1.5, True, None, "invalid"]:
+        with pytest.raises(ValueError, match="positive output count"):
+            reconstruct_full(model, pop, None, 43, 12, 0, "cpu", output_cells=bad)
+    with pytest.raises(ValueError, match="Unknown test condition"):
+        reconstruct_full(
+            model, pop, None, 43, 12, 0, "cpu", output_cells=5, condition="Z"
+        )
+    assert not model.shapes

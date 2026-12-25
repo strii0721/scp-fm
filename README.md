@@ -28,6 +28,31 @@ to refresh it. Pass `--live` for a read-only usage check. A mount of `/`
 means that `/sketch` shares the root volume. The installed PyTorch wheel
 requires a GPU with compute capability 7.5 or later.
 
+## Full-input Pop-FM inference
+
+EXP_019 trains on up to 128 measured cells per condition. To use an existing
+multi-kernel checkpoint, pass all measured cells for a test condition to the
+encoder and request the number of cells the decoder should generate in one call.
+
+```bash
+bash tasks/exp_019.sh --loss mk_mmd --full-input --stage infer \
+  --split 0 --seed 17 --gpus 0 --condition 'AHR+FEV' --output-cells 512
+```
+
+Omit `--condition` to reconstruct every test condition separately. The default
+output count is 128. Use `--output-cells observed` to match each condition's
+measured count. Use `--round` to change the noise draw (default 0). Selecting
+one condition uses the same noise as selecting it within the whole split.
+
+The command uses the prepared Norman cache, the original sampling plan and
+the paired checkpoint, falling back to the original multi-kernel checkpoint
+when the paired weights are absent. It never trains or scores a model.
+It prints the path of `reconstructed.npz` under
+`outputs/exp_019/full_input/mk_mmd/inference/`. For condition `labels[i]`,
+read `expression[offsets[i]:offsets[i+1]]` in the original model gene order.
+The registered paired evaluation (`--full-input --stage run`) still compares
+the original draw and the full input with 128 generated cells for each.
+
 ## Shared Pop-FM dataset
 
 Run `bash scripts/preprocess_pop_fm.sh` on a compute node after `uv sync --locked`.

@@ -1,4 +1,4 @@
-"""Retrain multi-kernel EXP_019 and compare full vs sampled inputs per checkpoint."""
+"""Multi-kernel EXP_019 paired evaluation and checkpoint-only full-input inference."""
 
 import argparse
 import copy
@@ -11,6 +11,8 @@ import torch
 
 from src.cli import exp_019 as base
 from src.cli.preprocess import digest, exclusive
+from src.data.full_input import reconstruct_full
+from src.data.pooled_sampling import save_output
 from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.config import load_config
 from src.utils.io import atomic_json_save
@@ -33,6 +35,98 @@ def _source_key(source, stamp, split):
     if digest(plan) != key or plan["signature"] != stamp["signature"]:
         raise ValueError("Modified EXP_019 sampling plan")
     return key
+
+
+def _inference_weights(source, out, split, seed, key):
+    """Prefer the paired model, falling back to a completed original run."""
+    relative = Path(f"split_{split}") / "runs" / f"seed_{seed}"
+    for root, receipt in ((out, "model.json"), (source, "done.json")):
+        folder = root / relative
+        weights = folder / "best.pt"
+        if not weights.is_file():
+            continue
+        record = base._read(folder / receipt)
+        if record["identity"] != digest([key, seed]) or record[
+            "checkpoint"
+        ] != checksum(weights):
+            raise ValueError(f"Modified or incompatible model in {folder}")
+        return weights, record["checkpoint"]
+    raise FileNotFoundError(f"No EXP_019 multi-kernel checkpoint for {relative}")
+
+
+def infer(
+    cfg,
+    source,
+    out,
+    stamp,
+    split,
+    seed,
+    device,
+    *,
+    output_cells,
+    round_id=0,
+    condition=None,
+):
+    """Export one round without fitting a model or changing benchmark results."""
+    if type(round_id) is not int or round_id < 0:
+        raise ValueError("Expected a nonnegative round index")
+    if output_cells != "observed" and (
+        type(output_cells) is not int or output_cells < 1
+    ):
+        raise ValueError("Expected a positive output count or 'observed'")
+    key = _source_key(source, stamp, split)
+    weights, checkpoint = _inference_weights(source, out, split, seed, key)
+    pop = base._load(cfg, split)
+    if base._plan(pop, cfg, source / f"split_{split}", stamp["signature"]) != key:
+        raise ValueError("Different EXP_019 inputs")
+    labels = sorted(pop.data.test)
+    if condition is not None and condition not in labels:
+        raise ValueError(f"Unknown test condition: {condition}")
+    scope = "all" if condition is None else f"condition_{labels.index(condition)}"
+    dest = (
+        out
+        / "inference"
+        / f"split_{split}"
+        / f"seed_{seed}"
+        / scope
+        / f"cells_{output_cells}"
+        / f"round_{round_id:02d}"
+    )
+    job = {
+        "plan": key,
+        "checkpoint": checkpoint,
+        "split": split,
+        "seed": seed,
+        "round": round_id,
+        "condition": condition,
+        "output_cells": output_cells,
+    }
+    target = dest / "reconstructed.npz"
+    marker = dest / "done.json"
+    with exclusive(dest / ".infer.lock"):
+        if marker.exists():
+            saved = base._read(marker)
+            if saved["job"] != job or saved["sha256"] != checksum(target):
+                raise ValueError(f"Modified or incompatible inference result in {dest}")
+            return target
+        model = base.build(cfg, pop.data.x.shape[1], device)
+        model.load_state_dict(
+            torch.load(weights, map_location="cpu", weights_only=True)
+        )
+        values, plan = reconstruct_full(
+            model,
+            pop,
+            None,
+            seed,
+            cfg["evaluation"]["seed"],
+            round_id,
+            device,
+            output_cells=output_cells,
+            condition=condition,
+        )
+        save_output(target, values, plan)
+        atomic_json_save({"job": job, "sha256": checksum(target)}, marker)
+    return target
 
 
 def _train(cfg, pop, seed, dest, key, device):
@@ -167,15 +261,43 @@ def summarize(cfg, source, out, stamp):
     return result
 
 
+def _count(value):
+    if value == "observed":
+        return value
+    if not value.isdecimal() or int(value) < 1:
+        raise argparse.ArgumentTypeError("Choose a positive cell count or 'observed'")
+    return int(value)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--stage", choices=("train", "run", "summary"), required=True)
+    parser.add_argument(
+        "--stage", choices=("train", "run", "summary", "infer"), required=True
+    )
     parser.add_argument("--gpus", default="0")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--split", type=int)
+    parser.add_argument(
+        "--output-cells",
+        type=_count,
+        metavar="M",
+        help="infer only: positive count per condition or 'observed' (default: 128)",
+    )
+    parser.add_argument(
+        "--condition", help="infer only: one test label (default: all conditions)"
+    )
+    parser.add_argument(
+        "--round", type=int, help="infer only: zero-based noise round (default: 0)"
+    )
     args = parser.parse_args()
+    if args.stage != "infer" and any(
+        x is not None for x in (args.output_cells, args.condition, args.round)
+    ):
+        parser.error("--output-cells, --condition and --round require --stage infer")
+    if args.round is not None and args.round < 0:
+        parser.error("--round must be nonnegative")
     cfg = load_config(args.config)
     rt = cfg["runtime"]
     if (
@@ -205,6 +327,23 @@ def main():
     ):
         parser.error("Specify one GPU and a registered split and seed")
     os.environ["CUDA_VISIBLE_DEVICES"] = args.gpus
+    if args.stage == "infer":
+        path = infer(
+            cfg,
+            source,
+            out,
+            stamp,
+            args.split,
+            args.seed,
+            torch.device("cuda:0"),
+            output_cells=cfg["cells"]
+            if args.output_cells is None
+            else args.output_cells,
+            condition=args.condition,
+            round_id=args.round or 0,
+        )
+        print(path, flush=True)
+        return
     run(
         cfg,
         source,

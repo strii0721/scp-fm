@@ -113,3 +113,83 @@ def test_shared_training_and_summary(tmp_path, monkeypatch):
     (folder / "plan.json").write_text("{}")
     with pytest.raises(ValueError, match="Modified"):
         full.run(*args)
+
+
+def test_checkpoint_inference_preserves_original_results(tmp_path, monkeypatch):
+    cfg = load_config("configs/experiments/exp_019_mk_mmd.yaml")
+    cfg["model"].update(num_centers=2, latent_dim=8, enc_hidden_dim=8)
+    cfg["variant"]["mlp"].update(width=8, hidden=16)
+    x = np.random.default_rng(1).random((850, 6), dtype=np.float32)
+    train = {f"A+B{i}": np.arange(i * 5, i * 5 + 5) for i in range(88)}
+    train["control"] = np.arange(440, 480)
+    test = {"A+C": np.arange(480, 499), "B+C": np.arange(499, 850)}
+    data = NormanSplit(x, train, test, np.array([3, 1, 5]), "toy")
+    monkeypatch.setattr(base, "load_split", lambda *a: data)
+    monkeypatch.setattr(
+        base, "fit", lambda *a, **kw: pytest.fail("Unexpected training")
+    )
+    monkeypatch.setattr(
+        base, "score", lambda *a, **kw: pytest.fail("Unexpected scoring")
+    )
+    source = tmp_path / "mk_mmd"
+    out = tmp_path / "full_input/mk_mmd"
+    pop = base._load(cfg, 0)
+    key = base._plan(pop, cfg, source / "split_0", "toy")
+    stamp = {"signature": "toy", "plans": {"0": key}}
+    args = cfg, source, out, stamp, 0, 17, "cpu"
+    with pytest.raises(FileNotFoundError, match="checkpoint"):
+        full.infer(*args, output_cells=20)
+
+    model = base.build(cfg, x.shape[1], "cpu")
+    registered = source / "split_0/runs/seed_17"
+    registered.mkdir(parents=True)
+    weights = registered / "best.pt"
+    torch.save(model.state_dict(), weights)
+    receipt = {"identity": base.digest([key, 17]), "checkpoint": base.checksum(weights)}
+    base.atomic_json_save(receipt, registered / "done.json")
+
+    expected = base.reconstruct(model, full._full_population(pop), cfg, 17, "cpu", 0)
+    path = full.infer(*args, output_cells=128)
+    with np.load(path, allow_pickle=False) as f:
+        np.testing.assert_array_equal(f["expression"], np.concatenate(expected))
+        np.testing.assert_array_equal(f["offsets"], [0, 128, 256])
+        np.testing.assert_array_equal(f["rows"], np.arange(480, 850))
+    assert path == full.infer(*args, output_cells=128)
+    assert path.is_relative_to(out / "inference")
+    paired = out / "split_0/runs/seed_17"
+    paired.mkdir(parents=True)
+    weights.rename(paired / "best.pt")
+    base.atomic_json_save(receipt, paired / "model.json")
+    selected = full.infer(*args, output_cells=512, condition="B+C")
+    with np.load(selected, allow_pickle=False) as f:
+        np.testing.assert_array_equal(f["labels"], ["B+C"])
+        assert f["expression"].shape == (512, 6)
+        np.testing.assert_array_equal(f["rows"], test["B+C"])
+    observed = full.infer(*args, output_cells="observed")
+    with np.load(observed, allow_pickle=False) as f:
+        np.testing.assert_array_equal(f["offsets"], [0, 19, 370])
+    assert len({observed, selected, path}) == 3
+    assert base._read(registered / "done.json") == receipt
+    assert not (paired / "pop").exists()
+    selected.write_bytes(b"modified")
+    with pytest.raises(ValueError, match="inference result"):
+        full.infer(*args, output_cells=512, condition="B+C")
+    (paired / "best.pt").write_bytes(b"modified")
+    with pytest.raises(ValueError, match="incompatible model"):
+        full.infer(*args, output_cells=50)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--stage", "run", "--output-cells", "512"],
+        ["--stage", "infer", "--output-cells", "0"],
+        ["--stage", "infer", "--output-cells", "1.5"],
+        ["--stage", "infer", "--round", "-1"],
+    ],
+)
+def test_invalid_inference_flags_stop_before_reading_data(monkeypatch, args):
+    monkeypatch.setattr("sys.argv", ["exp_019_full", "--config", "unused.yaml", *args])
+    with pytest.raises(SystemExit) as error:
+        full.main()
+    assert error.value.code == 2
