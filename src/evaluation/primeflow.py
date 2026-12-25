@@ -89,46 +89,37 @@ def projection(pop, root, device):
             ]
 
 
-def _norms(x):
-    return (x * x).sum(1)
-
-
-def _distance(x, y, nx, ny):
-    # Same clamp, ordering and float32 inputs as geomloss.utils.distances.
-    d = x @ y.T
-    return d.mul_(-2).add_(nx[:, None]).add_(ny[None, :]).clamp_min_(1e-8).sqrt_()
+def _mean_distance(left, right):
+    # Match GeomLoss' tensorized kernel, including the singleton batch axis
+    # and order of the two weighted sums. Each pair uses its own matrix size.
+    x, nx, a = left
+    y, ny, b = right
+    d = torch.bmm(x, y.transpose(1, 2))
+    d.mul_(-2).add_(nx.unsqueeze(2)).add_(ny.unsqueeze(1)).clamp_min_(1e-8).sqrt_()
+    return (a * torch.bmm(d, b.unsqueeze(2)).squeeze(2)).sum()
 
 
 @dataclass
 class Distribution:
-    values: torch.Tensor
-    sizes: list[int]
-    norm2: torch.Tensor
+    blocks: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]
     within: torch.Tensor
 
     @classmethod
     def build(cls, values, sizes):
-        norm2 = _norms(values)
-        within = torch.stack(
-            [
-                _distance(x, x, n, n).mean(dtype=torch.float64)
-                for x, n in zip(values.split(sizes), norm2.split(sizes), strict=True)
-            ]
-        )
-        return cls(values, sizes, norm2, within)
+        blocks = []
+        for x in values.split(sizes):
+            z = x.unsqueeze(0)
+            blocks.append((z, (z * z).sum(2), z.new_ones((1, len(x))) / len(x)))
+        within = torch.stack([_mean_distance(b, b) for b in blocks])
+        return cls(blocks, within)
 
 
 def energy_matrix(pred, ref):
     """Rows are candidate populations, columns are measured perturbations."""
-    cross = []
-    for x, nx in zip(
-        pred.values.split(pred.sizes), pred.norm2.split(pred.sizes), strict=True
-    ):
-        distances = _distance(x, ref.values, nx, ref.norm2)
-        # First average over the candidate. Then over each reference population.
-        by_cell = distances.mean(dim=0, dtype=torch.float64)
-        cross.append(torch.stack([v.mean() for v in by_cell.split(ref.sizes)]))
-    values = torch.stack(cross) - 0.5 * (pred.within[:, None] + ref.within[None, :])
+    cross = torch.stack(
+        [torch.stack([_mean_distance(a, b) for b in ref.blocks]) for a in pred.blocks]
+    )
+    values = cross - (0.5 * pred.within[:, None] + 0.5 * ref.within[None, :])
     return values.cpu().numpy()
 
 
@@ -189,7 +180,7 @@ def make_context(blocks, control, pc, gene_order):
     hvg, mean, basis = pc
     sizes = list(map(len, blocks))
     x = torch.cat(blocks, dim=0)
-    pca = (x.index_select(1, hvg) - mean) @ basis
+    pca = torch.cat([(b.index_select(1, hvg) - mean) @ basis for b in blocks])
     return (
         Distribution.build(x, sizes),
         Distribution.build(pca, sizes),
@@ -264,6 +255,13 @@ class Evaluator:
                 )
                 values = compare(pred, ref)
                 del ref, pred
+                for j, k in enumerate(keys):
+                    if len(self.pop.test[k]) <= self.pop.cells and np.array_equal(
+                        groups[k], self.pop.x[self.pop.test[k]]
+                    ):
+                        for metric in ("mmd_gex", "mmd_pca"):
+                            if values[metric][j, j] != 0:
+                                raise ValueError(f"Nonzero self-distance: {k} {metric}")
                 for i, a in enumerate(keys):
                     for j, b in enumerate(keys):
                         pairs.writerow([a, b, *[values[k][i, j] for k in METRICS]])

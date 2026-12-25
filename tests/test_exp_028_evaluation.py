@@ -31,6 +31,18 @@ def test_unequal_energy():
     np.testing.assert_allclose(result, expected, atol=0.00015)
 
 
+def test_identical_population_matches_itself_among_unequal_candidates():
+    rng = np.random.default_rng(8765)
+    data = torch.from_numpy(rng.standard_normal((211, 5575), dtype=np.float32))
+    ref = Distribution.build(data, [43, 67, 101])
+    x = Distribution.build(
+        torch.cat([data[:43], data[45:85], data[110:]]), [43, 40, 101]
+    )
+    mat = energy_matrix(x, ref)
+    assert mat[0, 0] == mat[2, 2] == 0
+    assert mat[1, 1] > 0
+
+
 def test_sorted_genes_and_top_50():
     rng = np.random.default_rng(466)
     x = rng.exponential(size=(87, 109)).astype(np.float32)
