@@ -108,13 +108,18 @@ class BlockTree:
 
 
 class BlockPopulation(MomentBasis):
-    def __init__(self, pc, width, tree, device):
+    def __init__(self, pc, width, tree, device, *, cross_dtype=torch.float32):
         super().__init__(pc, width, width, device)
         g = len(self.loc)
         self.padding = (-g) % tree.width
         self.tree = tree
+        if cross_dtype not in (torch.float32, torch.float64):
+            raise ValueError("Cross moments require single or double precision")
+        self.cross_dtype = cross_dtype
         side = width + 1
-        self.size = 2 * side * (side + 1) + side * ((g + self.padding) // tree.width)
+        self.size = 2 * side * (side + 1) + (cross_dtype.itemsize // 4) * side * (
+            (g + self.padding) // tree.width
+        )
 
     def encode(self, x):
         u = self.project(x)
@@ -122,7 +127,7 @@ class BlockPopulation(MomentBasis):
         if self.padding:
             x = torch.nn.functional.pad(x, (0, self.padding))
         val = self.tree.encode(x).double() * (2 / (len(self.tree.centers) - 1)) - 1
-        return self.compress(u, val, x.new_empty(0))
+        return self.compress(u, val, x.new_empty(0), cross_dtype=self.cross_dtype)
 
     def leaves(self, z):
         limit = len(self.tree.centers) - 1
@@ -133,14 +138,17 @@ class BlockPopulation(MomentBasis):
             .clamp(0, limit)
         )
 
-    def support(self, z, n):
+    def support_leaves(self, z, n):
         if n < 1:
             raise ValueError("Expected a positive support size")
         c = torch.cumsum(z.probabilities, dim=0)
         grid = (torch.arange(n, device=self.device, dtype=c.dtype) + 0.5) / n
         ids = torch.searchsorted(c / c[-1], grid, right=True).clamp_max(len(c) - 1)
+        return self.leaves(z)[ids]
+
+    def support(self, z, n):
         return (
-            self.tree.centers[self.leaves(z)[ids]]
+            self.tree.centers[self.support_leaves(z, n)]
             .reshape(n, -1)[:, : len(self.loc)]
             .contiguous()
         )

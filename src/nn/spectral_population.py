@@ -87,7 +87,7 @@ class MomentBasis:
             raise ValueError("Expected a nonempty float32 population")
         return ((x - self.loc) @ self.v).double()
 
-    def compress(self, projection, values, marginal):
+    def compress(self, projection, values, marginal, *, cross_dtype=torch.float32):
         n = len(projection)
         h = torch.cat(
             (projection.new_ones((n, 1)), projection[:, : self.width] / self.scale), 1
@@ -95,7 +95,9 @@ class MomentBasis:
         r = (h.T @ h) / n
         t = (h.T @ (h * h[:, 1:2])) / n
         b = (h.T @ values.double()) / n
-        return Moments(marginal, r[self.ix, self.iy], t[self.ix, self.iy], b.float())
+        return Moments(
+            marginal, r[self.ix, self.iy], t[self.ix, self.iy], b.to(dtype=cross_dtype)
+        )
 
     def recover(self, code):
         """For linearly independent feature rows, recover scores up to order."""
