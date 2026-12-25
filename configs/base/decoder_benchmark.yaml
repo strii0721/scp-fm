@@ -1,0 +1,9 @@
+_base_: pop_diagnosis.yaml
+gene_dim: 4356
+train:
+  epochs: 30
+tuning:
+  seed: 12131
+  shared: outputs/exp_033/base
+evaluation:
+  corr_genes: 200
