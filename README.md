@@ -4,6 +4,37 @@ SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
 
+## Pop-FM epsilon
+
+The spectral encoder averages projection products and per-gene interval features.
+Its decoder estimates cell projections from the moments, ranks values inside each
+gene, then applies one projection correction. It never takes input rows or
+cell identifiers from outside the population code.
+
+```python
+from src.nn.popfm_epsilon import PopFMEpsilon
+
+model = PopFMEpsilon.from_outputs("outputs", "Replogle_22_RPE1", device="cpu")
+code = model.encode(x, genes=gene_ids)
+y = model.decode(code, cells=len(x), seed=17)
+```
+
+For the fitted 6,836-gene models use the exact ordered gene list and CP10K log1p
+preprocessing from the corresponding line. The other two line names are
+`Nadig_24_Jurkat` and `Replogle_22_K562_essential`. The loader reads
+`outputs/exp_046/shared/<line>/{basis.npz,mixture.json}` and
+`outputs/exp_048/shared/<line>/{projection.npz,projection.json}`.
+These files contain the shared training parameters used by EXP_049.
+The compact symmetric arrays require float64. The remaining arrays use float32.
+Each code uses 2,050,552 bytes of tensor data plus a model identifier.
+
+The reconstruction comparison used 128 input and 128 output cells. The decoder
+returns one jointly sampled population. Cells in that batch are dependent.
+With more than 129 distinct input rows the projection key matrix cannot have
+full row rank. Near-duplicate keys may be numerically unstable. The reported
+scores apply to encoded measurements. They give no guarantee for endpoints
+predicted by a separate flow model.
+
 ## Pop-FM delta
 
 The four-group reconstruction model takes a complete population in the original
