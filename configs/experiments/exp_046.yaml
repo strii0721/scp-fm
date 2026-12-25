@@ -1,0 +1,7 @@
+_base_: ../base/fixed_population.yaml
+runtime:
+  exp_name: exp_046
+audit:
+  module: src.evaluation.fixed_reconstruction
+  workers: 2
+  batch: 4
