@@ -5,6 +5,7 @@ import copy
 import csv
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -29,12 +30,12 @@ def _full_population(pop):
     return result
 
 
-def _source_key(source, stamp, split):
+def _source_plan(source, stamp, split):
     key = stamp["plans"][str(split)]
     plan = base._read(source / f"split_{split}" / "plan.json")
     if digest(plan) != key or plan["signature"] != stamp["signature"]:
         raise ValueError("Modified EXP_019 sampling plan")
-    return key
+    return key, plan
 
 
 def _inference_weights(source, out, split, seed, key):
@@ -46,9 +47,8 @@ def _inference_weights(source, out, split, seed, key):
         if not weights.is_file():
             continue
         record = base._read(folder / receipt)
-        if record["identity"] != digest([key, seed]) or record[
-            "checkpoint"
-        ] != checksum(weights):
+        identity = digest([key, seed])
+        if record["identity"] != identity or record["checkpoint"] != checksum(weights):
             raise ValueError(f"Modified or incompatible model in {folder}")
         return weights, record["checkpoint"]
     raise FileNotFoundError(f"No EXP_019 multi-kernel checkpoint for {relative}")
@@ -74,12 +74,21 @@ def infer(
         type(output_cells) is not int or output_cells < 1
     ):
         raise ValueError("Expected a positive output count or 'observed'")
-    key = _source_key(source, stamp, split)
+    key, registered = _source_plan(source, stamp, split)
     weights, checkpoint = _inference_weights(source, out, split, seed, key)
-    pop = base._load(cfg, split)
-    if base._plan(pop, cfg, source / f"split_{split}", stamp["signature"]) != key:
+    # The cache fingerprint includes split assignments and the gene list. Full
+    # inference needs neither a training plan nor the validation draw arrays.
+    root = Path(cfg["runtime"]["dataset_root"])
+    data = base.load_split(root, split, cfg["norman"])
+    if (
+        data.fingerprint != registered["data"]
+        or registered["split"] != split
+        or data.x.shape[1] != registered["model_genes"]
+        or {k: len(rows) for k, rows in data.test.items()} != registered["test_sizes"]
+    ):
         raise ValueError("Different EXP_019 inputs")
-    labels = sorted(pop.data.test)
+    pop = SimpleNamespace(data=data, split=split)
+    labels = sorted(data.test)
     if condition is not None and condition not in labels:
         raise ValueError(f"Unknown test condition: {condition}")
     scope = "all" if condition is None else f"condition_{labels.index(condition)}"
@@ -164,7 +173,7 @@ def _train(cfg, pop, seed, dest, key, device):
 
 
 def run(cfg, source, out, stamp, split, seed, device, *, train_only=False):
-    key = _source_key(source, stamp, split)
+    key, _ = _source_plan(source, stamp, split)
     pop = base._load(cfg, split)
     folder = out / f"split_{split}"
     # Rebuild the plan in the isolated output directory, never in the source tree.
@@ -215,7 +224,7 @@ def summarize(cfg, source, out, stamp):
     means = {name: [] for name in (*ARMS, "sampled")}
     rows = []
     for split in cfg["norman"]["splits"]:
-        key = _source_key(source, stamp, split)
+        key, _ = _source_plan(source, stamp, split)
         folder = out / f"split_{split}"
         if digest(base._read(folder / "plan.json")) != key:
             raise ValueError("Different EXP_019 sampling plan")

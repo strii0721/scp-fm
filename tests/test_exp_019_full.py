@@ -135,6 +135,9 @@ def test_checkpoint_inference_preserves_original_results(tmp_path, monkeypatch):
     out = tmp_path / "full_input/mk_mmd"
     pop = base._load(cfg, 0)
     key = base._plan(pop, cfg, source / "split_0", "toy")
+    validation = source / "split_0/validation.npy"
+    validation.unlink()
+    monkeypatch.setattr(base, "_load", lambda *a: pytest.fail("Unexpected resampling"))
     stamp = {"signature": "toy", "plans": {"0": key}}
     args = cfg, source, out, stamp, 0, 17, "cpu"
     with pytest.raises(FileNotFoundError, match="checkpoint"):
@@ -171,6 +174,12 @@ def test_checkpoint_inference_preserves_original_results(tmp_path, monkeypatch):
     assert len({observed, selected, path}) == 3
     assert base._read(registered / "done.json") == receipt
     assert not (paired / "pop").exists()
+    assert not validation.exists()
+    with monkeypatch.context() as ctx:
+        other = NormanSplit(x, train, test, data.eval_genes, "different-data")
+        ctx.setattr(base, "load_split", lambda *a: other)
+        with pytest.raises(ValueError, match="Different EXP_019 inputs"):
+            full.infer(*args, output_cells=128)
     selected.write_bytes(b"modified")
     with pytest.raises(ValueError, match="inference result"):
         full.infer(*args, output_cells=512, condition="B+C")
