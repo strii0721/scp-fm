@@ -1,0 +1,18 @@
+# PopPert Appendix C and dependencies used for HVG selection and scoring.
+cell-eval==0.8.2
+pdex==0.3.0
+numba-mwu==0.2.0
+polars==2.2.0
+numpy==2.4.6
+pandas==2.3.3
+scipy==1.17.1
+numba==0.68.1
+llvmlite==0.50.0
+pyarrow==27.0.0
+anndata==0.12.19
+h5py==3.16.0
+scanpy==1.11.5
+scikit-learn==1.9.1
+statsmodels==0.15.0
+zarr==3.1.6
+matplotlib==3.11.2
