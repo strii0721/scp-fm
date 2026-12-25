@@ -1,0 +1,3 @@
+_base_: ../base/pop_diagnosis.yaml
+runtime:
+  exp_name: exp_030
