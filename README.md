@@ -546,3 +546,17 @@ model selection or formal decisions.
 The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently
 trained weights on its own feature space.
+
+### Replay a historical evaluation with epsilon
+
+Use the corresponding experiment branch and retain the historical Git objects and benchmark caches. The pinned scorer runs in a temporary checkout. It reads registered splits from the original output tree, checks their saved digests, and uses the original test and gene order. It neither reads nor trains any gamma model. If the protocol requires a validation index or test PCA file removed after scoring, it is rebuilt outside the historical tree and checked against its original checksum.
+
+For example, from the EXP_069 branch with the shared outputs and data directories linked into the workspace, run:
+
+```bash
+bash tasks/exp_069.sh --gpus 0
+```
+
+The phases are `--stage prepare`, `--stage fit`, `--stage score`, and `--stage summary`. Workers may partition `--split`, and scores may be computed by `--seed` and `--round`. Run summary once when all parts are ready. Use `--scratch` for temporary decoded leaf indices and `--original-outputs` for the original scoring artifacts. Discard temporary indices after verifying the summary. Evaluation retains per-round scores and checksums, not all virtual cells.
+
+Each split uses the largest test population size capped at the positive training projection rank. The full input passes the unchanged moment encoder even if a population exceeds that rank. In that case exact recovery is not guaranteed. See coverage.csv for the actual component counts. Only the measured test cells enter the encoder. Each dictionary is fitted with one training profile per training group. Reusing the symmetric eigendecomposition across dictionaries does not mix the dictionary-specific cross matrices. The decoded leaf indices are drawn with replacement before looking up their trained centers, which is equivalent to sampling the corresponding reconstructed profiles.

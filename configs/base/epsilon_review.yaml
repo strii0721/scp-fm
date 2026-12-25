@@ -1,0 +1,11 @@
+runtime:
+  output_root: outputs
+  log_root: logs
+  scratch: /sketch/chenjiahe26/pop-fm-review
+encoding:
+  fit_block: 2048
+  depth: 16
+review:
+  seeds: [17, 43, 89]
+  rounds: 10
+  rng: 12121

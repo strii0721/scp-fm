@@ -99,8 +99,8 @@ class MomentBasis:
             marginal, r[self.ix, self.iy], t[self.ix, self.iy], b.to(dtype=cross_dtype)
         )
 
-    def recover(self, code):
-        """For linearly independent feature rows, recover scores up to order."""
+    def factor(self, code):
+        """Diagonalize the two symmetric moments shared by dictionaries."""
         if code.bytes_used() != 4 * self.size:
             raise ValueError("Unexpected number of bytes in moments")
         r, t = self._full(code.gram), self._full(code.weighted)
@@ -111,7 +111,21 @@ class MomentBasis:
         w = q[:, positive] * values[positive].rsqrt()
         m = w.T @ t @ w
         key, a = torch.linalg.eigh((m + m.T) / 2)
-        l = a.T @ w.T @ torch.cat((r, code.cross.double()), dim=1)
+        return (
+            r,
+            a.T @ w.T,
+            values[positive][0].item(),
+            key.diff().min().item() if len(key) > 1 else 0.0,
+        )
+
+    def recover(self, code):
+        """For linearly independent feature rows, recover scores up to order."""
+        return self.recover_factored(code, self.factor(code))
+
+    def recover_factored(self, code, factors):
+        """Reuse a decomposition only when gram and weighted are identical."""
+        r, transform, smallest, separation = factors
+        l = transform @ torch.cat((r, code.cross.double()), dim=1)
         p = l[:, 0].square()
         keep = p > 0
         u = l[keep, 1:] / l[keep, :1]
@@ -122,8 +136,8 @@ class MomentBasis:
             code.marginal,
             p[keep],
             u.float(),
-            values[positive][0].item(),
-            key.diff().min().item() if len(key) > 1 else 0.0,
+            smallest,
+            separation,
         )
 
 
