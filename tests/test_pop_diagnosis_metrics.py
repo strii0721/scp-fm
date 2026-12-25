@@ -13,8 +13,11 @@ from src.evaluation.pop_diagnosis import (
 )
 
 
+@pytest.mark.parametrize(
+    "device", ["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"]
+)
 @pytest.mark.parametrize("n,m", [(3, 5), (128, 73), (1171, 2000)])
-def test_rank_ties_against_reference(n, m):
+def test_rank_ties_against_reference(n, m, device):
     rng = np.random.default_rng(21)
     x = rng.integers(0, 4, size=(n, 20)).astype("f")
     c = rng.integers(0, 5, size=(m, 20)).astype("f")
@@ -22,10 +25,16 @@ def test_rank_ties_against_reference(n, m):
     x[:, 0] = 0
     x[:, 2] = 0
     x[:, 3:6] = rng.normal(5, 0.4, (n, 3))
-    a, b = Sample.from_cells(x, "cpu"), Sample.from_cells(c, "cpu")
+    a, b = Sample.from_cells(x, device), Sample.from_cells(c, device)
     result = de(a, b, 0.05)
-    effect = rank_effect(torch.tensor(x.T.copy()), b.ordered).numpy()
-    u, p = mannwhitneyu(x, c, axis=0, method="asymptotic", use_continuity=True)
+    effect = (
+        rank_effect(torch.tensor(x.T.copy(), device=device), b.ordered).cpu().numpy()
+    )
+    # SciPy 1.17 preserves float32 on float32 inputs. Rank sums and the
+    # reference division must use float64, like the statistic under test.
+    u, p = mannwhitneyu(
+        x.astype("d"), c.astype("d"), axis=0, method="asymptotic", use_continuity=True
+    )
     np.testing.assert_array_equal(effect, u / (n * m))
     np.testing.assert_array_equal(result.u, effect)
     np.testing.assert_allclose(result.q, false_discovery_control(p), atol=1e-14)
