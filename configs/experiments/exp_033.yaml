@@ -1,0 +1,6 @@
+_base_: ../base/decoder_benchmark.yaml
+runtime:
+  exp_name: exp_033
+alternative:
+  name: threshold
+  module: src.nn.decoder_threshold
