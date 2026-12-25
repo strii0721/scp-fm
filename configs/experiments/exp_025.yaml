@@ -1,0 +1,56 @@
+_base_:
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+  - ../base/pop_mlp.yaml
+
+benchmark: state_replogle
+runtime:
+  exp_name: exp_025
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-025
+  output_root: outputs
+  log_root: logs
+
+data:
+  directory: data/STATE
+  archive: replogle_concat.h5ad
+  sha256: a7992a6109d589f2d49c2eaccff45a9f860418af23125d41b80d8e3929a33d56
+  cells: 643413
+  genes: 2000
+  control: non-targeting
+  validation_fraction: 0.10
+  seed: 6427
+  io_chunk: 4096
+datasets:
+  1:
+    line: k562
+    sha256: a794ae85cacbb8ae2ce59ad5ba0fb465f5be244950b84aea28c7fa29226597c3
+    conditions: 968
+    cache_on_gpu: true
+    chunk_size: 64
+  2:
+    line: hepg2
+    sha256: 7f8d5df29942f7532fef09b23a0a8deec7b8339bfe7817505b977bd894813962
+    conditions: 945
+    cache_on_gpu: true
+    chunk_size: 64
+  3:
+    line: jurkat
+    sha256: 9606316c24dfd140bbfe7e252375c18283d4f4f10b5a4adcb463a87cd1472634
+    conditions: 1084
+    cache_on_gpu: true
+    chunk_size: 64
+  4:
+    line: rpe1
+    sha256: 1681633c6b902933a8e83aae07d941ba2e63e5b968be0b80fea61a247308ecdc
+    conditions: 1061
+    cache_on_gpu: true
+    chunk_size: 64
+seeds: [17, 43, 89]
+cells: 128
+multi_kernel_scales: [0.5, 1.0, 2.0, 4.0]
+evaluation:
+  seed: 12121
+  rounds: 10
+  full_cells: 128
+  threads: 4
+  alpha: 0.05
