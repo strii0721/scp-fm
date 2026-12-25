@@ -1,0 +1,9 @@
+_base_: ../base/epsilon_review.yaml
+runtime:
+  exp_name: exp_072
+review:
+  source: 22
+  revision: 480146b2f594e2b20c14c62d18d6b4d7b00aed01
+  splits: [1, 2, 3, 4, 5]
+  genes: [5060, 5060, 5060, 5060, 5060]
+  target: observed
