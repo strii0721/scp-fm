@@ -1,0 +1,8 @@
+_base_: ../base/interval_population.yaml
+runtime:
+  exp_name: exp_043
+method:
+  module: src.nn.reduced_population
+  arms: [reduced_stratified, reduced_iid]
+  prepare_module: src.nn.population_sampler
+  groups: 4
