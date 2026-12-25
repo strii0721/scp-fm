@@ -1,0 +1,10 @@
+_base_: pop_diagnosis.yaml
+encoding:
+  marginal_sizes: [1, 2, 4]
+  resolution: 128
+  shared: outputs/exp_035/shared
+  context_budget: 16896
+evaluation:
+  corr_genes: 200
+  components: 50
+  directions: 256
