@@ -70,10 +70,13 @@ class PopFMBlocks:
         self.capacity = self._net.width
 
     @classmethod
-    def from_outputs(cls, root, line, *, device="cpu"):
+    def from_outputs(cls, root, line, *, dictionary="exp_052", device="cpu"):
+        """Select an archived model explicitly. The original 12-level fit remains the default."""
+        if dictionary not in ("exp_052", "exp_058"):
+            raise ValueError("Expected the exp_052 or exp_058 fitted dictionary")
         root = Path(root)
         return cls(
-            root / "exp_052" / line, root / "exp_048" / "shared" / line, device=device
+            root / dictionary / line, root / "exp_048" / "shared" / line, device=device
         )
 
     @classmethod

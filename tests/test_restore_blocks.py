@@ -41,6 +41,14 @@ def test_checkpoint_pair_and_empirical_sampling(tmp_path):
         p / "done.json",
     )
     m = PopFMBlocks(p, p)
+    # Exercise both loaders without duplicating the test checkpoint.
+    for model in ("exp_052", "exp_058", "exp_048/shared"):
+        (p / model).mkdir(parents=True)
+        (p / model / "line").symlink_to(p, target_is_directory=True)
+    assert PopFMBlocks.from_outputs(p, "line")._id == m._id
+    assert PopFMBlocks.from_outputs(p, "line", dictionary="exp_058")._id == m._id
+    with pytest.raises(ValueError):
+        PopFMBlocks.from_outputs(p, "line", dictionary="unknown")
     c = m.encode(x[:9], genes=genes)
     y = m.reconstruct(c, support_size=9)
     z = m.decode(c, support_size=9, cells=32, seed=18)

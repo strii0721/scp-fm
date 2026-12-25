@@ -13,7 +13,7 @@ cell line. This example draws a new batch from the reconstructed population.
 ```python
 from src.nn.restore_blocks import PopFMBlocks
 
-model = PopFMBlocks.from_outputs("outputs", "Replogle_22_RPE1")
+model = PopFMBlocks.from_outputs("outputs", "Replogle_22_RPE1", dictionary="exp_058")
 code = model.encode(x, genes=gene_ids)
 support = model.reconstruct(code, support_size=len(x))
 sample = model.decode(code, support_size=len(x), cells=128, seed=17)
@@ -21,7 +21,9 @@ sample = model.decode(code, support_size=len(x), cells=128, seed=17)
 
 Choose `Nadig_24_Jurkat`, `Replogle_22_K562_essential`, or `Replogle_22_RPE1`.
 The loader requires the corresponding training projection in
-`outputs/exp_048/shared/<line>` and dictionary files in `outputs/exp_052/<line>`.
+`outputs/exp_048/shared/<line>` and dictionary files in `outputs/exp_058/<line>`.
+Use `dictionary="exp_052"` to reproduce the 12-level model. Omitting the argument
+still selects that earlier model. EXP_058 uses 16 levels at the same code size.
 It checks their digests. The per-population code has no table of original cells.
 It contains two packed double-precision moments and one single-precision matrix.
 Keep both dtypes intact. The model distinguishes a fixed reconstruction and
@@ -41,7 +43,7 @@ missing input information. With more input rows than the key dimension,
 individual profiles cannot generally be separated. The public loader rejects
 inputs larger than the fitted capacity.
 
-## Pop-FM epsilon
+## Earlier epsilon interval decoder
 
 The spectral encoder averages projection products and per-gene interval features.
 Its decoder estimates cell projections from the moments, ranks values inside each

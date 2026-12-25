@@ -38,8 +38,17 @@ def job_id(cfg, name):
                 "nn/stratified_population.py",
                 "cli/fixed_population.py",
                 *(
+                    ("evaluation/block_retrieval.py",)
+                    if "permutations" in cfg.get("audit", {})
+                    and "dictionary" in cfg["audit"]
+                    else ()
+                ),
+                *(
                     (
                         "evaluation/block_accuracy.py",
+                        "evaluation/pop_bootstrap.py",
+                        "evaluation/pop_bootstrap_cpu.py",
+                        "evaluation/pop_bootstrap_gpu.py",
                         "evaluation/block_reconstruction.py",
                     )
                     if "accuracy" in cfg

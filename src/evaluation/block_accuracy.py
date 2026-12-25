@@ -117,6 +117,16 @@ def summarize(scores, reference, tau):
 
 
 def report(cfg, names, home, tau):
+    ref = np.loadtxt(
+        Path(cfg["dataset"]["root"]) / "shared/references/replicates.csv",
+        skiprows=1,
+        delimiter=",",
+    )
+    report_with_reference(cfg, names, home, tau, ref)
+
+
+def report_with_reference(cfg, names, home, tau, ref):
+    """Use reference draws from the same input as the model under evaluation."""
     parts = []
     first = []
     for name, n in zip(names, cfg["dataset"]["conditions"], strict=True):
@@ -134,11 +144,6 @@ def report(cfg, names, home, tau):
             parts.append(f["means"])
             first.append(f["initial_means"])
     model = np.mean(parts, 0)
-    ref = np.loadtxt(
-        Path(cfg["dataset"]["root"]) / "shared/references/replicates.csv",
-        skiprows=1,
-        delimiter=",",
-    )
     if len(ref) != cfg["audit"]["reference_draws"]:
         raise ValueError("Unknown reference")
     np.testing.assert_allclose(
