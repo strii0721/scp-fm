@@ -7,9 +7,11 @@ SCP_TASK_REQUIREMENTS=configs/experiments/exp_019.requirements.txt
 export CUDA_DEVICE_ORDER=PCI_BUS_ID OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export PYTHONDONTWRITEBYTECODE=1
 config=configs/experiments/exp_019.yaml
+module=src.cli.exp_019
 args=()
 while (( $# )); do
   case "$1" in
+    --full-input) module=src.cli.exp_019_full; shift ;;
     --loss)
       case "${2:-}" in
         mmd) config=configs/experiments/exp_019.yaml ;;
@@ -20,4 +22,8 @@ while (( $# )); do
     *) args+=("$1"); shift ;;
   esac
 done
-run_py src.cli.exp_019 --config "$config" "${args[@]}"
+if [[ "$module" == src.cli.exp_019_full && "$config" != configs/experiments/exp_019_mk_mmd.yaml ]]; then
+  echo "--full-input requires --loss mk_mmd" >&2
+  exit 2
+fi
+run_py "$module" --config "$config" "${args[@]}"
