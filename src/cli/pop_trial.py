@@ -114,7 +114,7 @@ def main():
     p.add_argument("--config", required=True)
     p.add_argument(
         "--stage",
-        choices=("prepare", "train", "score", "sampled", "summary", "replay"),
+        choices=("prepare", "train", "score", "sampled", "summary", "replay", "verify"),
         required=True,
     )
     p.add_argument("--loss", choices=("mmd", "mk_mmd"))
@@ -137,7 +137,7 @@ def main():
     if not args.gpus.isdecimal() or args.split not in cfg["datasets"]:
         p.error("Use one GPU and a registered split")
     if args.full_input and (
-        args.loss != "mk_mmd" or args.stage not in ("score", "replay")
+        args.loss != "mk_mmd" or args.stage not in ("score", "replay", "verify")
     ):
         p.error("All-cell input is only registered for multi-kernel inference")
     if args.stage != "sampled" and (args.seed not in cfg["seeds"] or not args.loss):
@@ -159,6 +159,10 @@ def main():
         if args.stage == "train":
             print(record, flush=True)
             return
+    if args.stage == "verify":
+        from src.cli.verify_populations import verify
+
+        return verify(pop, model, record, args, root, device)
     from src.cli.score_populations import score
 
     score(pop, model, record, args, root, device)
