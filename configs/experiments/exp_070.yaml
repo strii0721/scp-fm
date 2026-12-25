@@ -1,0 +1,9 @@
+_base_: ../base/epsilon_review.yaml
+runtime:
+  exp_name: exp_070
+review:
+  source: 20
+  revision: 6b487cf07929b1bc0ddde2d391151a209654f62a
+  splits: [1, 2, 3, 4, 5]
+  genes: [5045, 5045, 5045, 5045, 5045]
+  target: 500
