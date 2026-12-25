@@ -126,7 +126,14 @@ def main():
             raise ValueError("Different configuration")
         save_effective_config(cfg, home / "config.yaml")
     if args.stage == "prepare":
-        info = ensure(cfg, dataset(cfg, True), torch.device("cuda:0"))
+        device = torch.device("cuda:0")
+        data = dataset(cfg, True)
+        info = ensure(cfg, data, device)
+        if cfg["method"].get("prepare_module"):
+            fitted, marker = arrays(cfg, data)
+            import_module(cfg["method"]["prepare_module"]).prepare(
+                cfg, data, fitted, marker, device
+            )
         print(info, flush=True)
         return
     if args.stage == "all":
