@@ -38,7 +38,7 @@ class GaussianPopulation:
         matrix = (extended.T @ extended) / len(x)
         return marginal, matrix[self.a, self.b].float()
 
-    def loadings(self, joint):
+    def loadings(self, joint, subtract=None):
         if self.arm == "static":
             return self.v * self.eig.sqrt()
         r = len(self.eig) + 1
@@ -47,30 +47,39 @@ class GaussianPopulation:
         z[self.b, self.a] = joint.double()
         mean = z[1:, 0]
         cov = z[1:, 1:] - torch.outer(mean, mean)
+        if subtract is not None:
+            cov = cov - subtract
         # The compact factor may be singular for small N. Clamp roundoff.
         e, v = torch.linalg.eigh(cov)
         # Use the symmetric square root for common random numbers.
         return self.v @ ((v * e.clamp_min(0).sqrt()) @ v.T).float()
 
-    def uniform(self, joint, n, seed, r, j):
+    def innovations(self, n, seed, r, j):
         gen = rng(self.cfg, 35, seed, r, j)
         noise = torch.as_tensor(
             gen.standard_normal((n, len(self.v)), dtype=np.float32), device=self.device
         )
+        base = torch.as_tensor(
+            gen.standard_normal((n, len(self.eig)), dtype=np.float32),
+            device=self.device,
+        )
+        return noise, base
+
+    def normal(self, joint, n, seed, r, j):
+        noise, base = self.innovations(n, seed, r, j)
         if self.arm == "independent":
             normal = noise
         else:
             design = self.loadings(joint)
-            base = torch.as_tensor(
-                gen.standard_normal((n, len(self.eig)), dtype=np.float32),
-                device=self.device,
-            )
             y = base @ design.T + noise * self.std
             scale = (design.square().sum(1) + self.std.square()).sqrt()
             normal = torch.where(
                 scale > 0, y / scale.clamp_min(torch.finfo(y.dtype).tiny), noise
             )
-        return torch.special.ndtr(normal)
+        return normal
+
+    def uniform(self, joint, n, seed, r, j):
+        return torch.special.ndtr(self.normal(joint, n, seed, r, j))
 
     def decode(self, code, n, seed, r, j):
         marg, joint = code
