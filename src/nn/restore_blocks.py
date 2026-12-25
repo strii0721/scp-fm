@@ -50,6 +50,7 @@ def frozen_model(cfg, data, device):
 class BlockCode(NamedTuple):
     moments: Moments
     model_id: tuple[str, str]
+    cells: int | None = None
 
 
 class PopFMBlocks:
@@ -138,8 +139,30 @@ class PopFMBlocks:
         obj._id = (info["basis"], info["hash"])
         return obj
 
+    def _with_precision(self, bits):
+        if bits not in (32, 64):
+            raise ValueError("Invalid precision")
+        base = self._net
+        if bits == 32:
+            return base
+        basis = {
+            "location": base.loc,
+            "loadings": base.v,
+            "variance": base.scale.square().float(),
+        }
+        model = BlockPopulation(
+            basis,
+            base.width,
+            base.tree,
+            self.device,
+            cross_dtype={32: torch.float32, 64: torch.float64}[bits],
+        )
+        torch.testing.assert_close(model.scale, base.scale, rtol=0, atol=0)
+        return model
+
     @torch.inference_mode()
-    def encode(self, expression, *, genes):
+    def encode(self, expression, *, genes, cross_bits=32):
+        """Encode once. Optional double precision affects only the cross moment."""
         if tuple(genes) != self.genes:
             raise ValueError("Unexpected genes or order")
         x = torch.as_tensor(expression, dtype=torch.float32, device=self.device)
@@ -151,10 +174,14 @@ class PopFMBlocks:
             raise ValueError("Population exceeds fit capacity or has an invalid shape")
         if not torch.isfinite(x).all() or (x < 0).any():
             raise ValueError("Invalid input expression")
-        return BlockCode(self._net.encode(x), self._id)
+        return BlockCode(self._with_precision(cross_bits).encode(x), self._id, len(x))
 
     @torch.inference_mode()
-    def reconstruct(self, code, *, support_size):
+    def reconstruct(self, code, *, support_size=None):
+        if support_size is None:
+            support_size = code.cells
+        if code.cells is not None and code.cells != support_size:
+            raise ValueError("Expected the original input count")
         if code.model_id != self._id:
             raise ValueError("Code and model mismatch")
         if not isinstance(support_size, int) or not 0 < support_size <= self.capacity:
@@ -164,19 +191,31 @@ class PopFMBlocks:
             for x in code.moments
         ):
             raise ValueError("Non-finite moments or device mismatch")
+        if code.moments.cross.dtype not in (torch.float32, torch.float64):
+            raise ValueError("Invalid cross moment precision")
         if tuple(x.dtype for x in code.moments) != (
             torch.float32,
             torch.float64,
             torch.float64,
-            torch.float32,
+            code.moments.cross.dtype,
         ):
             raise ValueError("Keep both symmetric moments in float64")
-        return self._net.support(self._net.recover(code.moments), support_size)
+        net = self._with_precision(code.moments.cross.element_size() * 8)
+        w = self.capacity + 1
+        expected = (
+            (0,),
+            (w * (w + 1) // 2,),
+            (w * (w + 1) // 2,),
+            (w, (len(self.genes) + net.padding) // net.tree.width),
+        )
+        if tuple(tuple(x.shape) for x in code.moments) != expected:
+            raise ValueError("Wrong moment dimensions")
+        return net.support(net.recover(code.moments), support_size)
 
     @torch.inference_mode()
-    def decode(self, code, *, support_size, cells, seed):
+    def decode(self, code, *, support_size=None, cells, seed):
         if not isinstance(cells, int) or cells < 1:
             raise ValueError("Invalid output count")
         y = self.reconstruct(code, support_size=support_size)
-        ids = np.random.default_rng(seed).integers(support_size, size=cells)
+        ids = np.random.default_rng(seed).integers(len(y), size=cells)
         return y[torch.as_tensor(ids, device=self.device)]

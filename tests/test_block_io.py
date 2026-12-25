@@ -94,3 +94,30 @@ def test_invalid_training():
     x[0, 0] = np.inf
     with pytest.raises(ValueError):
         PopFMBlocks.fit(x, conditions=labels, genes=names, config=cfg)
+
+
+def test_precision_changes_only_cross_storage_and_keeps_original_size():
+    x, names, labels, cfg = toy()
+    model = PopFMBlocks.fit(x, conditions=labels, genes=names, config=cfg)
+    a = model.encode(x[:12], genes=names)
+    b = model.encode(x[:12], genes=names, cross_bits=64)
+    assert a.cells == b.cells == 12
+    assert torch.equal(a.moments.gram, b.moments.gram)
+    assert torch.equal(a.moments.weighted, b.moments.weighted)
+    assert torch.equal(a.moments.cross, b.moments.cross.float())
+    assert model.code_bytes == a.moments.bytes_used()
+    assert (
+        b.moments.bytes_used() == a.moments.bytes_used() + 4 * a.moments.cross.numel()
+    )
+    assert model.decode(b, cells=39, seed=12).shape == (39, 29)
+    torch.testing.assert_close(
+        model.reconstruct(a), model.reconstruct(a, support_size=12)
+    )
+    with pytest.raises(ValueError, match="input count"):
+        model.decode(b, support_size=13, cells=39, seed=12)
+    with pytest.raises(ValueError, match="moment dimensions"):
+        model.reconstruct(
+            a._replace(moments=a.moments._replace(cross=a.moments.cross.T))
+        )
+    with pytest.raises(ValueError, match="precision"):
+        model.encode(x[:11], genes=names, cross_bits=16)

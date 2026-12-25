@@ -20,7 +20,6 @@ from src.evaluation.pop_diagnosis import (
     rng,
     save_rows,
 )
-from src.nn.block_population import BlockPopulation
 from src.nn.restore_blocks import PopFMBlocks
 from src.preprocess.pop_fm_preprocess import checksum
 from src.utils.config import load_config, save_effective_config
@@ -28,23 +27,9 @@ from src.utils.io import atomic_json_save
 
 
 def make_model(old, bits, device):
-    if bits not in (32, 64):
-        raise ValueError("Invalid precision")
-    base = old._net
-    basis = {
-        "location": base.loc,
-        "loadings": base.v,
-        "variance": base.scale.square().float(),
-    }
-    model = BlockPopulation(
-        basis,
-        base.width,
-        base.tree,
-        device,
-        cross_dtype={32: torch.float32, 64: torch.float64}[bits],
-    )
-    torch.testing.assert_close(model.scale, base.scale, rtol=0, atol=0)
-    return model
+    if old.device != torch.device(device):
+        raise ValueError("Unexpected devices for the audit")
+    return old._with_precision(bits)
 
 
 def mean_contrast(table, key, ref, draws):

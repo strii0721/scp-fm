@@ -16,8 +16,15 @@ from src.nn.restore_blocks import PopFMBlocks
 
 model = PopFMBlocks.load("outputs/exp_058/models/Replogle_22_RPE1.npz")
 code = model.encode(x, genes=gene_ids)
-sample = model.decode(code, support_size=len(x), cells=128, seed=17)
+sample = model.decode(code, cells=128, seed=17)
 ```
+
+The code carries the original population size. The decoder checks the
+optional `support_size` if supplied. For double-precision cross moments
+call `model.encode(x, genes=gene_ids, cross_bits=64)`. This reduced incorrect
+expression indices in the Norman audit, at higher memory cost. The default
+remains 32 bits for the cross moment and 64 bits for both symmetric moments.
+Use `code.moments.bytes_used()` to check actual tensor storage.
 
 For a new cell line, pass only its training matrix and one training condition
 label per row. Configure the maximum input count before fitting. The number of
@@ -70,8 +77,7 @@ not designed for backpropagation through the lookup operation.
 
 Load a fit sized for complete Adamson or HepG2 conditions using
 `PopFMBlocks.from_condition("outputs/exp_056")` or
-`PopFMBlocks.from_condition("outputs/exp_057")`. Pass the original input
-count as `support_size`. Set the output count with `cells`.
+`PopFMBlocks.from_condition("outputs/exp_057")`. Set the output count with `cells`.
 Each model has its own training population, ordered genes and maximum input
 size in `model.capacity`. Enlarging the requested output does not recover
 missing input information. With more input rows than the key dimension,
