@@ -23,9 +23,12 @@ class AdjustedPopulation(GaussianPopulation):
         marg, joint = code
         if self.adjustment == "adaptive":
             return self.normal(joint, n, seed, r, j)
+        return self.factor_scores(marg, joint, *self.innovations(n, seed, r, j))
+
+    def factor_scores(self, marg, joint, noise, base):
         design = self.loadings(joint, self.projection)
         slope = normal_cross_moment(self.marginal, marg)
-        return factor_normal(*self.innovations(n, seed, r, j), design, slope)
+        return factor_normal(noise, base, design, slope)
 
     def decode(self, code, n, seed, r, j):
         return self.marginal.draw(
