@@ -1,0 +1,6 @@
+_base_: ../base/interval_population.yaml
+runtime:
+  exp_name: exp_035
+method:
+  module: src.nn.rank_decoder
+  arms: [rank_mk_mmd, raw_mk_mmd, rank_mmd, raw_mmd]
