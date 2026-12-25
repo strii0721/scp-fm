@@ -1,0 +1,5 @@
+_base_: ../base/aligned_reconstruction.yaml
+runtime:
+  exp_name: exp_067
+report: src.evaluation.aligned_overlap
+precision: [32]
