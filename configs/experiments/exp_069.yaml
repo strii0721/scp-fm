@@ -1,0 +1,9 @@
+_base_: ../base/epsilon_review.yaml
+runtime:
+  exp_name: exp_069
+review:
+  source: 19
+  revision: a0580d1bcc6191600bef736c3f28192ad3009ff2
+  splits: [0, 1, 2, 3, 4]
+  genes: [5029, 5029, 5029, 5029, 5029]
+  target: 128
