@@ -111,15 +111,16 @@ class BlockPopulation(MomentBasis):
     def __init__(self, pc, width, tree, device):
         super().__init__(pc, width, width, device)
         g = len(self.loc)
-        if g % tree.width:
-            raise ValueError("Number of genes is not divisible by the block size")
+        self.padding = (-g) % tree.width
         self.tree = tree
         side = width + 1
-        self.size = 2 * side * (side + 1) + side * (g // tree.width)
+        self.size = 2 * side * (side + 1) + side * ((g + self.padding) // tree.width)
 
     def encode(self, x):
         u = self.project(x)
         # Only averages cross the model boundary. No per-row code stream.
+        if self.padding:
+            x = torch.nn.functional.pad(x, (0, self.padding))
         val = self.tree.encode(x).double() * (2 / (len(self.tree.centers) - 1)) - 1
         return self.compress(u, val, x.new_empty(0))
 
@@ -138,7 +139,11 @@ class BlockPopulation(MomentBasis):
         c = torch.cumsum(z.probabilities, dim=0)
         grid = (torch.arange(n, device=self.device, dtype=c.dtype) + 0.5) / n
         ids = torch.searchsorted(c / c[-1], grid, right=True).clamp_max(len(c) - 1)
-        return self.tree.centers[self.leaves(z)[ids]].reshape(n, -1)
+        return (
+            self.tree.centers[self.leaves(z)[ids]]
+            .reshape(n, -1)[:, : len(self.loc)]
+            .contiguous()
+        )
 
     def decode(self, code, *, support_size, cells, seed):
         if cells < 1:

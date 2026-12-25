@@ -1,0 +1,8 @@
+_base_: population_holdout.yaml
+method:
+  module: src.nn.whole_blocks
+  prepare_module: src.nn.whole_blocks
+  arms: [full_iid, full_fixed, limited_iid]
+  original: 128
+  depth: 12
+  block: 2
