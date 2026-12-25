@@ -1,0 +1,34 @@
+_base_:
+  - pop_fm_encoder.yaml
+  - pop_refine_training.yaml
+  - pop_mlp.yaml
+
+study:
+  root: outputs/exp_030/shared
+  archive: data/PopPert
+  cache: /sketch/chenjiahe26/pop-fm-dataset-exp-030
+  genes: resources/norman_poppert_genes.txt
+  checksums:
+    norman_data.pt: f08c99fc93f8ebe93872d1298097ca09afe31add0d20a714366b89de7c8ef296
+    configs/norman.toml: 3d3bf03dbd4de413dcd7e69da07f485497d5959288e218f80dad8d519695900f
+    vocab.json: 70631ddb76d70b1fc75e824c7d02779631aac601dfc10dfa1ed28df679e2dcfa
+  gene_sha256: 1b65671caeab1170fa87c9c445560bba33b3f304a1d4fc7180ef3deceb5f5ecc
+  x_sha256: 5e72f4dc7a8c882c3b765231b0bd0e1cc1190102d4fd7488c87c786810ba8012
+  cells: 53508
+  control_seed: 42
+  reference: 2000
+  train_controls: 4182
+  targets: [70, 10, 20]
+  losses:
+    mk_mmd: [0.5, 1.0, 2.0, 4.0]
+    mmd: null
+seeds: [17, 43, 89]
+cells: 128
+cache_matrix_on_gpu: true
+train:
+  validation_batch_size: all
+evaluation:
+  seed: 12121
+  rounds: 10
+  fdr: 0.05
+  bootstrap: 10000
