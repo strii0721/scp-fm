@@ -4,6 +4,41 @@ SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
 
+## Reusable epsilon checkpoint
+
+A single checkpoint contains the ordered gene names, training projection and
+learned expression dictionary. Load it on CPU or with `device="cuda:0"`.
+Use a dense, finite, nonnegative float32 array `x` in the training expression
+space. Preserve its gene order. Each row represents a cell in the same group.
+
+```python
+from src.nn.restore_blocks import PopFMBlocks
+
+model = PopFMBlocks.load("outputs/exp_058/models/Replogle_22_RPE1.npz")
+code = model.encode(x, genes=gene_ids)
+sample = model.decode(code, support_size=len(x), cells=128, seed=17)
+```
+
+For a new cell line, pass only its training matrix and one training condition
+label per row. Configure the maximum input count before fitting. The number of
+positive within-condition principal components must cover this capacity.
+A larger capacity increases the moment storage, including for small populations.
+`model.code_bytes` gives the tensor payload for one population.
+
+```python
+from src.utils.config import load_config
+
+cfg = load_config("configs/base/pop_fm_epsilon.yaml")
+new = PopFMBlocks.fit(train_x, genes=gene_ids, conditions=train_conditions, config=cfg)
+new.save("outputs/my_project/population.npz")
+```
+
+To export an existing archive run
+`python -m src.cli.export_blocks --line Replogle_22_RPE1 --dest outputs/exp_058/models/Replogle_22_RPE1.npz`.
+For a full-condition archive use `--condition outputs/exp_056` in place of
+`--line Replogle_22_RPE1`. The command checks that every parameter survives
+serialization and refuses to overwrite an existing file.
+
 ## Independent sampling with the epsilon model
 
 Use the fitted two-gene dictionaries with the original 128-cell populations.

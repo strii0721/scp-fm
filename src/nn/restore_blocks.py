@@ -70,6 +70,45 @@ class PopFMBlocks:
         self.capacity = self._net.width
 
     @classmethod
+    def _from_parameters(cls, params, identity, device):
+        from src.nn.block_io import build
+
+        obj = cls.__new__(cls)
+        obj.device = torch.device(device)
+        obj._net = build(params, obj.device)
+        obj.genes = tuple(params["genes"].tolist())
+        obj.capacity = obj._net.width
+        obj._id = identity
+        return obj
+
+    @classmethod
+    def fit(cls, expression, *, genes, conditions, config, device="cpu"):
+        """Fit a model on a single cell line. Only pass its training partition."""
+        from src.nn.block_io import fit_parameters
+
+        params, identity = fit_parameters(expression, conditions, genes, config, device)
+        return cls._from_parameters(params, identity, device)
+
+    @classmethod
+    def load(cls, path, *, device="cpu"):
+        """Open a self-contained model without experiment directories."""
+        from src.nn.block_io import read_bundle
+
+        params, identity = read_bundle(path)
+        return cls._from_parameters(params, identity, device)
+
+    def save(self, path):
+        """Export a fitted dictionary and its training projection. Refuse to overwrite."""
+        from src.nn.block_io import write_bundle
+
+        return write_bundle(self, path)
+
+    @property
+    def code_bytes(self):
+        """Tensor payload for one population, independent of its cell count."""
+        return self._net.size * 4
+
+    @classmethod
     def from_outputs(cls, root, line, *, dictionary="exp_052", device="cpu"):
         """Select an archived model explicitly. The original 12-level fit remains the default."""
         if dictionary not in ("exp_052", "exp_058"):
