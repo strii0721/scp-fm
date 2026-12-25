@@ -58,3 +58,27 @@ def test_schedule():
     spec = simple()[1]["train"]
     assert prepare_schedule(spec, 1) == spec["lr"]
     assert prepare_schedule(spec, 4) == spec["lr"] * spec["min_lr_ratio"]
+
+
+def test_sourced_task_path():
+    # Sourced helpers inherit $0 from the task wrapper.
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    x = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'uv() { echo "$*"; }; source scripts/_decoder_benchmark.sh exp_033 --stage prepare',
+            "tasks/exp_033.sh",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (
+        "src.cli.decoder_benchmark --config configs/experiments/exp_033.yaml --stage prepare"
+        in x.stdout
+    )
