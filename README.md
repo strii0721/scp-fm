@@ -4,23 +4,62 @@ SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
 
+## Pop-FM delta
+
+The four-group reconstruction model takes a complete population in the original
+preprocessed expression space. Its representation has four rows. Each row holds
+the expression-interval features for all genes and the upper triangle of a
+projected second-moment matrix with an intercept. The fitted dictionary,
+projection and group boundaries come only from training cells.
+
+Use the checked-out architecture code and the saved outputs. The example takes
+an input matrix `x` and its ordered gene identifiers `gene_ids`.
+
+```python
+from src.nn.popfm_delta import PopFMDelta
+
+model = PopFMDelta("outputs/exp_044", device="cpu")
+code = model.encode(x, genes=gene_ids)
+y = model.decode(code, cells=len(x), sampling="stratified", seed=17)
+```
+
+The input must have the same gene names, order and transformation as the
+fitted data. The model exposes the expected order through `model.genes`.
+The output is nonnegative expression on that same scale. The output count
+may differ from the input count. Each call uses the entire input.
+
+- Choose `independent` for independent draws conditional on the population code.
+- Choose `stratified` for one representative batch. Group allocations and ranks
+  are coupled across generated cells. A count-matched batch can have nearly
+  identical gene detection rates by construction.
+
+| Fitted population | Model directory | Dictionary |
+| --- | --- | --- |
+| Norman | `outputs/exp_042` | Pass `basis_path="outputs/exp_035/shared/basis.npz"` |
+| Adamson | `outputs/exp_044` | Located in `shared` |
+| Replogle HepG2 | `outputs/exp_045` | Located in `shared` |
+| RPE1, Jurkat or K562 | `outputs/exp_046/shared/<line>` | Located beside `mixture.json` |
+
+To move a model, copy its matching `mixture.json` and `basis.npz` into one
+directory. The loader checks the recorded SHA-256 digest before use.
+Genetic perturbation prediction with SC-FM and decoding of predicted latent
+endpoints have separate validation requirements.
+
 ## Experiment records
 
-Register each Pop-FM experiment before launching it on a compute node.
-In the research workspace, create one Markdown file per experiment under
-`Pop-FM/experiments/`. Use the lowercase experiment name as the filename.
-The new series starts with `exp_001.md`. Record the date, objective, datasets
-and launch commands in that file. After the run, add the numerical results
-as tables without images and write the conclusions in the same file.
+Register each Pop-FM experiment in the research workspace before launching it.
+Use one Markdown file under `Pop-FM/experiments/` per experiment. Add the group
+to `Pop-FM/experiments.md` and update the experiment roadmap. Keep a single
+table of final scores in the individual file and describe what the data support.
 
 ## Development
 
-Develop on `dev`, commit with Conventional Commits and push to GitHub.
-The compute nodes share one Git checkout and one uv-managed environment.
-From the development machine, run `bash scripts/sync_to_server.sh NAME-host`
-after pushing. This checks for remote changes, pulls with fast-forward only,
-verifies the commit and runs `uv sync --locked`. Run it once per shared checkout.
-Avoid updating training code while jobs using that code are running.
+Make shared changes on the active architecture branch. Start each experiment
+from its latest commit on a branch named `exp/pop-fm/NNN`. Merge supported changes
+back using `git merge --no-ff`. Use Conventional Commits and push to GitHub.
+Use a separate Git worktree for each running branch on the shared home volume.
+Pull its pinned code before running a task with the uv environment. Keep samples
+under `/sketch/chenjiahe26` and retrieve results and logs with rsync.
 
 The compute-node inventory lives in `resources/cluster_nodes.yaml`. On the
 development machine use Python with PyYAML to run `scripts/snapshot_nodes.py`
@@ -28,7 +67,7 @@ to refresh it. Pass `--live` for a read-only usage check. A mount of `/`
 means that `/sketch` shares the root volume. The installed PyTorch wheel
 requires a GPU with compute capability 7.5 or later.
 
-## Full-input Pop-FM inference
+## EXP_019 inference with the earlier MLP
 
 EXP_019 trains on up to 128 measured cells per condition. To use an existing
 multi-kernel checkpoint, pass all measured cells for a test condition to the
