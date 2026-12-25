@@ -76,6 +76,26 @@ class PopFMBlocks:
             root / "exp_052" / line, root / "exp_048" / "shared" / line, device=device
         )
 
+    @classmethod
+    def from_condition(cls, folder, *, device="cpu"):
+        """Load a calibrated full-condition model together with its gene order."""
+        from src.nn.whole_blocks import load_parameters
+
+        root = Path(folder) / "shared"
+        obj = cls.__new__(cls)
+        obj.device = torch.device(device)
+        with np.load(root / "basis.npz", allow_pickle=False) as f:
+            basis = {k: f[k] for k in ("genes", "loadings", "location", "variance")}
+        obj.genes = tuple(basis["genes"].tolist())
+        obj.capacity = basis["loadings"].shape[1]
+        obj._net, info = load_parameters(
+            root / "blocks.npz", basis, obj.capacity, obj.device
+        )
+        if obj.capacity != info["width"]:
+            raise ValueError("Incorrect projection count")
+        obj._id = (info["basis"], info["hash"])
+        return obj
+
     @torch.inference_mode()
     def encode(self, expression, *, genes):
         if tuple(genes) != self.genes:

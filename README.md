@@ -31,6 +31,16 @@ The discrete leaf assignments were validated for reconstruction of observed
 populations. Predicted moments may change those assignments. The decoder is
 not designed for backpropagation through the lookup operation.
 
+Load a fit sized for complete Adamson or HepG2 conditions using
+`PopFMBlocks.from_condition("outputs/exp_056")` or
+`PopFMBlocks.from_condition("outputs/exp_057")`. Pass the original input
+count as `support_size`. Set the output count with `cells`.
+Each model has its own training population, ordered genes and maximum input
+size in `model.capacity`. Enlarging the requested output does not recover
+missing input information. With more input rows than the key dimension,
+individual profiles cannot generally be separated. The public loader rejects
+inputs larger than the fitted capacity.
+
 ## Pop-FM epsilon
 
 The spectral encoder averages projection products and per-gene interval features.

@@ -58,3 +58,39 @@ def test_checkpoint_pair_and_empirical_sampling(tmp_path):
 
 def rng_indices(n, k):
     return np.random.default_rng(18).integers(n, size=k)
+
+
+def test_load_variable_inputs_and_odd_genes(tmp_path):
+    r = np.random.default_rng(81)
+    root = tmp_path / "shared"
+    root.mkdir()
+    x = r.random((100, 21), dtype="f4")
+    x[x < 0.5] = 0
+    genes = np.arange(21).astype("U")
+    np.savez(
+        root / "basis.npz",
+        location=x.mean(0),
+        loadings=np.linalg.qr(r.normal(size=(21, 12)))[0],
+        variance=np.ones(12),
+        genes=genes,
+    )
+    np.savez(
+        root / "blocks.npz",
+        genes=genes,
+        **fit_dictionary(np.pad(x, ((0, 0), (0, 1))).reshape(-1, 2), 10),
+    )
+    atomic_json_save(
+        {
+            "hash": checksum(root / "blocks.npz"),
+            "basis": checksum(root / "basis.npz"),
+            "width": 12,
+            "depth": 10,
+            "block": 2,
+        },
+        root / "blocks.json",
+    )
+    m = PopFMBlocks.from_condition(tmp_path)
+    assert m.capacity == 12
+    for n in (5, 9, 12):
+        c = m.encode(x[:n], genes=genes)
+        assert m.decode(c, support_size=n, cells=42, seed=12).shape == (42, 21)
