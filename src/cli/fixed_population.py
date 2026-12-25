@@ -48,6 +48,7 @@ def job_id(cfg, name):
                     (
                         "evaluation/block_accuracy.py",
                         "evaluation/pop_bootstrap.py",
+                        "evaluation/fixed_resampling.py",
                         "evaluation/pop_bootstrap_cpu.py",
                         "evaluation/pop_bootstrap_gpu.py",
                         "evaluation/block_reconstruction.py",

@@ -49,7 +49,12 @@ def reserved_draws(cfg, line, groups, *, pairs):
         source = groups[k]
         if len(source) != len(np.unique(source)):
             raise ValueError("Duplicate cells in condition")
-        gen = rng(cfg, cfg["reserved"]["stream"], line, i)
+        # A final nonzero key keeps the first single draw independent of model seeding.
+        gen = (
+            rng(cfg, cfg["reserved"]["stream"], line, i)
+            if pairs
+            else rng(cfg, cfg["reserved"]["stream"], line, i, 1)
+        )
         for j in range(r):
             ids[i, :, j] = gen.choice(source, size=(member, n), replace=False)
     return keys, ids
