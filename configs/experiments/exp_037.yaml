@@ -1,0 +1,6 @@
+_base_: ../base/interval_population.yaml
+runtime:
+  exp_name: exp_037
+method:
+  module: src.nn.adjusted_population
+  arms: [adjusted, linear, adaptive]
