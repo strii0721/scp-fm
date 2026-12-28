@@ -121,9 +121,9 @@ class LocalFlow:
         return Chi(self.field.codec, self.stats, "mixed")
 
     @classmethod
-    def fit(cls, codec, stats, data, strengths, residual=True):
+    def fit(cls, codec, stats, data, strengths, residual=True, rank=64):
         chart = LocalCoordinates.make(codec, stats, residual)
-        m = Phi.fit(codec, *data, chart=chart)
+        m = Phi.fit(codec, *data, chart=chart, rank=rank)
         return cls(m, stats, *strengths, residual)
 
     def prepare(self, names):
