@@ -1,3 +1,5 @@
+from src.cli.scp_fm.exp_100 import out as env_path
+
 """Use shared initial conditions and the same analytic complement in every neural arm."""
 
 import numpy as np
@@ -48,7 +50,7 @@ if __name__ == "__main__":
     start(arms=["flow"] + arms + ["one"])
     env["extend"] = Neural(env["predictor"], env["idx"])
     score_all(out)
-    a = np.load(out.parent / "exp_100/evaluation.npz")
+    a = np.load(env_path / "evaluation.npz")
     b = np.load(out / "evaluation.npz")
     idx = list(a["arms"]).index("flow")
     np.testing.assert_array_equal(a["names"], b["names"])

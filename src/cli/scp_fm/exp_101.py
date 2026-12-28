@@ -3,6 +3,7 @@
 import copy
 import json
 import math
+import os
 import time
 from multiprocessing import get_context
 
@@ -16,7 +17,9 @@ from src.nn.sc_fm.beta import Velocity, mmd, secant_loss
 from src.nn.sc_fm.nu_condition import features, partitions
 from src.nn.scp_fm.nu import Predictor
 
-out = trained.parent / "exp_101"
+initial = trained.parent / "exp_101"
+original = os.environ.get("WARMUP_CHECKPOINT") == "1"
+out = initial if original else initial / "eligible"
 arms = ["reg", "cfm", "sec", "cal"]
 seeds = [17, 43, 89]
 bank = {}
@@ -154,7 +157,7 @@ def job(arg):
             hist.append(
                 (i, score, err, energy, float(main.detach()), float(loss.detach()))
             )
-            if score < best:
+            if score < best and (original or i > 100):
                 step = i
                 best = score
                 weights = copy.deepcopy(model.state_dict())
@@ -174,6 +177,12 @@ def job(arg):
             a = model.integrate(bank["val_x"], bank["val_cond"], "one")
             b = model.integrate(bank["val_x"], bank["val_cond"], "cfm")
             info["one_rms"] = float((a - b).square().mean().sqrt())
+    old = initial / f"{mode}_{seed}.json"
+    if not original and old.exists():
+        past = json.loads(old.read_text())
+        delta = np.max(abs(np.array(past["history"]) - np.array(hist)))
+        info["max_history_difference"] = float(delta)
+        assert delta < 1e-5, (mode, seed, delta)
     path = out / f"{mode}_{seed}"
     torch.save(weights, path.with_suffix(".pt"))
     path.with_suffix(".json").write_text(json.dumps(info, indent=2))
