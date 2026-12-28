@@ -38,6 +38,9 @@ To recount the results from the saved distances, run
 `uv run --frozen --no-sync python scripts/verify_pop_fm_079.py /path/to/outputs/exp_079`.
 The audit verifies the selected epochs, paired draws, scores and confidence
 bounds. Add `--scores-only` if the fitted weights were subsequently removed.
+Use `--variance-order` separately to inspect the recorded ordering comparisons
+by query variance. This descriptive check was added after inspecting the scores
+and has no role in the registered decisions.
 
 ## Source layout
 

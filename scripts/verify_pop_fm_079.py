@@ -310,6 +310,62 @@ def verify(root, cfg, *, weights=True):
     }
 
 
+def variance_order(root, cfg):
+    """Post hoc breakdown of C_v. This never supplies a decision threshold."""
+    levels = cfg["study"]["ordering"]["levels"]
+    check(
+        np.all(np.diff(levels) > 0) and min(levels) > 0,
+        "Need ascending variance levels",
+    )
+    n = len(levels)
+
+    def differences(x):
+        # Every row is a query. Subtract a higher-variance candidate distance
+        # from a lower-variance one, excluding candidates at the query level.
+        return np.stack(
+            [
+                np.stack(
+                    [
+                        direction[..., q, i] - direction[..., q, j]
+                        for direction in (x, x.swapaxes(-1, -2))
+                        for i, j in combinations(range(n), 2)
+                        if q not in (i, j)
+                    ],
+                    axis=-1,
+                )
+                for q in range(n)
+            ]
+        )
+
+    support = np.zeros(n, dtype=np.int64)
+    smaller = np.zeros_like(support)
+    tied = np.zeros_like(support)
+    lines = []
+    for record in cfg["preprocess"]["datasets"]:
+        line = record["name"]
+        d = differences(load(root / "reference", line)["sim_w2"][:, :, 0])
+        support += (d != 0).sum((1, 2, 3))
+        smaller += (d < 0).sum((1, 2, 3))
+        tied += (d == 0).sum((1, 2, 3))
+        scores = []
+        for seed in cfg["study"]["seeds"]:
+            model = load(root / "runs" / "full" / f"seed_{seed}" / "distances", line)
+            m = differences(model["ordering"][:, :, 0])
+            credit = np.where(
+                d == 0, np.nan, np.where(m == 0, 0.5, (d * m > 0).astype(float))
+            )
+            scores.append(np.nanmean(credit, axis=(1, 2, 3)))
+        lines.append(np.mean(scores, axis=0))
+    return {
+        "analysis": "post hoc breakdown of C_v by query",
+        "query_scale": levels,
+        "valid_pairs": support.tolist(),
+        "tied_W2_pairs": tied.tolist(),
+        "W2_prefers_lower_variance": smaller.tolist(),
+        "full_agreement_by_query": np.mean(lines, axis=0).tolist(),
+    }
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path, help="Path to outputs/exp_079")
@@ -318,10 +374,15 @@ if __name__ == "__main__":
         action="store_true",
         help="Allow model weights to have been removed",
     )
-    args = p.parse_args()
-    result = verify(
-        args.output,
-        yaml.safe_load((args.output / "config.yaml").read_text()),
-        weights=not args.scores_only,
+    p.add_argument(
+        "--variance-order",
+        action="store_true",
+        help="Describe the C_v comparisons by query level separately from formal verification",
     )
+    args = p.parse_args()
+    cfg = yaml.safe_load((args.output / "config.yaml").read_text())
+    if args.variance_order:
+        result = variance_order(args.output, cfg)
+    else:
+        result = verify(args.output, cfg, weights=not args.scores_only)
     print(json.dumps(result, indent=2))
