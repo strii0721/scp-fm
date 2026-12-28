@@ -1,6 +1,7 @@
 """Nonuniform projection and matched distances on held-out H1 validation populations."""
 
 import json
+import sys
 from multiprocessing import get_context
 
 import numpy as np
@@ -22,6 +23,9 @@ from src.nn.pop_fm.nu.state import PopulationCodec
 from src.nn.pop_fm.pi import BlockCodec
 
 dest = out.parent / "exp_108"
+linear = "linear" in sys.argv[1:]
+if linear:
+    dest = dest / "linear"
 models = {}
 
 
@@ -142,7 +146,11 @@ def main():
             hits.append(rec)
             vs.append(ctrl)
             rate = rec.mean((1, 2))
-            passed = rate[-1] >= threshold and diagnostic[-1][0] <= 1.2 * noise
+            passed = (
+                (not linear or rate[1] + 1e-10 >= threshold)
+                and rate[-1] >= threshold
+                and diagnostic[-1][0] <= 1.2 * noise
+            )
             if passed:
                 good.append(name)
             screening[name] = dict(
@@ -160,7 +168,7 @@ def main():
     preferred = [
         n for n, m in models.items() if m.exact == b.exact and m.width < b.width
     ]
-    chosen += preferred[-1:] + ["h0_r48"]
+    chosen += (["h3072_r48"] if linear else preferred[-1:]) + ["h0_r48"]
     spec["selected"] = chosen
     print("chosen", chosen)
     np.savez(dest / "screen.npz", names=names, labels=list(models), hits=hits, vs=vs)
@@ -197,7 +205,8 @@ def main():
         ratio = (a[1] / base)[[0, 1, 2, 3, 4, 5, 8, 9, 10]]
         record = screening[name]
         passed = bool(
-            record["recall"][2] >= threshold
+            (not linear or record["recall"][1] + 1e-10 >= threshold)
+            and record["recall"][2] >= threshold
             and err <= 1.2 * noise
             and ratio.max() <= 1.1
             and a[0, 2] <= d[:, :, i, -1].mean()
