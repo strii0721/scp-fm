@@ -94,8 +94,10 @@ class Phi:
         root=True,
         scaling="fixed",
         rank=64,
+        chart=None,
     ):
-        chart = StateChart.of(codec, root)
+        if chart is None:
+            chart = StateChart.of(codec, root)
         a = chart.transform(control)
         w = chart.transform(draws)
         t = chart.transform(population)
