@@ -153,6 +153,7 @@ def compute_sc_fm_losses(
     max_dyadic_m: int = 5,
     lambda_sec: float = 1.0,
     gamma_cal: float = 0.5,
+    anchor_start: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Compute Stage-2 SC-FM objectives: L_CFM + lambda_sec * L_sec + gamma_cal * L_cal.
 
@@ -168,6 +169,9 @@ def compute_sc_fm_losses(
 
     # 1) Local instantaneous velocity matching at d_step = 0.
     t_cfm = torch.rand((bsz,), device=device, dtype=dtype)
+    if anchor_start:
+        # Give the actual inference starting time one draw per condition.
+        t_cfm[::k_pop] = 0
     t_view = t_cfm.view(bsz, 1, 1)
     p_t_cfm = (1.0 - t_view) * p_0 + t_view * p_1
     v_target = p_1 - p_0
@@ -179,7 +183,9 @@ def compute_sc_fm_losses(
     exp_idx = torch.randint(1, max_dyadic_m + 1, (bsz,), device=device)  # exponent for 2d in {2^-(M-1)..1}
     d_sub = torch.pow(2.0, -exp_idx.to(dtype=dtype))
     two_d = 2.0 * d_sub
-    t_sec = torch.rand((bsz,), device=device, dtype=dtype) * (1.0 - two_d).clamp_min(1e-4)
+    t_sec = torch.rand((bsz,), device=device, dtype=dtype) * (1.0 - two_d)
+    if anchor_start:
+        t_sec[::k_pop] = 0
     p_t_sec = (1.0 - t_sec.view(bsz, 1, 1)) * p_0 + t_sec.view(bsz, 1, 1) * p_1
 
     # At smallest step d = 2^{-M}, query instantaneous branch d_sub_eff = 0.

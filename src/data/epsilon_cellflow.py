@@ -43,7 +43,10 @@ def metadata(cfg, project):
         labels = index["labels"]
     with h5py.File(archive, "r") as data:
         symbols = tuple(_strings(data["var/gene_name"]).tolist())
-        if len(set(symbols)) != len(genes) or tuple(nb._index(data["var"], len(genes))) != genes:
+        if (
+            len(set(symbols)) != len(genes)
+            or tuple(nb._index(data["var"], len(genes))) != genes
+        ):
             raise ValueError("Gene names and matrix columns do not agree")
     return cache, genes, symbols, labels
 
@@ -64,7 +67,9 @@ def verified_split(cfg, project, split):
         "groups": _digest(data.groups),
     }
     if actual != expected:
-        raise ValueError(f"CellFlow split {split} differs in {[k for k in actual if actual[k] != expected[k]]}")
+        raise ValueError(
+            f"CellFlow split {split} differs in {[k for k in actual if actual[k] != expected[k]]}"
+        )
     rows = np.concatenate([fit, valid, test, data.heldout_controls])
     if not np.array_equal(np.sort(rows), np.arange(len(labels))):
         raise ValueError("Split is incomplete or has shared rows")
@@ -85,7 +90,11 @@ def prepare(cfg, project):
         targets = {g for name in all_names for g in nb._targets(name)}
         if not targets.issubset(symbols):
             raise ValueError("Missing Norman gene identities")
-        if not (len(data.heldout_controls) == cfg["encoding"]["capacity"] == cfg["evaluation"]["cells"]):
+        if not (
+            len(data.heldout_controls)
+            == cfg["encoding"]["capacity"]
+            == cfg["evaluation"]["cells"]
+        ):
             raise ValueError("Input and output have to match CellFlow's 500 controls")
         summary[split] = {
             "fit_cells": len(fit),
@@ -96,7 +105,9 @@ def prepare(cfg, project):
             "validation_conditions": len(data.valid),
             "test_conditions": len(data.test),
             "test_cells": sum(map(len, data.test.values())),
-            "group_sizes": {g: list(data.groups.values()).count(g) for g in ("S", "D0", "D1", "D2")},
+            "group_sizes": {
+                g: list(data.groups.values()).count(g) for g in ("S", "D0", "D1", "D2")
+            },
             "genes": len(genes),
             "target_genes": len(targets),
             "fingerprint": data.fingerprint,
@@ -109,13 +120,19 @@ def train_validation(cfg, project, split):
     data, fit, genes, symbols, labels = verified_split(cfg, project, split)
     train = TrainingData(data.x[fit], labels[fit], genes, symbols)
     query = Query(data.x[data.heldout_controls], tuple(sorted(data.valid)))
-    truth = np.stack([data.x[data.valid[k]].mean(0, dtype=np.float64) for k in query.targets])
+    truth = np.stack(
+        [data.x[data.valid[k]].mean(0, dtype=np.float64) for k in query.targets]
+    )
     return train, query, truth
 
 
 def test_query(cfg, project, split):
     data, _, genes, symbols, _ = verified_split(cfg, project, split)
-    return Query(data.x[data.heldout_controls], tuple(sorted(data.test))), genes, symbols
+    return (
+        Query(data.x[data.heldout_controls], tuple(sorted(data.test))),
+        genes,
+        symbols,
+    )
 
 
 def target_ids(labels, symbols, device):
