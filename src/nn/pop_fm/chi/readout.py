@@ -67,11 +67,15 @@ class JointReadout:
         ranks.ld = self.goal[:, 0]
         return ConditionalDecoder(self.basis, ranks, self.seed).marginal(z)
 
-    def shape(self, y, z, sweeps=4, strata="fixed"):
+    def shape(self, y, z, sweeps=4, strata="fixed", *, projection=None):
         q, cov = self.basis.moments(z)
         a = pad(y)
         current = self.basis.projected(a).astype(float)
         goal = complete(self.goal, current, cov) + q
+        if projection is not None:
+            goal = projection(goal, self.goal[:, 0])
+            if goal.shape != current.shape or not np.isfinite(goal).all():
+                raise ValueError("Invalid higher-order score target")
         result, trace = exchange(
             a,
             self.basis.axes,
