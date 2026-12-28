@@ -1,0 +1,25 @@
+# Training the SC-FM velocity field on frozen R, T and B.
+sc_fm:
+  model_dim: 256
+  num_layers: 4
+  num_heads: 8
+  mlp_ratio: 2.0
+  dropout: 0.0
+  ema_decay: 0.995
+  max_dyadic_m: 5
+  cal_mmd_scales: [0.5, 1.0, 2.0, 4.0]
+  control_features: 200
+train:
+  b_cond: 4
+  k_pop: 4
+  lr: 0.0002
+  weight_decay: 0.01
+  grad_clip: 1.0
+  lambda_sec: 1.0
+  gamma_cal: 0.5
+  cal_warmup_steps: 1000
+  steps: 10000
+  validate_every: 500
+  patience: 4
+  log_every: 100
+  bf16: true

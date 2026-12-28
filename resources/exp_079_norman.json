@@ -1,0 +1,42 @@
+{
+  "1": {
+    "train_rows": "120c7c4e948d00d9c495999fe3026085def05438eaa38da5cd6b5a627dcb3111",
+    "test_rows": "cfaa0da820a074fd99c290e44e2409395f9ff362b64b8deac6761bdb240df092",
+    "sha256": "901bf7e224d1d0b5694cdf6e88a4ffc7171bfd9bf4c1e07ee2fde93c57005d57",
+    "fingerprint": "bf03b7805b8b731efb9a833be004d94cc9fa3fe48d2f2094b7709f46a461c406",
+    "gene_order": "db305a0ccded04f0d39acfb69c61774d5986a5cc12276abbcb5e44bf20cef774",
+    "groups": "58e589acfc6c8ce797702fd398d5e828c3897c2d69020ed7eda309860b241183"
+  },
+  "2": {
+    "train_rows": "0877833253b75af8491f734ad8d376ddd96df2b867ffa3545e4c62c060419a3b",
+    "test_rows": "9e2d32cfb643c4bbaa6cfb7f311233638db2f93b6049eb718ea5759ce82ad3ae",
+    "sha256": "901bf7e224d1d0b5694cdf6e88a4ffc7171bfd9bf4c1e07ee2fde93c57005d57",
+    "fingerprint": "a33b0a9b66686d1839da27ba3aab6fa853924ef2d4db95ffd0141ae74dfb98cd",
+    "gene_order": "db305a0ccded04f0d39acfb69c61774d5986a5cc12276abbcb5e44bf20cef774",
+    "groups": "f6a6139853cc213340df3855237111adfae9a87948962cc10a13de2cd54f6d81"
+  },
+  "3": {
+    "train_rows": "a847cb8649d9a82354c9c9e8b29285e37d31dbad4b81dc5b80baef66605ec99b",
+    "test_rows": "62001612653c8a09d8034bfd4edc23175b52846788fae30f527b69b6d555bb57",
+    "sha256": "901bf7e224d1d0b5694cdf6e88a4ffc7171bfd9bf4c1e07ee2fde93c57005d57",
+    "fingerprint": "07a08c0a8f4ae0ee4eafaeed80f71562b2357b708dc574e286f4e1909697e6e6",
+    "gene_order": "db305a0ccded04f0d39acfb69c61774d5986a5cc12276abbcb5e44bf20cef774",
+    "groups": "68070dba85643c215849800a6ed923628d6ed2abfa3cf0502bc3a024cd090302"
+  },
+  "4": {
+    "train_rows": "4b67a223d3aa18a4839e26cce9e7ce45a022fbac64be1c60a718ea10b09de332",
+    "test_rows": "a201bde5e44c9cd5ae4d65ea83cf347e4bb37c5ef933a81d5c65cdd179e32d70",
+    "sha256": "901bf7e224d1d0b5694cdf6e88a4ffc7171bfd9bf4c1e07ee2fde93c57005d57",
+    "fingerprint": "e29544d52faa94bef8882625b6519a3755bd5f9bd746f3a65469e67a1e3e3b0d",
+    "gene_order": "db305a0ccded04f0d39acfb69c61774d5986a5cc12276abbcb5e44bf20cef774",
+    "groups": "fdc69a666c8b9f6e996f68b21d5e988fead7d9fe14951968dd6438066096a259"
+  },
+  "5": {
+    "train_rows": "0788ae324faa16d4f0b2d351db6166b0b62cd030e677426bed5d484c9e1ca3ba",
+    "test_rows": "ee26cd38a7a98e6c7bf04492f23b26eecafdf0f74dc6bae63ddcf81405de1ac6",
+    "sha256": "901bf7e224d1d0b5694cdf6e88a4ffc7171bfd9bf4c1e07ee2fde93c57005d57",
+    "fingerprint": "1517473c4c256cdd14de524652aee5a21ee880f372cb3bf63a326790b4bb627a",
+    "gene_order": "db305a0ccded04f0d39acfb69c61774d5986a5cc12276abbcb5e44bf20cef774",
+    "groups": "bb0a728773b2cc8acea23fe1c8116d430ae5f018a356029bf86dc7e557f7e9eb"
+  }
+}
