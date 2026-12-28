@@ -222,11 +222,11 @@ class Phi:
         )
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, codec_cls=Adaptive):
         p = Path(path)
         with np.load(p / "descriptor.npz", allow_pickle=False) as f:
             d = dict(f)
-        b = Adaptive.load(p / "block.npz", PopulationCodec.load(p / "codec.npz"))
+        b = codec_cls.load(p / "block.npz", PopulationCodec.load(p / "codec.npz"))
         m = ShortFlow(
             b,
             None,
