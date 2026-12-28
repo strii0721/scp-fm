@@ -263,6 +263,9 @@ class GlobalFlow:
         bias, features, coef, report = regression(z, targets)
         return cls(phi, bias, features, coef), report
 
+    def encode(self, counts):
+        return self.input.encode(counts)
+
     def coordinates(self, x):
         return (
             (self.input.transform(x) - self.velocity.center) * self.velocity.scale
