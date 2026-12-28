@@ -105,7 +105,7 @@ class Hurdle:
             float(ld.std()),
         )
 
-    def draw(self, n, seed=17, mode="mixture", strength=1.0):
+    def draw(self, n, seed=17, mode="mixture", strength=1.0, transform=None):
         if mode not in ["normal", "mixture"] or n < 2 or strength <= 0:
             raise ValueError("Invalid factor distribution or sample size")
         rng = np.random.default_rng(seed)
@@ -113,6 +113,9 @@ class Hurdle:
         sample = rng.integers(len(self.factors), size=n)
         if mode == "mixture":
             h = np.sqrt(0.96) * self.factors[sample] + 0.2 * h
+
+        if transform is not None:
+            h = transform(h)
 
         def scores(w):
             w = norm_cap(w * strength)
