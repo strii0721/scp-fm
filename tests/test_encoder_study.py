@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch.nn.functional import cross_entropy
 
-from src.cli.pop_fm.encoder.exp_079 import jobs
+from src.cli.pop_fm.encoder.exp_082 import jobs
 from src.cli.pop_fm.encoder.train import fit
 from src.data.pop_fm.encoder_simulation import balanced_masks, coefficients, simulate
 from src.nn.pop_fm.alpha.encoder_study import build_encoder, retrieval_loss
@@ -17,7 +17,7 @@ from src.utils.io import read_json
 
 @pytest.fixture
 def cfg():
-    c = load_config("configs/experiments/exp_079.yaml")
+    c = load_config("configs/experiments/exp_082.yaml")
     c["model"].update(num_centers=3, latent_dim=8, enc_hidden_dim=12)
     c["preprocess"]["expected_genes"] = 20
     c["cells"] = 16

@@ -1,4 +1,4 @@
-"""Run one stage of Pop-FM EXP_079 without changing the fixed data or the original runs."""
+"""Run one stage of Pop-FM EXP_082 without changing the fixed data or the original runs."""
 
 import argparse
 import os
@@ -81,7 +81,7 @@ def prepare(cfg, root, signature, revision):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", type=Path, required=True)
-    parser.add_argument("--config", default="configs/experiments/exp_079.yaml")
+    parser.add_argument("--config", default="configs/experiments/exp_082.yaml")
     parser.add_argument(
         "--stage",
         choices=("prepare", "train", "reference", "score", "summary"),

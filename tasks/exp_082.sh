@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pop-FM only. Example: tasks/exp_079.sh --stage train --jobs full:17,fixed:43 --gpus 2,5
+# Pop-FM only. Example: tasks/exp_082.sh --stage train --jobs full:17,fixed:43 --gpus 2,5
 set -euo pipefail
 cd "$(dirname "$0")/.."
 project="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
@@ -24,9 +24,9 @@ if [[ "$stage" == all && "$jobs" != all ]]; then echo "Use a separate stage for 
 export PATH="$HOME/.local/bin:$PATH"
 if [[ -d /run/opengl-driver/lib ]]; then export LD_LIBRARY_PATH="/run/opengl-driver/lib:${LD_LIBRARY_PATH:-}"; fi
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-logs="$project/logs/exp_079"
+logs="$project/logs/exp_082"
 mkdir -p "$logs"
-cmd=(uv run --frozen --no-sync python -m src.cli.pop_fm.encoder.exp_079 --project "$project")
+cmd=(uv run --frozen --no-sync python -m src.cli.pop_fm.encoder.exp_082 --project "$project")
 run_stage() {
     local which=$1 index gpu pid failed=0
     local -a pids=()

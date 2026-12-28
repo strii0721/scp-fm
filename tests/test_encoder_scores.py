@@ -89,7 +89,7 @@ def test_paired_bootstrap_and_aggregation():
     scores = np.zeros((71, 6, 8))
     scores[lines == "a"] = 1
     scores[:, 0, :] += 0.1
-    spec = load_config("configs/experiments/exp_079.yaml")["study"]["bootstrap"]
+    spec = load_config("configs/experiments/exp_082.yaml")["study"]["bootstrap"]
     avg, pt, lower, threshold, rank = bootstrap(scores, lines, target, spec)
     assert rank == 125 and lower.shape == (5, 8)
     np.testing.assert_allclose(pt[1:], 0.1)
@@ -99,7 +99,7 @@ def test_paired_bootstrap_and_aggregation():
 
 
 def test_full_evaluation_on_toy_inputs():
-    cfg = load_config("configs/experiments/exp_079.yaml")
+    cfg = load_config("configs/experiments/exp_082.yaml")
     cfg["study"]["rounds"] = 2
     cfg["model"].update(num_centers=3, latent_dim=8, enc_hidden_dim=12)
     cfg["cells"] = 16
@@ -142,7 +142,7 @@ def test_summary_from_checkpoints_and_shared_draws(tmp_path, monkeypatch):
 
     # Two small lines share the same query targets. A paired bootstrap
     # replicate always includes at least one query from each line.
-    cfg = load_config("configs/experiments/exp_079.yaml")
+    cfg = load_config("configs/experiments/exp_082.yaml")
     pp = cfg["preprocess"]
     pp["datasets"] = pp["datasets"][:2]
     pp["expected_targets"]["test"] = 3
@@ -196,7 +196,7 @@ def test_summary_from_checkpoints_and_shared_draws(tmp_path, monkeypatch):
     assert len(data["results"]) == 6 and all(
         v["Stress"] >= 0 for v in data["results"].values()
     )
-    from scripts.verify_pop_fm_079 import variance_order, verify
+    from scripts.verify_pop_fm_082 import variance_order, verify
 
     audit = verify(tmp_path, cfg)
     assert audit["stress_pairs"] == {"test": 24, "validation": 4}

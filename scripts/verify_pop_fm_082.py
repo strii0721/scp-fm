@@ -1,4 +1,4 @@
-"""Recount EXP_079 directly from archived distances without an encoder or a dataset.
+"""Recount EXP_082 directly from archived distances without an encoder or a dataset.
 
 This check uses no project metric functions. It verifies matched draws, individual
 query scores, validation selection, resampling by target, and scaled distances.
@@ -368,7 +368,7 @@ def variance_order(root, cfg):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("output", type=Path, help="Path to outputs/exp_079")
+    p.add_argument("output", type=Path, help="Path to outputs/exp_082")
     p.add_argument(
         "--scores-only",
         action="store_true",

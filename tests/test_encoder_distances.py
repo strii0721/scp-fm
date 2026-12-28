@@ -38,7 +38,7 @@ def test_covariance_without_gene_square_matrix():
 
 
 def test_reference_round():
-    cfg = load_config("configs/experiments/exp_079.yaml")
+    cfg = load_config("configs/experiments/exp_082.yaml")
     cfg["cells"] = 16
     cfg["study"]["rounds"] = 1
     data = np.random.default_rng(21).random((128, 20), dtype=np.float32)
