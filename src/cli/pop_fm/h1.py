@@ -106,7 +106,7 @@ def materialize(role):
     tmp = cache / f"{role}.partial.npy"
     h = hashlib.sha256()
     a = np.lib.format.open_memmap(
-        tmp, mode="w+", dtype=np.uint16, shape=(keep.sum(), g)
+        tmp, mode="w+", dtype=np.uint16, shape=(int(keep.sum()), g)
     )
     j = 0
     maximum = 0
