@@ -27,8 +27,8 @@ out = draws.parent / "exp_148"
 state = {}
 
 
-def prepare(panel):
-    p = out / panel
+def prepare(panel, destination=out, recenter=None):
+    p = destination / panel
     p.mkdir(parents=True, exist_ok=True)
     m = AllocatedFlow.load(previous / panel / "psi")
     f = m.field
@@ -45,6 +45,10 @@ def prepare(panel):
     z0 = tensor(a["controls"] * units)
     move = tensor((h + d + f.mean) * units)
     z1 = tensor(a["targets"] * units) - move[:, None]
+    if recenter is not None:
+        delta = recenter(m, z1, move, p)
+        move = move + delta
+        z1 = z1 - delta[:, None]
     src = tensor(b["controls"] * units)
     ref = tensor((b["targets"] - (hc + dc + f.mean)[:, None]) * units)
     local = LocalCovariance(m)
@@ -311,8 +315,8 @@ def save_selected(job):
     return p.name, step, scores[0], float(err["secant"].mean())
 
 
-def run(panel):
-    prepare(panel)
+def run(panel, destination=out, recenter=None):
+    prepare(panel, destination, recenter)
     work = [(k, s) for s in cfg["seeds"] for k in cfg["modes"]]
     n = int(os.getenv("WORKERS", "8"))
     with get_context("fork").Pool(n) as pool:

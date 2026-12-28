@@ -21,7 +21,7 @@ labels = (
 
 
 class Trained(Experiment):
-    def __init__(self, path, idx, genes, keys, seed=17):
+    def __init__(self, path, idx, genes, keys, seed=17, models=out):
         super().__init__(path, idx, genes, keys)
         self.psi = AllocatedFlow.load(previous / path.name / "psi")
         self.c = self.psi.prepare(self.names)
@@ -30,7 +30,7 @@ class Trained(Experiment):
             k = key.removeprefix("one_")
             if k == "psi" or k in self.fields:
                 continue
-            op, scale = Structured.load(out / path.name / f"{k}_{seed}" / "model.pt")
+            op, scale = Structured.load(models / path.name / f"{k}_{seed}" / "model.pt")
             self.fields[k] = NeuralField(self.psi.field, op, scale)
 
     def generate(self, i, source, draw):
@@ -46,8 +46,8 @@ class Trained(Experiment):
             yield key, self.psi.decode(y, draw)
 
 
-def evaluate(panel, seed):
-    dest = out / panel / f"eval_{seed}"
+def evaluate(panel, seed, models=out):
+    dest = models / panel / f"eval_{seed}"
     scores = run(
         panel,
         root / panel,
@@ -55,7 +55,7 @@ def evaluate(panel, seed):
         "validation",
         int(os.getenv("WORKERS", "8")),
         labels,
-        partial(Trained, seed=seed),
+        partial(Trained, seed=seed, models=models),
     )
     ref = np.load(previous / panel / "evaluation.npz")
     a = np.load(dest / "evaluation.npz")
