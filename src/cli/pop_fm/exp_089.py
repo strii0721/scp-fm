@@ -38,7 +38,7 @@ def one(job):
             if name == "scaled":
                 q = scaler.transform(q, inverse=True)
             try:
-                y, p, d = m.recover(m.unpack(q))
+                y, p, _ = m.recover(m.unpack(q))
                 if len(y) != len(x) or not np.isfinite(y).all():
                     record[key] = None
                     continue
