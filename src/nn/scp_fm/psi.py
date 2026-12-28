@@ -6,11 +6,14 @@ from pathlib import Path
 import numpy as np
 
 from src.nn.pop_fm.psi import Constrained
+from src.nn.pop_fm.psi.allocation import Allocated
 from src.nn.scp_fm.chi import LocalFlow
 from src.nn.scp_fm.phi import Phi
 
 
 class CompactFlow(LocalFlow):
+    codec_type = Constrained
+
     @classmethod
     def load(cls, path):
         p = Path(path)
@@ -19,7 +22,7 @@ class CompactFlow(LocalFlow):
         from src.nn.pop_fm.chi.mixed import DepthLocal
 
         return cls(
-            Phi.load(p, codec_cls=Constrained),
+            Phi.load(p, codec_cls=cls.codec_type),
             DepthLocal.load(p / "local.npz"),
             u,
             v,
@@ -29,10 +32,16 @@ class CompactFlow(LocalFlow):
     @classmethod
     def refit(cls, parent, train, layout, order, strategy, enforce):
         """Fit a new flow on the same populations, changing only the residual code."""
+        c = cls.codec_type.make(
+            parent.field.codec.model.codec, layout, order, strategy, enforce
+        )
+        return cls.with_codec(parent, train, c)
+
+    @classmethod
+    def with_codec(cls, parent, train, c):
         f = parent.field
         u = f.codec
         s = u.model
-        c = Constrained.make(s.codec, layout, order, strategy, enforce)
         codec = replace(u, model=replace(s, codec=c))
 
         def encode(a, v):
@@ -51,3 +60,7 @@ class CompactFlow(LocalFlow):
             parent.residual,
             rank=f.basis.shape[1],
         )
+
+
+class AllocatedFlow(CompactFlow):
+    codec_type = Allocated
