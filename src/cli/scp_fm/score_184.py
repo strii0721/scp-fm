@@ -112,15 +112,21 @@ def test(task):
         z = np.stack([m.encode(c) for c in x])
         u, v = [m.coordinates(t) for t in z]
         codes.append((z, np.stack([u, v])))
-        for name, kwargs in memo["variants"](key):
-            f, _, _ = m.targets(u, **kwargs)
+
+        def decoded():
+            if memo.get("read") is not None:
+                yield from memo["read"](m, key, u, draw)
+                return
+            for name, kwargs in memo["variants"](key):
+                yield name, m.targets(u, **kwargs)[0], m.decode(u, draw, **kwargs)
+
+        for name, f, y in decoded():
             g = len(m.genes)
             marg = dict(
                 mean=f[:g],
                 var=(f[2 * g : 3 * g] - f[:g] ** 2) * 128 / 127,
                 zero=1 - f[g : 2 * g],
             )
-            y = m.decode(u, draw, **kwargs)
             pred = describe(y, memo["stats"])
             h = higher(pred)
             cycle = np.linalg.norm(m.coordinates(m.encode(y)) - u)
@@ -158,6 +164,7 @@ def readout(
     memo.update(
         models={k: experiment.load(k, dest) for k in cfg},
         variants=experiment.variants,
+        read=getattr(experiment, "read", None),
         cells=x,
         idx=idx,
         sizes=sizes,

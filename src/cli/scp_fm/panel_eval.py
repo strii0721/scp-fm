@@ -310,7 +310,16 @@ def pair_job(job):
             for row, ref in ((a, p), (b, q))
         ]
     )
-    return i, seed, result, means, (t + u) / 2, hashes, dispersion, margins
+    ret = i, seed, result, means, (t + u) / 2, hashes, dispersion, margins
+    if getattr(exp, "probabilistic", False):
+        from src.evaluation.pop_fm.ensemble import paired_statistic
+
+        groups = np.array_split(np.argsort(exp.base, kind="stable"), 4)
+        scores = np.stack(
+            [paired_statistic(a[k], b[k], p, q, groups) for k in exp.arms]
+        )
+        return (*ret, scores)
+    return ret
 
 
 def truth_job(i):
@@ -394,8 +403,15 @@ def run(
     dispersion = np.zeros((n, len(seeds), len(arms) + 1, len(variability)))
     digests = np.empty((n, len(seeds), 2, len(arms)), dtype="U64")
     direct = np.empty((n, len(seeds), 2, len(arms) + 1, 3))
+    proper = None
+    if getattr(exp, "probabilistic", False):
+        from src.evaluation.pop_fm.ensemble import paired_labels
+
+        proper = np.empty((*shape, len(paired_labels)))
     with get_context("fork").Pool(workers) as pool:
-        for i, seed, v, x, t, h, scatter_value, margins in jobs(pool, pair_job, tasks):
+        for i, seed, v, x, t, h, scatter_value, margins, *added in jobs(
+            pool, pair_job, tasks
+        ):
             j = seeds.index(seed)
             values[i, j] = v
             means[i] += x / len(seeds)
@@ -403,6 +419,8 @@ def run(
             dispersion[i, j] = scatter_value
             direct[i, j] = margins
             digests[i, j] = h
+            if proper is not None:
+                proper[i, j] = added[0]
         truth = np.stack(pool.map(truth_job, range(n)))
     d = np.stack(
         [[response(t, truth[i], i, exp) for t in x] for i, x in enumerate(means)]
@@ -429,6 +447,15 @@ def run(
         direct=direct,
         direct_metrics=["mean", "variance", "zero"],
     )
+    if proper is not None:
+        np.savez(
+            dest / "proper.npz",
+            values=proper,
+            metrics=paired_labels,
+            arms=arms,
+            seeds=seeds,
+            names=exp.names,
+        )
     for k, row in zip(arms, scores.mean(0), strict=True):
         print(k, row[[0, 1, 8, 12, 13, 14, 18, 20, 21, 24]].round(6))
     return scores
