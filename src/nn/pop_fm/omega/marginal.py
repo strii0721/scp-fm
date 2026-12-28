@@ -22,6 +22,8 @@ def refine(
     positive=False,
     passes=1,
     cap=128,
+    anchor="initial",
+    location=0.0,
 ):
     """Improve decoded marginals without changing the size of any library.
 
@@ -30,6 +32,8 @@ def refine(
     Use per-gene costs to propose moves and recompute all interactions in
     projected space before accepting the best joint prefix. The optimum
     depends on the integer starting point and the order of cell visits.
+    Optional location cost measures the projected sum relative to the
+    initial integer population or to the decoded moment target.
     """
     a = np.asarray(counts)
     w = np.asarray(axes, dtype=float, order="C")
@@ -49,7 +53,7 @@ def refine(
         or not np.isfinite(t).all()
     ):
         raise ValueError("Invalid counts, projection or moments")
-    h = np.array([detection, second, displacement])
+    h = np.array([detection, second, displacement, location])
     if (
         not np.isfinite(h).all()
         or min(h) < 0
@@ -57,6 +61,7 @@ def refine(
         or passes < 0
         or not isinstance(cap, (int, np.integer))
         or cap <= 0
+        or anchor not in ("initial", "target")
     ):
         raise ValueError("Invalid solver parameters")
     y = a.astype(np.int32, copy=True)
@@ -74,18 +79,21 @@ def refine(
     def evaluate():
         e = np.stack([x.sum(0), (y != 0).sum(0), (x * x).sum(0)]) - goal
         b = (x - x0) @ w
+        drift = b.sum(0) if anchor == "initial" else e[0] @ w
         return (
             e,
             b,
+            drift,
             float(
                 (e[0] @ e[0])
                 + detection * (e[1] @ e[1])
                 + second * (e[2] @ e[2])
                 + displacement * np.square(b).sum()
+                + location * (drift @ drift)
             ),
         )
 
-    errors, projected, loss = evaluate()
+    errors, projected, drift, loss = evaluate()
     trace = [loss]
     moves = []
     for _ in range(passes):
@@ -117,6 +125,10 @@ def refine(
             linear = 2 * (w @ pc) if pc.any() else 0.0
             ci = inc + displacement * dm * (linear + dm * row_norm)
             cd = dec + displacement * nm * (linear + nm * row_norm)
+            if location:
+                bias = 2 * (w @ drift)
+                ci += location * dm * (bias + dm * row_norm)
+                cd += location * nm * (bias + nm * row_norm)
             cd[row <= int(positive)] = np.inf
             ci[row == np.iinfo(np.int32).max] = np.inf
             if positive:
@@ -135,6 +147,8 @@ def refine(
             delta = np.cumsum(inc[j] + dec[k]) + displacement * (
                 shifts * (2 * pc + shifts)
             ).sum(1)
+            if location:
+                delta += location * (shifts * (2 * drift + shifts)).sum(1)
             stop = int(delta.argmin())
             if delta[stop] >= -1e-10:
                 continue
@@ -150,8 +164,9 @@ def refine(
             u[j] = up[j]
             u[k] = dn[k]
             pc += shifts[stop]
+            drift += shifts[stop]
             changed += len(j)
-        errors, projected, loss = evaluate()
+        errors, projected, drift, loss = evaluate()
         if loss > trace[-1] + 1e-8 or (changed and loss >= trace[-1]):
             raise ArithmeticError("Integer refinement increased the objective")
         trace.append(loss)

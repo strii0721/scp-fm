@@ -45,7 +45,7 @@ def job(i):
     y = m.decode(z, seed, strength=0.1)
     v = []
     g = len(b.center)
-    for flags in settings.values():
+    for flags in memo["config"].values():
         tic = time.perf_counter()
         if flags is None:
             u = y
@@ -73,13 +73,16 @@ def job(i):
                 fraction,
                 moves,
                 seconds,
+                memo["supplement"](y, pred, ref, b, stats)
+                if memo["supplement"]
+                else np.empty(0),
             ]
         )
     return i, np.stack(v)
 
 
-def trial(panel, workers):
-    d = out / panel
+def trial(panel, workers, *, config=settings, dest=out, supplement=None):
+    d = dest / panel
     d.mkdir(parents=True, exist_ok=True)
     _, x, idx, sizes, genes = partition(panel, "train", True)
     valid = np.flatnonzero(sizes >= 128)
@@ -87,6 +90,8 @@ def trial(panel, workers):
         np.random.default_rng(16719).choice(valid, min(len(valid), 32), replace=False)
     )
     memo.update(
+        config=config,
+        supplement=supplement,
         model=load("comp5158", base / panel),
         cells=x,
         sizes=sizes,
@@ -97,7 +102,7 @@ def trial(panel, workers):
         table = dict(jobs(pool, job, tasks))
     data = np.stack([table[i] for i in tasks])
     assert np.isfinite(data).all()
-    np.savez(d / "train.npz", values=data, arms=list(settings), names=genes[idx[tasks]])
+    np.savez(d / "train.npz", values=data, arms=list(config), names=genes[idx[tasks]])
     print(panel, data.mean(0)[:, [1, 2, 3, 4, 5, 16, 17, 21, 22, 23]].round(5))
     memo.clear()
     return data.mean(0)
