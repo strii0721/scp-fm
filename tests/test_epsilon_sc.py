@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from src.cli.epsilon_sc_train import train_velocity
-from src.cli.exp_079 import partition
+from src.cli.scp_fm.exp_001 import partition
 from src.data.epsilon_batches import PopulationBatches
 from src.data.epsilon_cellflow import Query, TrainingData, target_ids
 from src.nn.epsilon_flow import (
@@ -25,7 +25,7 @@ from src.utils.config import load_config
 def case():
     torch.manual_seed(153)
     rng = np.random.default_rng(88)
-    cfg = load_config("configs/experiments/exp_079.yaml")
+    cfg = load_config("configs/experiments/scp_fm/exp_001.yaml")
     cfg["encoding"].update(capacity=6, fit_block=20, depth=7)
     cfg["sc_fm"].update(
         model_dim=16, num_heads=2, num_layers=1, control_features=5, ema_decay=0.9
@@ -125,7 +125,7 @@ def test_complete_fit_validation_inference(case, tmp_path):
 
 
 def test_all_models_covered():
-    cfg = load_config("configs/experiments/exp_079.yaml")
+    cfg = load_config("configs/experiments/scp_fm/exp_001.yaml")
     ids = [z for i in range(4) for z in partition(cfg, "all", i, 4)]
     assert len(set(ids)) == len(ids) == 15
 
@@ -222,8 +222,8 @@ def test_locked_predictions_full_scoring_and_integrity(tmp_path, case, monkeypat
 
 
 def test_original_test_inputs_not_needed_before_15_checkpoints(tmp_path):
-    from src.cli.exp_079 import check_training
+    from src.cli.scp_fm.exp_001 import check_training
 
-    cfg = load_config("configs/experiments/exp_079.yaml")
+    cfg = load_config("configs/experiments/scp_fm/exp_001.yaml")
     with pytest.raises(ValueError, match="Incomplete training"):
         check_training(cfg, tmp_path)

@@ -1,4 +1,4 @@
-"""Independent EXP_079 audit from Norman H5AD and saved predictions.
+"""Independent SCP-FM EXP_001 audit from Norman H5AD and saved predictions.
 
 Run on the node with the original PCA cache. This deliberately imports no
 training, evaluation, preprocessing or aggregation code from the project.
@@ -92,7 +92,7 @@ def summary(values):
 
 
 def verify(project):
-    root = project / "outputs/exp_079"
+    root = project / "outputs/scp_fm/exp_001"
     cfg, plan = read(root / "config.json"), read(root / "plan.json")
     raw, labels, roles, held, symbols = source(project / cfg["runtime"]["archive"])
     require(raw.shape == (89357, 5045), "Unexpected raw dimensions")
@@ -263,5 +263,5 @@ if __name__ == "__main__":
     with threadpool_limits(limits=1, user_api="blas"):
         audit = verify(args.project)
     text = json.dumps(audit, ensure_ascii=False, indent=2, allow_nan=False)
-    (args.project / "outputs/exp_079/summary/verification.json").write_text(text + "\n")
+    (args.project / "outputs/scp_fm/exp_001/summary/verification.json").write_text(text + "\n")
     print(text)

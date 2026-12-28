@@ -14,7 +14,7 @@ from subprocess import PIPE, Popen, run
 import h5py
 import numpy as np
 
-from scripts.verify_exp_079 import column, require, source, target_coverage
+from scripts.verify_scp_fm_001 import column, require, source, target_coverage
 
 
 def geo_counts(folder, genes, barcodes):
@@ -89,7 +89,7 @@ def geo_counts(folder, genes, barcodes):
 
 
 def check(project, geo):
-    root = project / "outputs/exp_079"
+    root = project / "outputs/scp_fm/exp_001"
     cfg = json.loads((root / "config.json").read_text())
     archive = project / cfg["runtime"]["archive"]
     expression, labels, _, held, symbols = source(archive)
@@ -133,7 +133,7 @@ if __name__ == "__main__":
     parser.add_argument("--project", type=Path, default=Path.cwd())
     parser.add_argument("--geo", type=Path, required=True)
     args = parser.parse_args()
-    dest = args.project / "outputs/exp_079/qc"
+    dest = args.project / "outputs/scp_fm/exp_001/qc"
     dest.mkdir(parents=True, exist_ok=True)
     result = json.dumps(check(args.project, args.geo), indent=2, allow_nan=False)
     (dest / "geo.json").write_text(result + "\n")

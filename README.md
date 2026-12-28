@@ -2,7 +2,7 @@
 
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
-EXP_079 evaluates both stages together on CellFlow's five Norman splits.
+SCP-FM EXP_001 evaluates both stages together on CellFlow's five Norman splits.
 
 ## SCP-FM prediction on Norman
 
@@ -10,12 +10,12 @@ Place the [original H5AD](https://ndownloader.figshare.com/files/39756463)
 in `data/CellFlow/norman2019_biolord.h5ad`. The project root holds data,
 logs and outputs. In a Git worktree, the launcher defaults to the main
 checkout as the project root. Override it with `--project PATH`.
-The dataset cache is configured in `configs/experiments/exp_079.yaml`.
+The dataset cache is configured in `configs/experiments/scp_fm/exp_001.yaml`.
 Use a CUDA node with bfloat16 support and a frozen uv environment.
 
 ```bash
 uv sync --frozen
-tasks/exp_079.sh --gpus 0,1,2,3
+tasks/scp_fm/exp_001.sh --gpus 0,1,2,3
 ```
 
 The stages are `prepare`, `train`, `predict`, `score` and `summary`.
@@ -29,9 +29,9 @@ PCA axes are used for scoring only.
 
 The per-fit `predictions.npy` stores indices in the expression dictionary
 in `epsilon.npz` before resampling. The seeds in the configuration reproduce
-each of the ten 500-cell draws. See `outputs/exp_079/summary/results.csv`
+each of the ten 500-cell draws. See `outputs/scp_fm/exp_001/summary/results.csv`
 for the final scores and `condition_scores.csv` for the individual results.
-Run `uv run --frozen python scripts/verify_exp_079.py --project <root>`
+Run `uv run --frozen python scripts/verify_scp_fm_001.py --project <root>`
 on the node to check every score against the original H5AD and archived
 predictions. The audit also checks the definition of energy distance
 by explicitly averaging pairwise squared distances on 60 examples.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One worker per listed GPU. Run all 5 x 3 fits before test prediction.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 project="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 gpus=0
 jobs=all
@@ -24,9 +24,9 @@ if [[ -d /run/opengl-driver/lib ]]; then
     export LD_LIBRARY_PATH="/run/opengl-driver/lib:${LD_LIBRARY_PATH:-}"
 fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFERED=1
-logs="$project/logs/exp_079"
+logs="$project/logs/scp_fm/exp_001"
 mkdir -p "$logs"
-cmd=(uv run --frozen python -m src.cli.exp_079 --project "$project")
+cmd=(uv run --frozen python -m src.cli.scp_fm.exp_001 --project "$project")
 run_stage() {
     local which=$1 index gpu pid failed=0
     local -a pids=()
