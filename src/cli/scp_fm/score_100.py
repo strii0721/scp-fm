@@ -83,6 +83,7 @@ def evaluate(i, t, seed, r):
         from src.nn.pop_fm import omicron
 
         sidecar = omicron.encode(source, b.lift(x))
+    anonymous = env["anonymous"](i, seed, r) if "anonymous" in env else None
     timing = None
     diagnostics = {}
     for k, endpoint in entries.items():
@@ -105,8 +106,9 @@ def evaluate(i, t, seed, r):
         if k.startswith("innovation_"):
             outputs[k] = omicron.decode(sidecar, zfull, seed=seed)
             continue
-        pre = decoder.marginal(zfull)
-        y = decoder.shape(pre, zfull, 2)
+        readout = anonymous if k.startswith("rho_") else decoder
+        pre = readout.marginal(zfull)
+        y = readout.shape(pre, zfull, 2)
         if k == "flow":
             timing = [tm - start, tf - tm, td - tf + time.perf_counter() - now]
             outputs["no_shape"] = pre
