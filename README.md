@@ -31,6 +31,10 @@ The per-fit `predictions.npy` stores indices in the expression dictionary
 in `epsilon.npz` before resampling. The seeds in the configuration reproduce
 each of the ten 500-cell draws. See `outputs/exp_079/summary/results.csv`
 for the final scores and `condition_scores.csv` for the individual results.
+Run `uv run --frozen python scripts/verify_exp_079.py --project <root>`
+on the node to check every score against the original H5AD and archived
+predictions. The audit also checks the definition of energy distance
+by explicitly averaging pairwise squared distances on 60 examples.
 The CellFlow reference is taken from the [authors’ numerical results](https://github.com/theislab/cellflow_reproducibility/blob/b93f5d4e1c46b52166d025257cce4782359c362b/suppl_fig/norman/downstream_analysis/get_numerical_values_for_text.ipynb).
 
 ## Reusable epsilon checkpoint
