@@ -107,7 +107,8 @@ class Phi:
         scale, _ = chart.calibrate(a, w, scaling)
         # Use a shared finite-population bias estimate only on nonlinear coordinates.
         j = chart.j + 1
-        t[:, j:] += (w.mean(1) - t).mean(0)[j:]
+        if not getattr(chart, "additive", False):
+            t[:, j:] += (w.mean(1) - t).mean(0)[j:]
         residual = (w - t[:, None]) * scale
         idx = codec.model.train["idx"]
         t += (codec.model.baseline[idx] - target_means)[:, None] * directions(

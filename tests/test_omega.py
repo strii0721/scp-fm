@@ -89,3 +89,47 @@ def test_invalid():
         Graph.learn(np.zeros((1, 10, 10)), 1.0, 9)
     with pytest.raises(ValueError):
         LocalProjection.fit(np.ones((12, 223)), 16)
+
+
+@pytest.mark.parametrize("kind", ["raw", "affine"])
+def test_fully_additive_coordinates(kind, data, tmp_path):
+    from src.nn.scp_fm.additive import AdditiveFlow, completed
+    from src.nn.scp_fm.composition import ProfileFlow, profile_bank
+
+    base, d, x, s = data
+    m = OmegaFlow.fit_from(base, d, 8, 32, cache=s)
+    bank = profile_bank(
+        m.field.codec.model.codec.basis, x[:256], x[256:], np.full(8, 64), d
+    )
+    parent = ProfileFlow.fit_from(m, d, bank)
+    source = parent.encode(x[:128])
+    np.testing.assert_allclose(
+        parent.from_coordinates(parent.coordinates(source)), source, atol=2.0e-5
+    )
+    parent.save(tmp_path / "prev")
+    saved = ProfileFlow.load(tmp_path / "prev")
+    np.testing.assert_array_equal(
+        saved.predict(x[:128], saved.genes[-1])[0],
+        parent.predict(x[:128], saved.genes[-1])[0],
+    )
+    model = AdditiveFlow.fit_from(parent, d, dict(controls=bank[1], full=bank[2]), kind)
+    np.testing.assert_array_equal(source, model.encode(x[:128]))
+    z = np.stack([model.encode(v) for v in [x[:29], x[29:128], x[128:256]]])
+    u = model.coordinates(z)
+    np.testing.assert_allclose(model.from_coordinates(u), z, atol=2.0e-5)
+    mixture = np.array([0.3, 0.2, 0.5])
+    np.testing.assert_allclose(model.coordinates(mixture @ z), mixture @ u, atol=1.0e-6)
+    np.testing.assert_allclose(
+        model.coordinates(source), np.array([29, 99]) @ u[:2] / 128, atol=1.0e-4
+    )
+    y, a, b = model.predict(x[:128], model.genes[-1])
+    assert y.dtype.kind in "iu" and y.min() >= 0 and y.sum(1).min() > 0
+    model.save(tmp_path / "next")
+    net = AdditiveFlow.load(tmp_path / "next")
+    np.testing.assert_array_equal(y, net.decode(b))
+    np.testing.assert_array_equal(u, net.coordinates(z))
+    noisy = net.from_coordinates(u + np.random.default_rng(0).normal(size=u.shape))
+    corrected = net.chart.project(noisy)
+    assert completed(corrected[:, -128:]).min() > -1.0e-7
+    assert net.chart.repair_costs(noisy).max() > 1.0e-3
+    assert net.chart.repair_costs(corrected).max() < 1.0e-6
