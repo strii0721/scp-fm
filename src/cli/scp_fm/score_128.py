@@ -46,7 +46,7 @@ class Whole(Shortened):
             m = Phi.load(out / chart)
             self.unified[chart] = (m, m.prepare(names))
             if chart == "root_fixed" and "tau_phi_independent" in arms:
-                self.reference = m.coordinates(training(m.codec)[0])
+                self.ntc_shapes = m.coordinates(training(m.codec)[0])
 
     def __call__(self, i, seed, source):
         result = super().__call__(i, seed, source)
@@ -71,7 +71,7 @@ class Whole(Shortened):
                 elif k == "independent":
                     # Use a source-dependent identifier so two replicates draw separately.
                     rng = np.random.default_rng([12812, i, seed, int(source.sum())])
-                    v[j:] = self.reference[rng.integers(len(self.reference)), j:]
+                    v[j:] = self.ntc_shapes[rng.integers(len(self.ntc_shapes)), j:]
                 y = m.transport(v, (h, d[i]), method)
                 result[key], self.extra[key] = m.lift(y)
         return result
