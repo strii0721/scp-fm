@@ -1,11 +1,11 @@
-_base_: ../../base/sc_fm_epsilon.yaml
+_base_: ../base/sc_fm_epsilon.yaml
 runtime:
-  exp_name: exp_001
+  exp_name: exp_079
   archive: data/CellFlow/norman2019_biolord.h5ad
   dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-020
-  reference: resources/scp_fm/exp_001_norman.json
-  output_root: outputs/scp_fm
-  log_root: logs/scp_fm
+  reference: resources/exp_079_norman.json
+  output_root: outputs
+  log_root: logs
 encoding:
   capacity: 500
   depth: 16
