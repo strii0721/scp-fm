@@ -51,7 +51,7 @@ def setup(role="validation"):
 
 def measure(y, s):
     if (
-        y.shape[1] != g
+        y.shape[1] != len(s["mean"])
         or y.dtype.kind not in "iu"
         or y.min() < 0
         or y.sum(1).min() <= 0
