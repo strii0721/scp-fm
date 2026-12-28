@@ -41,11 +41,25 @@ def source(archive):
             (x["data"][:], x["indices"][:], x["indptr"][:]), shape=x.attrs["shape"]
         )
         labels = column(f["obs/condition"])
+        symbols = column(f["var/gene_name"]).tolist()
         roles = {i: column(f[f"obs/split{i}"]) for i in range(1, 6)}
     controls = np.sort(
         np.random.RandomState(2024).permutation(np.flatnonzero(labels == "ctrl"))[:500]
     )
-    return matrix, labels, roles, controls
+    return matrix, labels, roles, controls, symbols
+
+
+def target_coverage(raw, labels, held, symbols):
+    # The gene descriptors depend on variation in training controls only.
+    controls = np.setdiff1d(np.flatnonzero(labels == "ctrl"), held)
+    targets = sorted({g for name in set(labels) for g in name.split("+")} - {"ctrl"})
+    expression = raw[controls][:, [symbols.index(g) for g in targets]].toarray()
+    unavailable = {
+        gene
+        for gene, span in zip(targets, np.ptp(expression, axis=0), strict=True)
+        if span == 0
+    }
+    return len(targets), unavailable
 
 
 def expected_group(condition, seen):
@@ -80,9 +94,11 @@ def summary(values):
 def verify(project):
     root = project / "outputs/exp_079"
     cfg, plan = read(root / "config.json"), read(root / "plan.json")
-    raw, labels, roles, held = source(project / cfg["runtime"]["archive"])
+    raw, labels, roles, held, symbols = source(project / cfg["runtime"]["archive"])
     require(raw.shape == (89357, 5045), "Unexpected raw dimensions")
     cache = Path(cfg["runtime"]["dataset_root"]) / "norman_biolord"
+    target_count, no_variance = target_coverage(raw, labels, held, symbols)
+    affected = defaultdict(int)
     ctrl = raw[held].toarray()
     ctrl_digest = hashlib.sha256(ctrl.tobytes()).hexdigest()
     ctrl_mean = ctrl.mean(0, dtype="f8")
@@ -130,6 +146,8 @@ def verify(project):
         for name in names:
             ids = np.flatnonzero((role == "ood") & (labels == name))
             group = expected_group(name, seen)
+            if no_variance.intersection(name.split("+")):
+                affected[group] += 1
             target = raw[ids].toarray().mean(0, dtype="f8")
             targets[name] = (ids, group, target)
             base[0, 0, group].append(independent_metrics(target, ctrl_mean, axes))
@@ -214,6 +232,9 @@ def verify(project):
                 abs(score - results[name][metric]) < 1e-8, f"{name} {metric} differs"
             )
     return {
+        "target_genes": target_count,
+        "zero_variance_training_control_genes": sorted(no_variance),
+        "affected_test_records_by_group": dict(affected),
         "checked_rows": entries,
         "direct_pairwise_checks": explicit,
         "max_pairwise_error": pairwise_error,
