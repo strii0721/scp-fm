@@ -70,19 +70,34 @@ def evaluate(i, t, seed, r):
     if "extend" in env:
         entries.update(env["extend"](i, seed, x))
     outputs = {"control": source}
+    if "thin" in env["arms"]:
+        thin = source.copy()
+        thin[:, j] = np.random.default_rng([10601, i, seed, r]).binomial(
+            source[:, j], f.direct
+        )
+        outputs["thin"] = thin
+    if any(k.startswith("innovation_") for k in env["arms"]):
+        from src.nn.pop_fm import omicron
+
+        sidecar = omicron.encode(source, b.lift(x))
     timing = None
     diagnostics = {}
     for k, endpoint in entries.items():
         if k not in env["arms"] and not (k == "flow" and "no_shape" in env["arms"]):
             continue
         now = time.perf_counter()
-        zfull = b.lift(endpoint, None if k == "average" else p.target_prior(j))
+        zfull = b.lift(
+            endpoint, None if k in ("average", "common") else p.target_prior(j)
+        )
         q, cov = b.basis.moments(zfull)
         neg = np.linalg.eigvalsh(cov)
         diagnostics[k] = [
             np.sum(neg < -1e-7),
             np.maximum(-neg, 0).sum() / np.abs(neg).sum().clip(1e-10),
         ]
+        if k.startswith("innovation_"):
+            outputs[k] = omicron.decode(sidecar, zfull, seed=seed)
+            continue
         pre = decoder.marginal(zfull)
         y = decoder.shape(pre, zfull, 2)
         if k == "flow":
@@ -94,6 +109,8 @@ def evaluate(i, t, seed, r):
             diagnostics[k + "_no_shape"] = diagnostics[k]
     labels = env["arms"]
     entries.update(control=x, no_shape=z)
+    if "thin" in outputs:
+        entries["thin"] = b.encode(outputs["thin"])
     entries.update(
         {k + "_no_shape": v for k, v in entries.items() if k + "_no_shape" in labels}
     )
