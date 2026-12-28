@@ -105,7 +105,7 @@ def validation(model, mode):
     return float(mse + energy), float(mse), float(energy)
 
 
-def job(arg):
+def job(arg, destination=None):
     seed, mode = arg
     torch.set_num_threads(1)
     torch.manual_seed(seed)
@@ -178,12 +178,12 @@ def job(arg):
             b = model.integrate(bank["val_x"], bank["val_cond"], "cfm")
             info["one_rms"] = float((a - b).square().mean().sqrt())
     old = initial / f"{mode}_{seed}.json"
-    if not original and old.exists():
+    if destination is None and not original and old.exists():
         past = json.loads(old.read_text())
         delta = np.max(abs(np.array(past["history"]) - np.array(hist)))
         info["max_history_difference"] = float(delta)
         assert delta < 1e-5, (mode, seed, delta)
-    path = out / f"{mode}_{seed}"
+    path = (out if destination is None else destination) / f"{mode}_{seed}"
     torch.save(weights, path.with_suffix(".pt"))
     path.with_suffix(".json").write_text(json.dumps(info, indent=2))
     return (seed, mode, step, best, info["seconds"])
