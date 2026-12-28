@@ -34,6 +34,11 @@ root with `--project PATH`. The `summary/` subdirectory contains
 - `seeds.csv`, `cell_lines.csv`, `conditions.csv` and `*_scores.npz` with progressively more detailed results.
 - `results.json` with the aggregate results, diagnostics and counts of ties.
 
+To recount the results from the saved distances, run
+`uv run --frozen --no-sync python scripts/verify_pop_fm_079.py /path/to/outputs/exp_079`.
+The audit verifies the selected epochs, paired draws, scores and confidence
+bounds. Add `--scores-only` if the fitted weights were subsequently removed.
+
 ## Source layout
 
 The `dev` branch contains all five Pop-FM architectures. Import the

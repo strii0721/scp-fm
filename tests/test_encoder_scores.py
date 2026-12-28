@@ -196,6 +196,11 @@ def test_summary_from_checkpoints_and_shared_draws(tmp_path, monkeypatch):
     assert len(data["results"]) == 6 and all(
         v["Stress"] >= 0 for v in data["results"].values()
     )
+    from scripts.verify_pop_fm_079 import verify
+
+    audit = verify(tmp_path, cfg)
+    assert audit["stress_pairs"] == {"test": 24, "validation": 4}
+    assert audit["comparisons"] == 40
     # An altered run must never silently contaminate a report.
     (dest / "distances" / (lines[0].name + ".npz")).write_bytes(b"invalid")
     with pytest.raises(ValueError, match="Changed distance file"):

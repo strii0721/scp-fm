@@ -1,0 +1,327 @@
+"""Recount EXP_079 directly from archived distances without an encoder or a dataset.
+
+This check uses no project metric functions. It verifies matched draws, individual
+query scores, validation selection, resampling by target, and scaled distances.
+"""
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+KEYS = ("R_v", "R_c", "R_4", "R_real", "C_v", "C_c", "C_4", "C_real")
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def close(x, y):
+    np.testing.assert_allclose(x, y, rtol=1e-11, atol=1e-12)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def table(path):
+    with path.open() as stream:
+        return list(csv.DictReader(stream))
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def load(folder, line):
+    path = folder / (line + ".npz")
+    check(
+        digest(path) == read(folder / "done.json")["files"][path.name],
+        f"Changed {path}",
+    )
+    with np.load(path, allow_pickle=False) as data:
+        return dict(data)
+
+
+def retrieve(d):
+    credit = []
+    for matrix in (d, d.swapaxes(-2, -1)):
+        target = np.diagonal(matrix, axis1=-2, axis2=-1)[..., None]
+        credit.append((~(matrix < target).any(-1)) / (matrix == target).sum(-1))
+    return np.mean(credit, axis=0)
+
+
+def order(d, m, simulated=False, repeat=False):
+    n = d.shape[-1]
+    triples = np.array(
+        [
+            [(q, i, j) for i, j in combinations(range(n), 2) if q not in (i, j)]
+            for q in range(n)
+        ]
+    )
+    q, i, j = np.moveaxis(triples, -1, 0)
+    votes = []
+    for x, y in [(d, m), (d.swapaxes(-1, -2), m.swapaxes(-1, -2))]:
+        dx = x[..., q, i] - x[..., q, j]
+        dy = y[..., q, i] - y[..., q, j]
+        ignored = (dx == 0) | (repeat & (dy == 0))
+        vote = ((dx > 0) == (dy > 0)).astype(float)
+        vote[dy == 0] = 0.5
+        vote[ignored] = np.nan
+        votes.append(vote)
+        if repeat:
+            break
+    return np.nanmean(
+        np.concatenate(votes, axis=-1), axis=(-1, -2) if simulated else -1
+    )
+
+
+def rescale(refs, models):
+    # Solve a one-parameter least squares problem on validation pairs. The
+    # square-root weights give every line the same total weight.
+    def stack(validation):
+        blocks = []
+        for ref, mod in zip(refs, models, strict=True):
+            if validation:
+                a, b = ref["valid_w2"], mod["validation"]
+                mask = np.triu(np.ones(a.shape[1:], bool), 1)
+            else:
+                a, b = ref["real_w2"], mod["real"]
+                mask = ~np.eye(a.shape[-1], dtype=bool)
+            pairs = np.stack((a[:, mask].ravel(), b[:, mask].ravel()))
+            blocks.append(pairs / math.sqrt(pairs.shape[1]))
+        return np.hstack(blocks)
+
+    d, p = stack(True)
+    if not np.any(p):
+        return None, None
+    scale = np.linalg.lstsq(p[:, None], d, rcond=None)[0].item()
+    x, y = stack(False)
+    if not np.any(x):
+        return None, None
+    return scale, np.linalg.norm(x - scale * y) / np.linalg.norm(x)
+
+
+def confirm_inference(report, records, panel, names, lines, methods):
+    # Bootstrap already paired *differences* and construct one normalized
+    # query-weight matrix. Each column represents one condition, not a draw.
+    groups, idx = np.unique(names, return_inverse=True)
+    idx = idx.ravel()
+    levels = np.unique(lines)
+    chance = (
+        [1 / 3] * 3 + [np.mean([1 / np.sum(lines == li) for li in levels])] + [0.5] * 4
+    )
+    spec = report["bootstrap"]
+    rng = np.random.default_rng(spec["seed"])
+    comparisons = np.stack([panel[0]] + [panel[0] - a for a in panel[1:-1]], axis=1)
+    x = comparisons.reshape(len(names), -1)
+    check(len(records) == x.shape[-1] == 40, "Incomplete comparison family")
+    q = math.ceil(spec["resamples"] * spec["family_alpha"] / len(records))
+    check(q == spec["lower_rank"], "Wrong lower rank")
+    draws = []
+    for start in range(0, spec["resamples"], spec["chunk"]):
+        n = min(spec["resamples"] - start, spec["chunk"])
+        weights = rng.multinomial(
+            len(groups), np.ones(len(groups)) / len(groups), size=n
+        )[:, idx].astype(float)
+        for li in levels:
+            w = lines == li
+            weights[:, w] /= weights[:, w].sum(1, keepdims=True) * len(levels)
+        draws.append(weights @ x)
+    lower = np.sort(np.vstack(draws), axis=0)[q - 1]
+    means = np.mean([x[lines == li].mean(0) for li in levels], axis=0)
+    for i, rec in enumerate(records):
+        threshold = chance[i] if i < len(KEYS) else 0.0
+        row = i // len(KEYS)
+        expected = "full_vs_chance" if row == 0 else f"full_minus_{methods[row]}"
+        check(
+            rec["comparison"] == expected and rec["metric"] == KEYS[i % len(KEYS)],
+            "Wrong comparison order",
+        )
+        close(
+            [float(rec[k]) for k in ("lower", "estimate", "threshold")],
+            [lower[i], means[i], threshold],
+        )
+        check(
+            rec["supported"] == str(bool(lower[i] > threshold)),
+            "Wrong comparison decision",
+        )
+    return q
+
+
+def verify(root, cfg, *, weights=True):
+    out = root / "summary"
+    report = read(out / "results.json")
+    methods = cfg["study"]["models"] + ["pseudobulk"]
+    lines = [d["name"] for d in cfg["preprocess"]["datasets"]]
+    refs = [load(root / "reference", li) for li in lines]
+    names = np.concatenate([r["names"] for r in refs])
+    line_ids = np.repeat(lines, [len(r["names"]) for r in refs])
+    check(
+        len(names) == report["conditions"] and len(set(names)) == report["targets"],
+        "Wrong test panel size",
+    )
+    check(
+        len(set(names)) == cfg["preprocess"]["expected_targets"]["test"],
+        "Unexpected number of test targets",
+    )
+    check(
+        not set(names).intersection(np.concatenate([r["valid_names"] for r in refs])),
+        "Shared validation and test target",
+    )
+    check(
+        all(report["bootstrap"][k] == v for k, v in cfg["study"]["bootstrap"].items()),
+        "Changed bootstrap settings",
+    )
+    counts = {"validation": 0, "test": 0}
+    control = []
+    for r in refs:
+        d = r["real_w2"]
+        n = len(r["names"])
+        v = len(r["valid_names"])
+        check(
+            len(d) == cfg["study"]["rounds"] and len(set(r["names"])) == n,
+            "Missing conditions",
+        )
+        check(not set(r["names"]) & set(r["valid_names"]), "Test/validation overlap")
+        counts["validation"] += len(d) * math.comb(v, 2)
+        counts["test"] += len(d) * n * (n - 1)
+        control.append(
+            np.r_[
+                retrieve(r["statistics"]).mean(axis=(0, 1, 3)),
+                order(d, d.transpose(0, 2, 1), repeat=True).mean(),
+            ]
+        )
+    close(
+        [report["checks"][k] for k in ("R_v", "R_c", "R_4", "repeat_w2_order")],
+        np.mean(control, axis=0),
+    )
+    csv = table(out / "results.csv")
+    seed_csv = table(out / "seeds.csv")
+    panel = []
+    fitted = 0
+    check([r["method"] for r in csv] == methods, "Unexpected result rows")
+    for j, method in enumerate(methods):
+        seeds = cfg["study"]["seeds"] if method != "pseudobulk" else [None]
+        stresses = []
+        all_scores = []
+        for seed in seeds:
+            if seed is None:
+                models = [
+                    {
+                        "real": r["bulk_real"],
+                        "validation": r["bulk_valid"],
+                        "retrieval": np.zeros_like(r["statistics"]),
+                        "ordering": np.zeros_like(r["sim_w2"]),
+                    }
+                    for r in refs
+                ]
+            else:
+                run = root / "runs" / method / f"seed_{seed}"
+                stamp = read(run / "trained.json")
+                hist = read(run / "history.json")
+                best = min(hist, key=lambda e: e["validation"])
+                check(
+                    len(hist) == stamp["epochs"]
+                    and best["epoch"] == stamp["best_epoch"]
+                    and hist[-1]["stop_reason"] in ("early_stopping", "max_epochs"),
+                    "Wrong checkpoint",
+                )
+                close(best["validation"], stamp["best_loss"])
+                check(
+                    stamp["validation_plan"] == report["validation_plan"],
+                    "Different validation draws",
+                )
+                if weights:
+                    check(stamp["sha256"] == digest(run / "best.pt"), "Changed weights")
+                models = [load(run / "distances", li) for li in lines]
+                for r, m in zip(refs, models, strict=True):
+                    for key in ("names", "valid_names", "draws"):
+                        np.testing.assert_array_equal(r[key], m[key])
+                fitted += 1
+            local = []
+            for r, m in zip(refs, models, strict=True):
+                local.append(
+                    np.concatenate(
+                        [
+                            retrieve(m["retrieval"]).mean(-1),
+                            retrieve(m["real"])[..., None],
+                            order(r["sim_w2"], m["ordering"], True),
+                            order(r["real_w2"], m["real"])[..., None],
+                        ],
+                        axis=-1,
+                    )
+                )
+            all_scores.append(np.concatenate(local, axis=1))
+            a, s = rescale(refs, models)
+            row = seed_csv.pop(0)
+            check(
+                row["method"] == method
+                and row["seed"] == ("" if seed is None else str(seed)),
+                "Missing seed",
+            )
+            per_line = [np.nanmean(a, axis=0).mean(0) for a in local]
+            close([float(row[k]) for k in KEYS], np.mean(per_line, axis=0))
+            if s is not None:
+                close([float(row["scale"]), float(row["stress"])], [a, s])
+            else:
+                check(not row["stress"], "Undefined stress")
+            stresses.append(s)
+        with np.load(out / (method + "_scores.npz"), allow_pickle=False) as raw:
+            np.testing.assert_array_equal(raw["lines"], line_ids)
+            np.testing.assert_array_equal(raw["targets"], names)
+            np.testing.assert_array_equal(raw["metrics"], KEYS)
+            close(np.stack(all_scores), raw["scores"])
+        cond = np.nanmean(all_scores, axis=1).mean(0)
+        panel.append(cond)
+        rates = np.mean([cond[line_ids == li].mean(0) for li in lines], axis=0)
+        for data in (csv[j], report["results"][method]):
+            close([float(data[k]) for k in KEYS], rates)
+            if None not in stresses:
+                close(float(data["Stress"]), np.mean(stresses))
+            else:
+                check(data["Stress"] in (None, ""), "Invalid stress average")
+    check(not seed_csv and fitted == report["trained"], "Inconsistent model count")
+    records = table(out / "comparisons.csv")
+    rank = confirm_inference(report, records, panel, names, line_ids, methods)
+    for rec, backup in zip(records, report["comparisons"], strict=True):
+        check(
+            all(str(v) == rec[k] for k, v in backup.items()),
+            "JSON and CSV comparisons differ",
+        )
+    return {
+        "models": fitted,
+        "weights_checked": weights,
+        "conditions": len(names),
+        "targets": len(set(names)),
+        "stress_pairs": counts,
+        "comparisons": len(records),
+        "lower_rank": rank,
+        "results_sha256": digest(out / "results.json"),
+        "comparisons_sha256": digest(out / "comparisons.csv"),
+    }
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("output", type=Path, help="Path to outputs/exp_079")
+    p.add_argument(
+        "--scores-only",
+        action="store_true",
+        help="Allow model weights to have been removed",
+    )
+    args = p.parse_args()
+    result = verify(
+        args.output,
+        yaml.safe_load((args.output / "config.yaml").read_text()),
+        weights=not args.scores_only,
+    )
+    print(json.dumps(result, indent=2))
