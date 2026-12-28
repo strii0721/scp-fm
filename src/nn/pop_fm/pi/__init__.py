@@ -108,6 +108,8 @@ class BlockCodec:
         return out[..., : len(self.avg)] * self.noise
 
     def combine(self, mean, tail):
+        # Match the float32 pooled training cache before depth residualization.
+        mean, tail = mean.astype("f"), tail.astype("f")
         q = (mean.astype(float) - self.basis.center) @ self.basis.axes
         e = mean - self.predict(q, tail[..., :2])
         return np.concatenate((self.project(e), q, tail), axis=-1).astype("f")
