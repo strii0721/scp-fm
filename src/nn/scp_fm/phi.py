@@ -95,6 +95,7 @@ class Phi:
         scaling="fixed",
         rank=64,
         chart=None,
+        multiplier=None,
     ):
         if chart is None:
             chart = StateChart.of(codec, root)
@@ -105,6 +106,13 @@ class Phi:
             raise ValueError("Invalid model rank or resampling design")
         center = a.mean(0)
         scale, _ = chart.calibrate(a, w, scaling)
+        if multiplier is not None:
+            r = np.asarray(multiplier, dtype=float)
+            if r.shape != scale.shape or not np.all(np.isfinite(r) & (r > 0)):
+                raise ValueError(
+                    "Expected one positive coordinate multiplier per field"
+                )
+            scale = scale * r
         # Use a shared finite-population bias estimate only on nonlinear coordinates.
         j = chart.j + 1
         if not getattr(chart, "additive", False):
