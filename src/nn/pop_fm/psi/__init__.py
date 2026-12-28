@@ -103,6 +103,10 @@ class Constrained(Adaptive):
 
     def estimate(self, z, base, correct=True):
         strategy = self.strategy if correct else "linear"
+        if strategy.startswith("sparse_"):
+            from src.nn.pop_fm.omega.sparse_mean import estimate
+
+            return estimate(self, z, base, strategy.removeprefix("sparse_"))
         k = self.extra.shape[1]
         bg = self.standardized(base)
         r = np.zeros_like(bg)
