@@ -103,7 +103,19 @@ class Basis:
         return exchange(initial, self.axes, y - aim, seed, sweeps, return_path)
 
 
-def exchange(counts, axes, error, seed, sweeps, return_path, balance=None, block=96):
+def exchange(
+    counts,
+    axes,
+    error,
+    seed,
+    sweeps,
+    return_path,
+    balance=None,
+    block=96,
+    *,
+    strata="fixed",
+    observe=None,
+):
     """Block coordinate descent on squared projection error, using integer swaps."""
     n, g = len(counts), len(axes)
     rng = np.random.default_rng(seed)
@@ -115,6 +127,8 @@ def exchange(counts, axes, error, seed, sweeps, return_path, balance=None, block
     norm = (u * u).sum(1)
     e = error.astype(float, copy=True)
     trace = [np.mean(e * e)]
+    if strata not in ("fixed", "overlap", "global"):
+        raise ValueError("Unknown matching strategy")
     # A fresh matching within neighboring depth strata for every block.
     order = depth.argsort()
     size = max(2, min(32, n // 2 * 2))
@@ -123,11 +137,17 @@ def exchange(counts, axes, error, seed, sweeps, return_path, balance=None, block
         for start in range(0, g, block):
             cols = perm[start : start + block]
             shuffle = order.copy()
-            lim = n // size * size
-            shuffle[:lim] = rng.permuted(
-                shuffle[:lim].reshape(-1, size), axis=1
-            ).ravel()
-            rng.shuffle(shuffle[lim:])
+            if strata == "global":
+                rng.shuffle(shuffle)
+            else:
+                cut = 0 if strata == "fixed" else 2 * int(rng.integers(size // 2))
+                lim = cut + (n - cut) // size * size
+                if cut:
+                    rng.shuffle(shuffle[:cut])
+                shuffle[cut:lim] = rng.permuted(
+                    shuffle[cut:lim].reshape(-1, size), axis=1
+                ).ravel()
+                rng.shuffle(shuffle[lim:])
             a, b = shuffle[: n // 2 * 2].reshape(-1, 2).T
             aa, bb = a[:, None], b[:, None]
             xa, xb = panel[aa, cols], panel[bb, cols]
@@ -158,5 +178,7 @@ def exchange(counts, axes, error, seed, sweeps, return_path, balance=None, block
             e[a] += step_a * good[:, None]
             e[b] += step_b * good[:, None]
         trace.append(np.mean(e * e))
+        if observe is not None:
+            observe(len(trace) - 1, panel, trace[-1])
     output = np.column_stack((panel, other)).astype(np.int32)
     return (output, np.array(trace)) if return_path else output
