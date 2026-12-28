@@ -61,3 +61,26 @@ def test_validate_and_singleton():
     np.testing.assert_array_equal(
         refine(a[:1, :1] + 1, w[:1], z[:3], passes=2)[0], a[:1, :1] + 1
     )
+
+
+@pytest.mark.parametrize("anchor", ["initial", "target"])
+def test_population_drift_descent(anchor):
+    a, w = fixture()
+    x, m = parts(a)
+    target = m[:, ::-1].copy()
+
+    def cost(y):
+        u, v = parts(y)
+        initial = np.square((u - x) @ w).sum() * 16.0
+        d = v - target
+        origin = m if anchor == "initial" else target
+        return initial + len(a) ** 2 * (
+            (d * d).sum(1) @ np.array([1.0, 0.1, 0.25])
+            + 8 * np.square((v[0] - origin[0]) @ w).sum()
+        )
+
+    y, t, n = refine(a, w, target.ravel(), location=8.0, anchor=anchor, passes=3)
+    np.testing.assert_allclose(t[[0, -1]], [cost(a), cost(y)])
+    assert n.sum() > 0 and cost(y) < cost(a)
+    with pytest.raises(ValueError):
+        refine(a, w, target.ravel(), anchor="bad")
