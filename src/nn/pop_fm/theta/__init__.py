@@ -1,7 +1,8 @@
 """Additive geometric coordinates for the eta decoder."""
 
 import numpy as np
-from src.nn.pop_fm.eta import Eta
+
+from src.nn.pop_fm.eta import Eta, EtaCode
 
 
 def features(x, keys=None):
@@ -44,12 +45,54 @@ def features(x, keys=None):
 
 
 class Theta:
-    def __init__(self, genes, weights, auxiliary=0.001):
+    """EXP_087 coordinates for log-CP10k populations. Flat arrays are flow coordinates.
+
+    Compression refers only to the packed representation, not flat float32 vectors.
+    The decoder discards appended geometric features. Predicted codes need separate
+    validation: a general real vector need not encode a probability measure.
+    """
+
+    def __init__(self, genes=6836, weights=None, auxiliary=0.001):
+        if weights is None:
+            weights = {
+                "mean": 3,
+                "rad0": 0.5,
+                "rad3": 1,
+                "rad9": 0.25,
+                "rad36": 1,
+                "interaction36": 1,
+            }
         self.codec = Eta(genes)
-        self.weights = weights
-        self.auxiliary = auxiliary
+        self.genes = genes
+        self.weights = dict(weights)
+        self.auxiliary = float(auxiliary)
+        examples = features(np.zeros((1, genes)), self.weights)
+        if (
+            self.weights.keys() != examples.keys()
+            or not self.weights
+            or not all(
+                np.isfinite(w) and w > 0
+                for w in [*self.weights.values(), self.auxiliary]
+            )
+        ):
+            raise ValueError("Expected known fields with finite positive weights")
+        self.shapes = [
+            (genes,),
+            (self.codec.width - 1, genes),
+            (self.codec.tags + 1, len(self.codec.tri[0])),
+        ]
+        self.shapes.extend(examples[k].shape for k in self.weights)
+        self.offsets = np.cumsum([0] + [int(np.prod(s)) for s in self.shapes])
+        self.size = int(self.offsets[-1])
 
     def encode(self, x):
+        x = np.asarray(x)
+        if (
+            x.ndim != 2
+            or x.shape[1] != self.genes
+            or x.dtype not in (np.float32, np.float64)
+        ):
+            raise ValueError("Expected floating point cells by genes")
         return self.codec.encode(x), features(x, self.weights)
 
     def flat(self, code):
@@ -58,6 +101,31 @@ class Theta:
             [self.auxiliary * c.flat()]
             + [float(s) * f[k] for k, s in self.weights.items()]
         )
+
+    def unpack(self, flat):
+        """Undo metric scaling; retain float32 for predicted cross moments."""
+        a = np.asarray(flat)
+        if a.shape != (self.size,) or not np.isfinite(a).all():
+            raise ValueError("Invalid coordinates")
+        parts = [
+            a[i:j].reshape(s)
+            for i, j, s in zip(
+                self.offsets[:-1], self.offsets[1:], self.shapes, strict=True
+            )
+        ]
+        c = EtaCode(*(v / self.auxiliary for v in parts[:3]))
+        fields = {
+            k: v / self.weights[k] for k, v in zip(self.weights, parts[3:], strict=True)
+        }
+        return c, fields
+
+    @staticmethod
+    def nbytes(code):
+        c, f = code
+        return c.nbytes + sum(a.nbytes for a in f.values())
+
+    def recover(self, code):
+        return self.codec.recover(code[0])
 
     def sample(self, code, n, rng):
         return self.codec.sample(code[0], n, rng)

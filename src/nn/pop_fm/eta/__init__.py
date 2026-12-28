@@ -1,6 +1,7 @@
 """Multiple bounded tags, joint diagonalization and mixed precision for sparse expression."""
 
 from dataclasses import dataclass
+
 import numpy as np
 
 
@@ -96,7 +97,7 @@ class Eta:
         return (
             x.astype("f"),
             p,
-            dict(rank=rank, condition=float(vals[-1] / vals[-rank])),
+            {"rank": rank, "condition": float(vals[-1] / vals[-rank])},
         )
 
     def sample(self, c, n, rng):

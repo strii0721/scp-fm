@@ -1,6 +1,7 @@
 """Continuous population moments for real-valued cells with finite support."""
 
 from dataclasses import dataclass
+
 import numpy as np
 
 
@@ -88,11 +89,11 @@ class Zeta:
         return (
             y.astype(np.float32),
             p / p.sum(),
-            dict(
-                rank=r,
-                condition=float(vals[-1] / vals[keep][0]),
-                gap=float(np.min(np.diff(tags))) if r > 1 else None,
-            ),
+            {
+                "rank": r,
+                "condition": float(vals[-1] / vals[keep][0]),
+                "gap": float(np.min(np.diff(tags))) if r > 1 else None,
+            },
         )
 
     def sample(self, code, n, rng):

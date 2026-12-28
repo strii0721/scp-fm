@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+
 from src.nn.pop_fm.zeta import Zeta
 
 

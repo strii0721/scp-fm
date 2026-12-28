@@ -1,4 +1,5 @@
 import numpy as np
+
 from src.nn.pop_fm.eta import Eta, joint
 
 
