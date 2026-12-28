@@ -16,6 +16,7 @@ have no saved outputs. A revision of an existing experiment keeps its number.
 | `SC-FM/experiments/` | `exp/sc-fm/080` | Mean expression before and after decoding |
 | `SC-FM/experiments/` | `exp/sc-fm/081` | Mean-space prediction |
 | `Pop-FM/experiments/` | `exp/pop-fm/082` | Population encoder retrieval and distance preservation |
+| `Pop-FM/experiments/` | `exp/pop-fm/083` | Compare cosine-sigmoid and Gaussian center weights |
 
 Use the corresponding experiment branch for its full implementation. The
 entry point and configuration for these studies are `tasks/exp_NNN.sh` and
@@ -23,6 +24,47 @@ entry point and configuration for these studies are `tasks/exp_NNN.sh` and
 `logs/exp_NNN/` and `outputs/exp_NNN/`. For migrated runs, keep the original
 training configuration in the run's `provenance/` directory when its paths or
 number have changed. The recorded model and score identities depend on it.
+
+## Pop-FM EXP_083
+
+This encoder-only study compares scaled cosine similarity followed by a sigmoid
+with the original Gaussian weighting rule. The key and value networks, pooling
+operation, simulation protocol and test samples match EXP_082. Each fitted
+variant uses the three registered seeds. The new Gaussian fit controls for the
+training environment. A separate row reproduces the archived EXP_082 result.
+
+Use the EXP_002 data cache specified in `configs/experiments/exp_083.yaml`.
+The project directory must also contain the original `outputs/exp_082`
+configuration, reference arrays, summary and the three full-model runs.
+`--project` defaults to the main checkout, including from a Git worktree.
+
+```bash
+uv sync --frozen
+tasks/exp_083.sh --stage prepare
+tasks/exp_083.sh --stage reference
+tasks/exp_083.sh --stage train --gpus 0,1
+tasks/exp_083.sh --stage score --gpus 0,1
+tasks/exp_083.sh --stage weights --gpus 0
+tasks/exp_083.sh --stage summary
+```
+
+Run `prepare` on each node. The `reference` step verifies the EXP_082 sample
+IDs, masks, original results and reference files before copying the three
+Wasserstein distance arrays. Training can run independently of this step.
+For partial training or scoring use `--jobs full:17,gaussian:17`. The `weights`
+stage needs the three seeds for both full models and one GPU. It computes
+a descriptive check using both real study samples. It never changes model
+selection. Write access is confined to the EXP_083 run and logs.
+
+The final results and paired lower bounds are in `summary/results.csv`
+and `summary/comparisons.csv`. The 56 comparisons cover eight scores
+against chance and six controls. Stress and `weights/results.json`
+are descriptive. Independently audit the saved distance arrays with
+
+```bash
+root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+uv run --frozen python scripts/verify_pop_fm_083.py "$root/outputs/exp_083"
+```
 
 ## Source layout
 

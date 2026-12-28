@@ -84,13 +84,12 @@ def main():
     parser.add_argument("--config", default="configs/experiments/exp_083.yaml")
     parser.add_argument(
         "--stage",
-        choices=("prepare", "train"),
+        choices=("prepare", "train", "reference", "score", "summary", "weights"),
         required=True,
     )
     parser.add_argument("--jobs", default="all")
     parser.add_argument("--worker", type=int, default=0)
     parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--cpu-workers", type=int)
     args = parser.parse_args()
     os.umask(0o077)
     cfg = load_config(args.config)
@@ -107,17 +106,36 @@ def main():
         raise ValueError(
             "Training code or protocol changed. Check the registered snapshot."
         )
+    if args.stage == "summary":
+        from src.evaluation.pop_fm.encoder.report import summarize
+
+        summarize(cfg, root, signature, revision)
+        return
     if (
         read(root / "checks" / (socket.gethostname() + ".json"))["signature"]
         != signature
     ):
         raise ValueError("Run prepare on this node before using its cache")
+    if args.stage == "reference":
+        from src.evaluation.pop_fm.encoder.archive import import_reference
+
+        with exclusive(root / ".reference"):
+            import_reference(cfg, root, signature, revision, load_lines(cfg))
+        return
     device = torch.device("cuda:0")
     torch.cuda.set_device(device)
     torch.set_float32_matmul_precision("highest")
     lines = load_lines(cfg)
-    from .train import fit as run
+    if args.stage == "weights":
+        from src.evaluation.pop_fm.encoder.weight_check import audit_weights
 
+        with exclusive(root / ".weights"):
+            audit_weights(cfg, root, signature, revision, lines, device)
+        return
+    if args.stage == "train":
+        from .train import fit as run
+    else:
+        from src.evaluation.pop_fm.encoder.score import score as run
     for method, seed in jobs(cfg, args.jobs, args.worker, args.workers):
         dest = root / "runs" / method / f"seed_{seed}"
         with exclusive(dest / ".job"):

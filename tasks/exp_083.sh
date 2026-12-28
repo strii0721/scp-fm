@@ -6,15 +6,13 @@ project="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 stage=all
 jobs=all
 gpus=0
-cpu=()
 while (($#)); do
   case "$1" in
     --project) project=$(realpath "$2"); shift 2 ;;
     --gpus) gpus=$2; shift 2 ;;
     --jobs) jobs=$2; shift 2 ;;
-    --cpu-workers) cpu=(--cpu-workers "$2"); shift 2 ;;
     --stage) stage=$2; shift 2 ;;
-    *) echo "Usage: $0 [--stage prepare|train|all] [--gpus 0,1] [--jobs full:17,product:43] [--cpu-workers N] [--project PATH]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--stage prepare|train|reference|score|weights|summary|all] [--gpus 0,1] [--jobs full:17,product:43] [--project PATH]" >&2; exit 2 ;;
   esac
 done
 [[ "$gpus" =~ ^[0-9]+(,[0-9]+)*$ ]] || exit 2
@@ -32,9 +30,11 @@ run_stage() {
     local which=$1 index gpu pid failed=0
     local -a pids=()
     case "$which" in
-        prepare)
-            "${cmd[@]}" --stage "$which" "${cpu[@]}" 2>&1 | tee -a "$logs/${which}_$(hostname).log" ;;
-        train)
+        prepare|reference|summary)
+            "${cmd[@]}" --stage "$which" 2>&1 | tee -a "$logs/${which}_$(hostname).log" ;;
+        weights)
+            CUDA_VISIBLE_DEVICES="${devices[0]}" "${cmd[@]}" --stage "$which" 2>&1 | tee -a "$logs/${which}_$(hostname).log" ;;
+        train|score)
             for index in "${!devices[@]}"; do
                 gpu=${devices[index]}
                 CUDA_VISIBLE_DEVICES="$gpu" "${cmd[@]}" --stage "$which" --worker "$index" \
@@ -47,7 +47,7 @@ run_stage() {
     esac
 }
 if [[ "$stage" == all ]]; then
-    for name in prepare train; do run_stage "$name"; done
+    for name in prepare reference train score weights summary; do run_stage "$name"; done
 else
     run_stage "$stage"
 fi
