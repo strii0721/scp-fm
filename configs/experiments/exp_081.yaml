@@ -1,0 +1,5 @@
+_base_: ../base/sc_fm_norman.yaml
+runtime:
+  exp_name: exp_081
+train:
+  cells: 500

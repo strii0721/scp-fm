@@ -5,7 +5,7 @@ import pytest
 import torch
 from sklearn.linear_model import LinearRegression, Ridge
 
-from src.cli.sc_fm import exp_002 as main
+from src.cli.sc_fm import exp_081 as main
 from src.data.scp_fm.epsilon_cellflow import Query, TrainingData
 from src.nn.sc_fm.mean_baselines import design, fit_responses
 from src.nn.sc_fm.mean_flow import integrate
@@ -50,7 +50,7 @@ def test_secant_and_heun_are_distinct_queries():
 
 
 def test_tiny_run_saves_checkpoint_and_validation_without_test_data(monkeypatch, tmp_path):
-    cfg = load_config("configs/experiments/sc_fm/exp_002.yaml")
+    cfg = load_config("configs/experiments/exp_081.yaml")
     cfg["train"].update(
         steps=12,
         validate_every=4,
