@@ -89,8 +89,14 @@ def evaluate(i, t, seed, r):
             timing = [tm - start, tf - tm, td - tf + time.perf_counter() - now]
             outputs["no_shape"] = pre
         outputs[k] = y
+        if k + "_no_shape" in env["arms"]:
+            outputs[k + "_no_shape"] = pre
+            diagnostics[k + "_no_shape"] = diagnostics[k]
     labels = env["arms"]
     entries.update(control=x, no_shape=z)
+    entries.update(
+        {k + "_no_shape": v for k, v in entries.items() if k + "_no_shape" in labels}
+    )
     # Do not read target cells or their summaries until all predictions are complete.
     ref = state["ref"][rng.choice(state["targets"][t], 128, replace=True)]
     a = measure(ref, state["stats"])
