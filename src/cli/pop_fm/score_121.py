@@ -50,13 +50,16 @@ def job(arg):
     values = []
     extra = []
     av = []
-    for b in spec["methods"].values():
+    for key, b in spec["methods"].items():
         u = b.combine(m, tail)
         w = b.combine(
             n, tail
         )  # Orthogonal restoration of the mean does not use the tail.
         q = b.restore_mean(u)
         av.append(np.stack((q, b.restore_mean(w))).astype("f"))
+        if "reduce" in spec and key != "tau":
+            model = spec["reduce"]
+            u = model.expand(model.take(u))
         y = d.decode(aligned_lift(b, u.astype(float)), 4)
         cy = covariance(b, b.encode(y))
         my = measure(y, s)
@@ -98,6 +101,12 @@ def main():
     (out / "stress.json").write_text(
         json.dumps({k: stress(v) for k, v in methods.items() if k != "tau"}, indent=2)
     )
+    evaluate(names, methods, out)
+
+
+def evaluate(names, methods, out):
+    t = spec["tau"]
+    b = t.model.codec
     tasks = [
         (i, n, seed, r) for seed in seeds for r in range(2) for i, n in enumerate(names)
     ]
@@ -158,7 +167,9 @@ def main():
         a = y[:, :, j].mean((0, 1))
         e = d[:, :, j]
         r = dict(
-            width=model.width + 256,
+            width=model.width
+            + 256
+            - (1225 - spec["reduce"].size if "reduce" in spec and key != "tau" else 0),
             input=a[0].tolist(),
             independent=a[1].tolist(),
             target=np.mean(e[:, :, :2] ** 2, axis=(0, 1)) ** 0.5,
