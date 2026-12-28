@@ -85,7 +85,7 @@ def audit(m, dest):
     matrix = op + np.eye(len(a))
     np.testing.assert_allclose(matrix.T @ a @ matrix, b, atol=1.0e-8)
     x = np.load(dest / "train.npz")["controls"][:96].astype(float)
-    c, d = m.prepare(m.genes[f.codec.model.train["idx"][: len(x)]])
+    c, d = m.prepare(m.genes[np.resize(f.codec.model.train["idx"], len(x))])
     shift = f.mean + c + d
     t = time.perf_counter()
     z = ex.step(x, 0, 1, shift)
