@@ -42,3 +42,31 @@ def test_pair_shift_and_orthogonal_components():
         paired(t[:, :3])
     with pytest.raises(ValueError):
         integrate(np.array([-1.0]), 2)
+
+
+def test_complete_velocity_trajectory(tmp_path):
+    from src.nn.scp_fm.fluctuations import Transport
+
+    rng = np.random.default_rng(200)
+    a = rng.normal(size=(100, 7))
+    b = rng.normal(size=(90, 7)) * np.linspace(0.5, 2.0, 7)
+    op = Transport(
+        ("a", "b", "c"),
+        tuple(
+            Block.fit(a, b, k) for k in ["translate", "diagonal_0.5", "matrix75_1.0"]
+        ),
+    )
+    x = rng.normal(size=op.width)
+    d = rng.normal(size=op.width)
+    ref = op.path(x, d)
+    y = x.copy()
+    for i in range(16):
+        q = y + op.velocity(y, i / 16, d) / 32
+        y += op.velocity(q, (i + 0.5) / 16, d) / 16
+        np.testing.assert_allclose(y, ref[i + 1], atol=1.0e-9)
+    np.testing.assert_allclose(y, op.apply(x, d), atol=1.0e-6)
+    op.save(tmp_path / "flow.npz")
+    other = Transport.load(tmp_path / "flow.npz")
+    np.testing.assert_array_equal(op.apply(x, d), other.apply(x, d))
+    with pytest.raises(ValueError):
+        op.velocity(x, 1.2, d)
