@@ -1,0 +1,47 @@
+_base_:
+  - ../preprocess/pop_fm_dataset.yaml
+  - ../base/pop_fm_encoder.yaml
+  - ../base/pop_refine_training.yaml
+
+runtime:
+  exp_name: exp_083
+  output_root: outputs
+  log_root: logs
+  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-002
+  # Batching changes memory use only. One training update always has one condition.
+  validation_batch: 4
+  score_batch: 3
+  host_chunk: 16
+  cpu_workers: 8
+  w2_block: 4
+  schema: 1
+study:
+  data_id: 7e2079a2dd8da3105a2a32c172ac85695b276af87751e51652ec482b2427deee
+  # Paired runs use the same initialization, examples and validation protocol.
+  models: [full, gaussian, product, single, fixed, nonlinear]
+  comparison:
+    experiment: exp_082
+    scores_sha256: 2dc4b62957eb6691c405c6b11df430be2e7ba3b1871c419d476959377dbf5418
+    results_sha256: e053ce863978b4e38b188586edf04b207c5e5cd5c9f6619a291ea82abdda0449
+    reference_sha256: a1efef733d953f48606d3d72710e27befd10fc1a9c7a50d5849dcad9a40e841c
+    config_sha256: 8edd5fbc10f52f96efb7cf4f014a7a8af3681b99e9fdfbad953937de59548a17
+  seeds: [17, 43, 89]
+  nonlinear_hidden: 476
+  rounds: 20
+  retrieval:
+    levels: [0.25, 0.5, 0.75]
+    # Permutations of (-2, -1, 1, 2), divided by sqrt(10).
+    covariance: [[2, 1, -1, -2], [-1, 2, -2, 1], [-2, -1, 1, 2]]
+  ordering:
+    levels: [0.3333333333333333, 0.4166666666666667, 0.5833333333333334, 0.6666666666666666]
+    covariance: [[1, 2, -2, -1], [2, -1, -2, 1], [-2, 1, 2, -1], [-1, -2, 2, 1]]
+  bootstrap:
+    resamples: 100000
+    family_alpha: 0.05
+    seed: 12121
+    chunk: 1000
+train:
+  batch_size: 1
+  lambda_orth: 0
+  min_relative_improvement: 0
+  checkpoint_every: 5
