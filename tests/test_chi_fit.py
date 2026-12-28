@@ -64,3 +64,20 @@ def test_fit_rejects_bad_inputs():
     ]:
         with pytest.raises(ValueError):
             fit_local(*args, budget=b)
+
+
+def test_hold_evaluation_pca_rows_fixed():
+    from src.nn.scp_fm.fit_local import axes
+
+    c, x, *_ = data()
+    _, u, v = axes(c, x, 12)
+    a, z, t = axes(c, x, 713, v)
+    b, j, k = axes(c, x, 713, v)
+    np.testing.assert_array_equal(t, v)
+    np.testing.assert_array_equal(t, k)
+    np.testing.assert_array_equal(z, j)
+    np.testing.assert_array_equal(a.axes, b.axes)
+    assert not np.intersect1d(z, t).size and not np.array_equal(z, u)
+    for bad in [v[:-1], v.astype(float), v * 0, v + 1000, -v]:
+        with pytest.raises(ValueError):
+            axes(c, x, 714, bad)
