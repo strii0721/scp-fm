@@ -26,3 +26,28 @@ def test_ranks_noise_and_integers(tmp_path):
         assert not np.array_equal(y, model.decoder(basis, 32, 89, m).decode(z))
     with pytest.raises(ValueError):
         model.draw(0)
+
+
+def test_distinct_positive_and_detection(tmp_path):
+    from src.nn.pop_fm.rho.hurdle import Hurdle
+
+    g = 128
+    rng = np.random.default_rng(13)
+    c = rng.poisson(np.exp(rng.normal(size=(512, 1)) * 0.4), size=(512, g))
+    c[:, 0] = 0
+    c[:, 1] += 1
+    basis = Basis(np.ones(g), np.linalg.qr(rng.normal(size=(g, 6)))[0], 5)
+    model = Hurdle.fit(c, basis)
+    model.save(tmp_path / "test.npz")
+    model = Hurdle.load(tmp_path / "test.npz")
+    assert np.all(np.diff(model.table, axis=0) >= 0)
+    z = basis.encode(pad(c[:32]))
+    for mode in ["mixture", "normal"]:
+        d = model.decoder(basis, 32, 17, mode)
+        m = d.feasible(z)[0]
+        y = d.template.decode(m)
+        np.testing.assert_array_equal(
+            (y[:, :-1] > 0).sum(0), np.rint(32 * m[g : 2 * g])
+        )
+        np.testing.assert_array_equal(d.decode(z), d.decode(z))
+        assert not np.any(y[:, 0])
