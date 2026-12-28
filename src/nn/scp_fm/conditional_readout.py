@@ -15,7 +15,14 @@ def sample(m, op: Completion, y, seed, style="normal", amount=1.0, pilot=None):
     mu = full[: len(m.genes)]
     if style == "multiplier" and pilot is None:
         pilot = m.decode(y, seed)
-    v = op.draw(mu, style, [seed], amount, pilot)[0]
+    if style == "atom_4":
+        from src.nn.pop_fm.omega.positive_draws import draw
+
+        if amount != 1:
+            raise ValueError("The sparse mean prior uses unit dispersion")
+        v = draw(op, mu, [seed], "atom", 4)[0]
+    else:
+        v = op.draw(mu, style, [seed], amount, pilot)[0]
     a = op.prior.replace(op.codec, full, v - mu, 1.0)
     target = m.chart.op.curve.apply(a, "moving", "large")
     np.testing.assert_allclose(target[: len(mu)], v, atol=2.0e-6)
