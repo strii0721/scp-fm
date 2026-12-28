@@ -105,11 +105,12 @@ class Spectrum:
         grad = (c - b) * (u / p) + (-s + b * t) * (w / q)
         return 0.5 * (r @ r) / self.width, (grad @ self.axes.T) / self.scale
 
-    def solve(self, x, depth, encoding, strength=0.5, steps=24):
+    def solve(self, x, depth, encoding, strength=0.5, steps=24, preserve=0):
         """Retain the full joint mean/covariance while moving a decoded cloud.
 
         Rotations act on the residual after fitting the intercept and the
-        known per-cell depth. Only the independent columns are whitened.
+        known per-cell depth. Optional leading components are fixed for all
+        cells. Only the independent residual columns are whitened.
         """
         x = np.asarray(x, float)
         depth = np.asarray(depth, float)
@@ -123,6 +124,8 @@ class Spectrum:
             or not 0 <= strength <= 1
             or not isinstance(steps, int)
             or steps < 0
+            or not isinstance(preserve, int)
+            or not 0 <= preserve <= x.shape[1]
             or not all(np.isfinite(v).all() for v in (depth, encoding, x))
         ):
             raise ValueError("Invalid reconstruction request")
@@ -132,7 +135,15 @@ class Spectrum:
         else:
             h[:] = 0.0
 
+        if preserve:
+            u, sv, _ = np.linalg.svd(
+                np.column_stack([np.ones(n), h, x[:, :preserve]]), full_matrices=False
+            )
+            locked = u[:, sv > 1.0e-11 * sv.max()]
+
         def remove(v):
+            if preserve:
+                return v - locked @ (locked.T @ v)
             return v - v.mean(0) - np.outer(h, h @ v)
 
         v = remove(x)
@@ -171,6 +182,7 @@ class Spectrum:
             if d[0] < 1.0e-12:
                 break
             u = r @ ((f / np.sqrt(d)) @ f.T)
+        result[:, :preserve] = x[:, :preserve]
         return result, np.asarray(trace)
 
     def save(self, path):
