@@ -39,7 +39,19 @@ def matched(cost, delta):
     return ix[good], u[good], v[good]
 
 
-def adjust(counts, axes, profile, z, seed=17, strength=1.0, sweeps=1, block=256):
+def adjust(
+    counts,
+    axes,
+    profile,
+    z,
+    seed=17,
+    strength=1.0,
+    sweeps=1,
+    block=256,
+    *,
+    group_size=None,
+    initial=None,
+):
     """Refine a projected population, keeping every row sum and column multiset.
 
     Each candidate pair exchanges the counts in two columns of two cells. The
@@ -66,24 +78,43 @@ def adjust(counts, axes, profile, z, seed=17, strength=1.0, sweeps=1, block=256)
         raise ValueError("Empty library")
     multiplier = 10000.0 / depth
     v = profile.values(np.log1p(y[:, :d] * multiplier[:, None]))
-    goal = assignments(v, profile.quantiles(z, n))
+    ranks = v
+    if initial is not None:
+        if initial.shape != counts.shape or not np.array_equal(initial.sum(1), depth):
+            raise ValueError(
+                "Initial marginal counts do not have the same library sizes"
+            )
+        ranks = profile.values(np.log1p(initial[:, :d] * multiplier[:, None]))
+    goal = assignments(ranks, profile.quantiles(z, n))
     u = np.ascontiguousarray(axes, dtype=float) / np.sqrt(k)
     scale = np.sqrt(strength / len(profile.indices)) / profile.scale
     e = np.column_stack([np.zeros((n, k)), (v - goal) * scale])
     trace = [float(np.square(e).sum() / n)]
     rng = np.random.default_rng([16003, seed])
     order = depth.argsort(kind="stable")
+    size = 32
+    if group_size is not None:
+        from src.nn.pop_fm.lambda_pop import canonical_groups
+
+        size = group_size
+        order = canonical_groups(depth, size)
     for it in range(sweeps):
         perm = rng.permutation(d)
         for start in range(0, d, block):
             cols = perm[start : start + block]
             # Mix within overlapping groups of neighboring library sizes.
             sh = order.copy()
-            cut = 0 if it == 0 else min(n, 2 * int(rng.integers(16)))
-            end = cut + (n - cut) // 32 * 32
+            cut = (
+                0
+                if it == 0 or group_size is not None
+                else min(n, 2 * int(rng.integers(16)))
+            )
+            end = cut + (n - cut) // size * size
             rng.shuffle(sh[:cut])
             if end > cut:
-                sh[cut:end] = rng.permuted(sh[cut:end].reshape(-1, 32), axis=1).ravel()
+                sh[cut:end] = rng.permuted(
+                    sh[cut:end].reshape(-1, size), axis=1
+                ).ravel()
             rng.shuffle(sh[end:])
             a, b = sh[: 2 * (n // 2)].reshape(-1, 2).T
             if not len(a):

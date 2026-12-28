@@ -103,6 +103,19 @@ class Basis:
         return exchange(initial, self.axes, y - aim, seed, sweeps, return_path)
 
 
+def canonical_groups(depth, size):
+    """Sort cells by index within fixed neighborhoods of close library size."""
+    if size < 2 or size % 2 or size > len(depth) or np.asarray(depth).ndim != 1:
+        raise ValueError(
+            "Expected an even group size between two and the population size"
+        )
+    order = np.argsort(depth, kind="stable")
+    last = len(order) // size * size
+    order[:last] = np.sort(order[:last].reshape(-1, size), axis=1).ravel()
+    order[last:] = np.sort(order[last:])
+    return order
+
+
 def exchange(
     counts,
     axes,
@@ -115,6 +128,7 @@ def exchange(
     *,
     strata="fixed",
     observe=None,
+    group_size=None,
 ):
     """Block coordinate descent on squared projection error, using integer swaps."""
     n, g = len(counts), len(axes)
@@ -132,6 +146,11 @@ def exchange(
     # A fresh matching within neighboring depth strata for every block.
     order = depth.argsort()
     size = max(2, min(32, n // 2 * 2))
+    if group_size is not None:
+        if strata != "fixed":
+            raise ValueError("Canonical groups must stay fixed")
+        size = group_size
+        order = canonical_groups(depth, size)
     for _ in range(sweeps):
         perm = rng.permutation(g)
         for start in range(0, g, block):
