@@ -1,0 +1,7 @@
+seeds: [17,43,89]
+flow_steps: 8
+train_steps: 1200
+batch: 128
+validation_interval: 100
+draws: 16
+arms: [joint16, joint64, joint256, mean64, reg64]
