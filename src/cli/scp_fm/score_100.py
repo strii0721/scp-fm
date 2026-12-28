@@ -110,7 +110,8 @@ def evaluate(i, t, seed, r):
         if k.startswith("tau_"):
             readout = env["conditioned"](k, i, seed, r)
         pre = readout.marginal(zfull)
-        y = readout.shape(pre, zfull, 2)
+        count, options = env.get("readout_options", {}).get(k, (2, {}))
+        y = readout.shape(pre, zfull, count, **options)
         if k == "flow":
             timing = [tm - start, tf - tm, td - tf + time.perf_counter() - now]
             outputs["no_shape"] = pre
