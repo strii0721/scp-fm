@@ -74,10 +74,15 @@ def main():
         (u[:, b.depth_index], C[:, i, j], logratio(hist.reshape(len(raw), -1)))
     )
     ids = np.repeat(np.arange(len(targets)), 9)
+    from src.nn.pop_fm.tau.comparators import extra_genes
+
+    extra = extra_genes(b, tau.model.baseline)
     report = {}
     for kind in ["full", "linear", "nonlinear"]:
-        x = assemble(b, raw[:, : len(b.avg)], pc, harmonic.reshape(len(raw), -1), kind)
-        model, report[kind] = fit(x, y, ids, kind, b)
+        x = assemble(
+            b, raw[:, : len(b.avg)], pc, harmonic.reshape(len(raw), -1), kind, extra
+        )
+        model, report[kind] = fit(x, y, ids, kind, b, extra)
         model.save(out / f"{kind}.npz")
         print(kind, x.shape, report[kind]["ridge"])
     (out / "summary.json").write_text(json.dumps(report, indent=2))

@@ -18,16 +18,16 @@ def rff(x, W):
     return np.column_stack((np.cos(y), np.sin(y))).astype("f")
 
 
-def extra_genes(b):
+def extra_genes(b, baseline):
     # In addition to directly represented expression, use the next 1482 largest levels.
     candidate = b.order[b.exact : b.split]
-    return candidate[np.argsort(-b.ref.avg[candidate])[:1482]]
+    return candidate[np.argsort(-baseline[candidate])[:1482]]
 
 
-def assemble(codec, m, pc, harmonic, kind):
+def assemble(codec, m, pc, harmonic, kind, extra):
     if kind == "full":
         return m
-    more = m[..., extra_genes(codec)] if kind == "linear" else harmonic
+    more = m[..., extra] if kind == "linear" else harmonic
     return np.concatenate((pc[..., : codec.depth_index], more), axis=-1)
 
 
@@ -38,7 +38,7 @@ def block_scale(x, groups):
     return scale
 
 
-def fit(x, y, ids, kind, b):
+def fit(x, y, ids, kind, b, extra):
     x = x.astype(float)
     y = y.astype(float)
     cols = np.arange(x.shape[-1])
@@ -74,7 +74,7 @@ def fit(x, y, ids, kind, b):
     ridge = grid[np.argmin(np.mean(errors, axis=(0, 2)))]
     avg = y.mean(0)
     w = np.linalg.solve(G + np.eye(len(G)) * ridge, y - avg)
-    return Regression(kind, center, scale, t.astype("f"), avg, w), dict(
+    return Regression(kind, extra, center, scale, t.astype("f"), avg, w), dict(
         grid=grid, loss=np.mean(errors, 0).tolist(), ridge=ridge
     )
 
@@ -82,6 +82,7 @@ def fit(x, y, ids, kind, b):
 @dataclass
 class Regression:
     kind: str
+    extra: np.ndarray
     center: np.ndarray
     scale: np.ndarray
     x: np.ndarray
@@ -123,7 +124,7 @@ class Regression:
             tmp[: b.depth_index] = z[: b.depth_index]
             m = b.restore_mean(tmp)
             if self.kind == "linear":
-                m[extra_genes(b)] = z[b.depth_index :]
+                m[self.extra] = z[b.depth_index :]
         q = (m.astype(float) - b.basis.center) @ b.basis.axes
         v = np.r_[q, ld - b.basis.log_depth]
         raw = C + np.outer(v, v)
