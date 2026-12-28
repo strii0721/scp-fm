@@ -5,8 +5,9 @@ import sys
 
 import numpy as np
 
+from src.cli.pop_fm.exp_152 import out as reduced
 from src.cli.pop_fm.kolf import panels
-from src.cli.scp_fm.exp_153 import budget, labels, out, previous, reduced, root
+from src.cli.scp_fm.exp_153 import budget, labels, out, previous, root
 from src.cli.scp_fm.panel_eval import Experiment, run
 from src.cli.scp_fm.score_139 import observed
 from src.nn.scp_fm.omega import OmegaFlow
