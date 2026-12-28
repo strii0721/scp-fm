@@ -3,8 +3,8 @@ runtime:
   archive: data/CellFlow/norman2019_biolord.h5ad
   dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-020
   reference: resources/exp_079_norman.json
-  output_root: outputs/sc_fm
-  log_root: logs/sc_fm
+  output_root: outputs
+  log_root: logs
 seeds: [17, 43, 89]
 cellflow:
   protocol: cellflow
