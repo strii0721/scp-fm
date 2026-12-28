@@ -46,7 +46,7 @@ def summary(b, x, z, idx):
     return np.vstack(result)
 
 
-def stress(b, training, arms):
+def stress(b, training, arms, codec=codec):
     # The same test coordinates for all inverses within each fixed width.
     n = len(b.avg)
     rows = 24
