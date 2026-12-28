@@ -133,3 +133,46 @@ def test_fully_additive_coordinates(kind, data, tmp_path):
     assert completed(corrected[:, -128:]).min() > -1.0e-7
     assert net.chart.repair_costs(noisy).max() > 1.0e-3
     assert net.chart.repair_costs(corrected).max() < 1.0e-6
+
+
+def test_full_spectral_path(data, tmp_path):
+    from src.nn.scp_fm.composition import ProfileFlow, profile_bank
+    from src.nn.scp_fm.spectral import SpectralFlow, prefix, spectral_bank
+
+    base, d, x, s = data
+    m = OmegaFlow.fit_from(base, d, 8, 32, cache=s)
+    args = (m.codec.basis, x[:256], x[256:], np.full(8, 64), d)
+    bank = profile_bank(*args)
+    primary = ProfileFlow.fit_from(m, d, bank)
+    h = spectral_bank(*args, width=128)
+    model = SpectralFlow.fit_from(
+        primary, d, dict(controls=bank[1], full=bank[2]), prefix(h, 64)
+    )
+    assert model.width == primary.width + 64
+    z = model.encode(x[:128])
+    np.testing.assert_array_equal(z[:-64], primary.encode(x[:128]))
+    np.testing.assert_allclose(
+        z, (model.encode(x[:64]) + model.encode(x[64:128])) / 2, atol=1e-5
+    )
+    u = model.coordinates(z)
+    np.testing.assert_allclose(model.from_coordinates(u), z, atol=1.0e-5)
+    np.testing.assert_allclose(model.spectral_at(u), z[-64:], atol=1e-6)
+    np.testing.assert_array_equal(
+        model.decode(u, spectral=0.0),
+        primary.decode(primary.coordinates(z[:-64]), strength=0.1),
+    )
+    model.save(tmp_path)
+    alt = SpectralFlow.load(tmp_path)
+    y, z0, z1 = model.predict(x[:128], model.genes[-1])
+    np.testing.assert_array_equal(y, alt.decode(z1))
+    np.testing.assert_array_equal(z0, alt.coordinates(alt.encode(x[:128])))
+    ctx = tuple(a[0] for a in alt.prepare(model.genes[-1:]))
+    path = alt.path(z0, ctx)
+    np.testing.assert_allclose(path[-1], z1, atol=1e-5)
+    assert (
+        np.linalg.norm(z1[-64:] - z0[-64:]) > 0
+        and y.dtype.kind in "iu"
+        and y.min() >= 0
+    )
+    with pytest.raises(ValueError):
+        model.decode(np.full_like(z1, np.nan))
