@@ -277,7 +277,7 @@ def score_all(dest, repetitions=1, workers=14):
                 print("predicted", count, len(jobs))
     avg /= 3 * repetitions
     diag /= 3 * repetitions
-    if env["role"] == "validation":
+    if env["role"] == "validation" and not env.get("recompute", False):
         v = np.load(prep / "validation.npz")
         assert list(v["names"]) == names
         truth = v["z"][:, 0, :g]
