@@ -167,7 +167,7 @@ class SpectralFlow(ProfileFlow):
         )
 
     @classmethod
-    def fit_from(cls, parent, train, profiles, spectral):
+    def fit_from(cls, parent, train, profiles, spectral, *, chart=None):
         if type(parent) is not ProfileFlow:
             raise ValueError("Expected an existing profile flow")
         u = parent.field.codec
@@ -184,7 +184,8 @@ class SpectralFlow(ProfileFlow):
         target = raw(train["full"], train["high"], profiles["full"], t)
         index = g.train["idx"]
         direct = train["full"][np.arange(len(index)), 0, index]
-        chart = SpectralCoordinates(parent.chart, op)
+        if chart is None:
+            chart = SpectralCoordinates(parent.chart, op)
         field = Phi.fit(
             codec,
             ctrl,
