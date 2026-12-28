@@ -103,7 +103,7 @@ class Basis:
         return exchange(initial, self.axes, y - aim, seed, sweeps, return_path)
 
 
-def exchange(counts, axes, error, seed, sweeps, return_path):
+def exchange(counts, axes, error, seed, sweeps, return_path, balance=None, block=96):
     """Block coordinate descent on squared projection error, using integer swaps."""
     n, g = len(counts), len(axes)
     rng = np.random.default_rng(seed)
@@ -120,8 +120,8 @@ def exchange(counts, axes, error, seed, sweeps, return_path):
     size = max(2, min(32, n // 2 * 2))
     for _ in range(sweeps):
         perm = rng.permutation(g)
-        for start in range(0, g, 96):
-            cols = perm[start : start + 96]
+        for start in range(0, g, block):
+            cols = perm[start : start + block]
             shuffle = order.copy()
             lim = n // size * size
             shuffle[:lim] = rng.permuted(
@@ -139,6 +139,8 @@ def exchange(counts, axes, error, seed, sweeps, return_path):
                 + (da**2 + db**2) * norm[cols]
             )
             ok = cost < -1e-10
+            if balance is not None:
+                ok = balance(cost, xb - xa, ok)
             dx = np.sum((xb - xa) * ok, axis=1)
             step_a = (da * ok) @ w
             step_b = (db * ok) @ w
