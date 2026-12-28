@@ -188,3 +188,96 @@ class Block:
         if x.ndim != 1:
             raise ValueError("Expected one source")
         return self.at(x, self.scale(steps, exact))
+
+
+@dataclass(frozen=True)
+class Transport:
+    """A fixed population operator valid for all condition drifts in this chart."""
+
+    names: tuple[str, ...]
+    layers: tuple[Block, ...]
+
+    def __post_init__(self):
+        if (
+            not self.names
+            or len(set(self.names)) != len(self.layers)
+            or len(self.names) != len(self.layers)
+        ):
+            raise ValueError("Inconsistent blocks")
+
+    @property
+    def width(self):
+        return sum(len(b.ratio) for b in self.layers)
+
+    @classmethod
+    def fit(cls, m, x, y, scheme):
+        parts = blocks(m)
+        if x.shape[-1] != m.width or y.shape[-1] != m.width:
+            raise ValueError("Expected model coordinates")
+        ops = []
+        for name, cut in parts.items():
+            mode = scheme if isinstance(scheme, str) else scheme[name]
+            ops.append(Block.fit(x[:, cut], y.reshape(-1, m.width)[:, cut], mode))
+        return cls(tuple(parts), tuple(ops))
+
+    def arrays(self, z):
+        if z.shape[-1] != self.width or not np.isfinite(z).all():
+            raise ValueError("Expected finite population coordinates")
+        i = 0
+        for layer in self.layers:
+            j = i + len(layer.ratio)
+            yield layer, z[..., i:j]
+            i = j
+
+    def path(self, z, drift, steps=16, exact=False):
+        if (
+            z.ndim != 1
+            or z.shape != drift.shape
+            or not np.isfinite(drift).all()
+            or steps < 1
+        ):
+            raise ValueError("Expected one input and a compatible drift")
+        paths = [op.path(x, steps, exact) for op, x in self.arrays(z)]
+        return np.hstack(paths) + np.linspace(0.0, 1.0, steps + 1)[:, None] * drift
+
+    def apply(self, z, drift):
+        if z.shape != drift.shape or not np.isfinite(drift).all():
+            raise ValueError("Incompatible drift")
+        return (
+            np.concatenate([op.apply(x) for op, x in self.arrays(z)], -1) + drift
+        ).astype("f")
+
+    def velocity(self, z, t, drift):
+        if (
+            not 0.0 <= t <= 1.0
+            or drift.shape != z.shape
+            or not np.isfinite(drift).all()
+        ):
+            raise ValueError("Invalid time or drift")
+        values = []
+        for op, x in self.arrays(z - t * drift):
+            if op.unchanged:
+                values.append(np.zeros_like(x))
+            else:
+                r = op.ratio
+                values.append(op.at(x, (t * r + t - 1) / ((1.0 - t) ** 2 + t * t * r)))
+        return np.concatenate(values, -1) + drift
+
+    def save(self, path):
+        v = {"names": np.asarray(self.names)}
+        for i, op in enumerate(self.layers):
+            for k, s in vars(op).items():
+                if s is not None and k in ("ratio", "unchanged", "forward", "inverse"):
+                    v[f"{i}_{k}"] = s
+        np.savez(path, **v)
+
+    @classmethod
+    def load(cls, path):
+        with np.load(path, allow_pickle=False) as f:
+            names = tuple(str(u) for u in f["names"])
+            ops = []
+            for i in range(len(names)):
+                v = {k.split("_", 1)[1]: f[k] for k in f.files if k.startswith(f"{i}_")}
+                v["unchanged"] = bool(v["unchanged"])
+                ops.append(Block(**v))
+        return cls(names, tuple(ops))
