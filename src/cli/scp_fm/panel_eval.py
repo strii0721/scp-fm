@@ -298,7 +298,19 @@ def pair_job(job):
     means = np.stack([(a[k]["mean"] + b[k]["mean"]) / 2 for k in exp.arms])
     hashes = np.array([[d[k]["sha"] for k in exp.arms] for d in (a, b)])
     dispersion = np.stack([scatter(a[k], b[k]) for k in exp.arms] + [scatter(p, q)])
-    return i, seed, result, means, (t + u) / 2, hashes, dispersion
+
+    # Keep predicted and paired observed marginal statistics at the specified
+    # intervention position, including across-seed variation. No new inputs.
+    def direct(d):
+        return [d[k][exp.idx[i]] for k in ("mean", "var", "zero")]
+
+    margins = np.array(
+        [
+            [direct(row[k]) for k in exp.arms] + [direct(ref)]
+            for row, ref in ((a, p), (b, q))
+        ]
+    )
+    return i, seed, result, means, (t + u) / 2, hashes, dispersion, margins
 
 
 def truth_job(i):
@@ -381,13 +393,15 @@ def run(
     timing = np.zeros(shape)
     dispersion = np.zeros((n, len(seeds), len(arms) + 1, len(variability)))
     digests = np.empty((n, len(seeds), 2, len(arms)), dtype="U64")
+    direct = np.empty((n, len(seeds), 2, len(arms) + 1, 3))
     with get_context("fork").Pool(workers) as pool:
-        for i, seed, v, x, t, h, scatter_value in jobs(pool, pair_job, tasks):
+        for i, seed, v, x, t, h, scatter_value, margins in jobs(pool, pair_job, tasks):
             j = seeds.index(seed)
             values[i, j] = v
             means[i] += x / len(seeds)
             timing[i, j] = t
             dispersion[i, j] = scatter_value
+            direct[i, j] = margins
             digests[i, j] = h
         truth = np.stack(pool.map(truth_job, range(n)))
     d = np.stack(
@@ -412,6 +426,8 @@ def run(
         dispersion=dispersion,
         dispersion_arms=[*arms, "truth"],
         dispersion_metrics=variability,
+        direct=direct,
+        direct_metrics=["mean", "variance", "zero"],
     )
     for k, row in zip(arms, scores.mean(0), strict=True):
         print(k, row[[0, 1, 8, 12, 13, 14, 18, 20, 21, 24]].round(6))

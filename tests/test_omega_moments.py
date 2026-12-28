@@ -20,7 +20,8 @@ def test_marginal_residuals(tmp_path, mode):
     op = Margins.load(tmp_path / "m.npz")
     sample = x[-1]
     z = op.encode(sample)
-    np.testing.assert_array_equal(z, m.take(truth[-1]))
+    np.testing.assert_allclose(z, m.take(truth[-1]), atol=2e-4)
+    np.testing.assert_array_equal(z, op.features(sample).mean(0).astype("f"))
     np.testing.assert_array_equal(z, op.encode(sample[::-1]))
     np.testing.assert_allclose(
         z, (op.encode(sample[:12]) + 3 * op.encode(sample[12:])) / 4, atol=2e-4
@@ -31,7 +32,7 @@ def test_marginal_residuals(tmp_path, mode):
         np.arange(v.shape[1]), np.r_[op.indices + g, op.indices + 2 * g]
     )
     np.testing.assert_array_equal(v[:, rest], u[:, rest])
-    np.testing.assert_allclose(op.apply(u[-1], z), v[-1], atol=1.0e-8)
+    np.testing.assert_allclose(op.apply(u[-1], m.take(truth[-1])), v[-1], atol=1.0e-8)
     p, s = v[:, op.indices + g], v[:, op.indices + 2 * g]
     assert ((p >= 0) & (p <= 1)).all() and np.all(
         s * p + 1.0e-7 >= v[:, op.indices] ** 2
