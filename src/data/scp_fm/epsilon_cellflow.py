@@ -11,6 +11,8 @@ import h5py
 import numpy as np
 import torch
 
+from src.utils.scp_archive import reference_path
+
 from src.data.benchmarks import norman_biolord as nb
 from src.data.benchmarks.perturbseq import _digest, _strings
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
@@ -56,7 +58,7 @@ def verified_split(cfg, project, split):
     cache, genes, symbols, labels = metadata(cfg, project)
     data = nb.load_split(cache, split, cfg["cellflow"])
     stamp = json.loads((cache / "norman_biolord/manifest.json").read_text())
-    expected = json.loads(Path(cfg["runtime"]["reference"]).read_text())[str(split)]
+    expected = json.loads(reference_path(cfg).read_text())[str(split)]
     fit, valid, test = map(ordered_rows, (data.train, data.valid, data.test))
     actual = {
         "fingerprint": data.fingerprint,
