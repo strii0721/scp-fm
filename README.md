@@ -3,6 +3,37 @@
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 
+## Pop-FM EXP_079
+
+This branch evaluates the encoder shared by alpha and gamma without a decoder.
+All five learned representations use the same synthetic retrieval tasks and
+three seeds. Selection uses validation retrieval loss only. The reference
+based on gene means has no trained weights.
+
+The run requires the frozen EXP_002 split and expression cache specified by
+`configs/experiments/exp_079.yaml` and its base files. On a training node run
+
+```bash
+uv sync --frozen
+tasks/exp_079.sh --gpus 0,1,2
+```
+
+Use `--stage prepare` on each node to check the local cache. The `train` and
+`reference` stages can run concurrently. The latter computes the exact
+all-gene Wasserstein distances once and accepts `--cpu-workers N`. The
+`score` stage loads each selected encoder, then `summary` compares the
+distances on the same held-out samples. To restrict `train` or `score` to
+specific runs, pass e.g. `--jobs full:17,product:17`.
+
+Outputs and logs default to `outputs/exp_079/` and `logs/exp_079/` in the main
+checkout, including when launched inside a Git worktree. Override the checkout
+root with `--project PATH`. The `summary/` subdirectory contains
+
+- `results.csv` with the eight retrieval and ordering rates and the validation-scaled Stress.
+- `comparisons.csv` with the 40 registered one-sided comparisons, including paired contrasts.
+- `seeds.csv`, `cell_lines.csv`, `conditions.csv` and `*_scores.npz` with progressively more detailed results.
+- `results.json` with the aggregate results, diagnostics and counts of ties.
+
 ## Source layout
 
 The `dev` branch contains all five Pop-FM architectures. Import the
