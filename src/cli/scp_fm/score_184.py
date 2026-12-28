@@ -180,8 +180,11 @@ def readout(
     np.testing.assert_array_equal(genes[idx[valid]], ref["names"])
     for name, k in anchors:
         i, j = labels.index(name), list(ref["arms"]).index(k)
+        expected = ref["values"][:, :, j]
+        if expected.shape[-1] not in (20, v.shape[-1]):
+            raise ValueError("Unknown reference metrics")
         np.testing.assert_allclose(
-            v[:, :, i, :, :20], ref["values"][:, :, j], atol=1.0e-7
+            v[:, :, i, :, : expected.shape[-1]], expected, atol=1.0e-7
         )
     assert np.isfinite(v).all()
     np.savez(
