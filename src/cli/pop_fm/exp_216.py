@@ -46,7 +46,7 @@ def summary(b, x, z, idx):
     return np.vstack(result)
 
 
-def stress(b, training, arms, codec=codec):
+def stress(b, training, arms, codec=codec, reencode=False):
     # The same test coordinates for all inverses within each fixed width.
     n = len(b.avg)
     rows = 24
@@ -80,8 +80,8 @@ def stress(b, training, arms, codec=codec):
     output = []
     for v in arms:
         cur = codec(b, v)
-        y = cur.restore_mean(z)
-        null = cur.restore_mean(original)
+        y = cur.restore_mean(cur.take(target) if reencode else z)
+        null = cur.restore_mean(cur.take(origin) if reencode else original)
         ans = []
         for i, (joint, count, sign, take, truth) in enumerate(settings):
             active = (np.arange(rows)[:, None], take)
