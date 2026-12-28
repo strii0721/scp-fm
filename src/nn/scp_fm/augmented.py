@@ -182,6 +182,7 @@ class Coordinates:
 
 
 class AugmentedFlow(ProfileFlow):
+    stats_type = DepthLocal
     observation_type = Observations
     chart_type = Coordinates
 
@@ -255,7 +256,7 @@ class AugmentedFlow(ProfileFlow):
         if not r:
             raise ValueError("Expected residual shape chart")
         field = Phi.load(p, Allocated, Graph, cls.observation_type)
-        m = cls(field, DepthLocal.load(p / "local.npz"), u, v, True)
+        m = cls(field, cls.stats_type.load(p / "local.npz"), u, v, True)
         if (
             m.width != m.chart.width
             or len(m.field.scale) != m.width

@@ -29,6 +29,19 @@ class DepthLocal(JointShape):
         h = histogram(x[:, :1], self.grid)
         return np.r_[h, (p.T @ r[:, :14] / len(x)).ravel()]
 
+    def mixed_loss(self, y, target):
+        """Squared discrepancy and n/2 times its derivative in the free columns."""
+        p, w = local(y, self.centers)
+        w = w[:, :14]
+        e = p.T @ w / len(y) - target.reshape(16, 14)
+        err = (e * e).sum()
+        r = w @ e.T
+        g = (p * (r - (p * r).sum(-1, keepdims=True))) @ self.centers[:, 1:]
+        dr = p @ e
+        g += dr[:, 2:9]
+        g[:, :5] += y[:, 1:6] * dr[:, 9:14]
+        return err, g
+
     def solve(self, init, center, cov, target=None, mode="mixed", iterations=48):
         if mode != "mixed" or target is None:
             return super().solve(init, center, cov, target, mode, iterations)
@@ -58,20 +71,12 @@ class DepthLocal(JointShape):
         for i in range(iterations + 1):
             y = base.copy()
             y[:, 1:] += u
-            p, w = local(y, self.centers)
-            w = w[:, :14]
-            e = p.T @ w / len(y) - target[32:].reshape(16, 14)
-            err = (e * e).sum()
+            err, g = self.mixed_loss(y, target[32:])
             if err < best:
                 best = err
                 result = y
             if i == iterations:
                 break
-            r = w @ e.T
-            g = (p * (r - (p * r).sum(-1, keepdims=True))) @ self.centers[:, 1:]
-            dr = p @ e
-            g += dr[:, 2:9]
-            g[:, :5] += y[:, 1:6] * dr[:, 9:14]
             g = center_residual(g)
             mat = q.T @ (u.T @ g / len(u)) @ q
             b = (mat + mat.T) / (d[:, None] + d).clip(1e-8)
