@@ -88,7 +88,7 @@ def fit(panel):
         record.write_text(json.dumps(audit, indent=2))
 
 
-def measure(panel):
+def measure(panel, out=out, configs=configs, load=load):
     d = out / panel
     f = np.load(batches / panel / "validation.npz")
     a = np.load(batches.parent / "exp_216" / panel / "inverse.npz")

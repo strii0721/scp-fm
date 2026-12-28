@@ -33,3 +33,23 @@ def test_equivalent(parent, tmp_path):
         v = Mixed.load(tmp_path / "m.npz", u.ref)
         np.testing.assert_allclose(v.take(t["full"]), z)
         np.testing.assert_allclose(v.restore_mean(z, clip=False), y)
+
+
+def test_operator_rows(parent):
+    from src.nn.pop_fm.omega.metric import row_rms
+    from src.nn.pop_fm.omega.row_space import RowSpace
+
+    m, t, _ = parent
+    b = Allocated.build(
+        m.field.codec.model.codec, "blend", np.array([12] * 6 + [24] * 2)
+    )
+    u = Mixed.make(b, "w8_fit")
+    space = RowSpace(u)
+    assert space.rank == u.depth_index
+    n = len(b.avg)
+    z = u.combine(np.eye(n), np.zeros((n, 1226)))[:, : space.rank].astype(float)
+    z -= u.combine(np.zeros(n), np.zeros(1226))[: space.rank]
+    q = np.linalg.qr(z)[0]
+    x = np.random.default_rng(229).normal(size=(2, n))
+    np.testing.assert_allclose((x @ q) @ q.T, space.project(x), atol=1e-5)
+    np.testing.assert_allclose(row_rms(u, np.ones(n)), 1.0)
