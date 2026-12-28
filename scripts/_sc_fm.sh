@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Each study has its own worktree and a namespaced result directory.
+# All modules use the same experiment number for the entry point, logs and outputs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 name=$1; shift
@@ -13,7 +13,7 @@ while (($#)); do
         --gpus) gpus=$2; shift 2 ;;
         --stage) stage=$2; shift 2 ;;
         --jobs) jobs=$2; shift 2 ;;
-        *) echo "Usage: tasks/sc_fm/$name.sh [--gpus 0,1] [--stage prepare|run|summary|all] [--jobs 1:17,2:43] [--project DIR]" >&2; exit 2 ;;
+        *) echo "Usage: tasks/$name.sh [--gpus 0,1] [--stage prepare|run|summary|all] [--jobs 1:17,2:43] [--project DIR]" >&2; exit 2 ;;
     esac
 done
 [[ "$name" =~ ^exp_[0-9]{3}$ && "$gpus" =~ ^[0-9]+(,[0-9]+)*$ ]] || exit 2
@@ -23,7 +23,7 @@ if [[ "$stage" != run && "$jobs" != all ]]; then echo "Explicit jobs require --s
 export PATH="$HOME/.local/bin:$PATH"
 if [[ -d /run/opengl-driver/lib ]]; then export LD_LIBRARY_PATH="/run/opengl-driver/lib:${LD_LIBRARY_PATH:-}"; fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFERED=1
-logs="$project/logs/sc_fm/$name"
+logs="$project/logs/$name"
 mkdir -p "$logs"
 cmd=(uv run --frozen python -m "src.cli.sc_fm.$name" --project "$project")
 run_stage() {

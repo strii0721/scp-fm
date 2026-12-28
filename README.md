@@ -3,6 +3,27 @@
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 
+## Experiment numbers
+
+All three experiment directories share one chronological sequence. Keep the
+Markdown record in the directory of the module being tested. Check all three
+directories before allocating a number, including registered studies that
+have no saved outputs. A revision of an existing experiment keeps its number.
+
+| Record directory | Branch | Study |
+| --- | --- | --- |
+| `experiments/` | `exp/scp-fm/079` | End-to-end Norman perturbation prediction |
+| `SC-FM/experiments/` | `exp/sc-fm/080` | Mean expression before and after decoding |
+| `SC-FM/experiments/` | `exp/sc-fm/081` | Mean-space prediction |
+| `Pop-FM/experiments/` | `exp/pop-fm/082` | Population encoder retrieval and distance preservation |
+
+Use the corresponding experiment branch for its full implementation. The
+entry point and configuration for these studies are `tasks/exp_NNN.sh` and
+`configs/experiments/exp_NNN.yaml`. Logs and artifacts go directly in
+`logs/exp_NNN/` and `outputs/exp_NNN/`. For migrated runs, keep the original
+training configuration in the run's `provenance/` directory when its paths or
+number have changed. The recorded model and score identities depend on it.
+
 ## Source layout
 
 The `dev` branch contains all five Pop-FM architectures. Import the
@@ -41,7 +62,7 @@ EXP_005–008 runners remain on `arch/pop-fm/beta`. The EXP_001–004 runner
 on `dev` is specific to alpha.
 
 For the SCP-FM CellFlow experiment, `dev` contains preparation and training.
-The experiment-specific prediction and scoring code is on `exp/scp-fm/001`.
+The experiment-specific prediction and scoring code is on `exp/scp-fm/079`.
 
 ## Reusable epsilon checkpoint
 
