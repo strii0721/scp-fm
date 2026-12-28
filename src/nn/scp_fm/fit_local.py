@@ -102,10 +102,25 @@ def pool_rows(control, perturbed, ids):
     return x
 
 
-def axes(control, perturbed, seed):
+def axes(control, perturbed, seed, evaluator_rows=None):
     rng = np.random.default_rng([seed, 1])
     n = len(control) + len(perturbed)
-    a, b = rng.choice(n, (2, min(n // 2, 8192)), replace=False)
+    k = min(n // 2, 8192)
+    if evaluator_rows is None:
+        a, b = rng.choice(n, (2, k), replace=False)
+    else:
+        b = np.asarray(evaluator_rows)
+        if (
+            b.dtype.kind not in "iu"
+            or b.shape != (k,)
+            or np.any(b < 0)
+            or np.any(b >= n)
+            or len(np.unique(b)) != k
+        ):
+            raise ValueError(
+                "Expected distinct in-range evaluator rows of the original size"
+            )
+        a = rng.choice(np.setdiff1d(np.arange(n), b), k, replace=False)
     x = pool_rows(control, perturbed, a)
     mean, q = pca(x, 48, seed + 1)
     return Basis(mean, q, np.log(x.sum(1, dtype=float)).mean()), a, b
@@ -233,6 +248,7 @@ def fit_local(
     budget=Budget(),
     keep=None,
     progress=None,
+    evaluator_rows=None,
 ):
     """Return a fitted LocalFlow. The optional keep dict receives training summaries only."""
     genes = np.asarray(genes)
@@ -242,7 +258,7 @@ def fit_local(
     if budget.limit > len(genes) or budget.rank < 2:
         raise ValueError("Invalid budget for this gene panel")
     log = progress or (lambda *_: None)
-    b, a, e = axes(control, perturbed, seed)
+    b, a, e = axes(control, perturbed, seed, evaluator_rows)
     log("basis")
     rows = np.random.default_rng([seed, 4]).choice(
         len(control), min(8192, len(control)), replace=False
