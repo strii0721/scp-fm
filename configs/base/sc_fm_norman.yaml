@@ -2,7 +2,7 @@ _base_: sc_fm_epsilon.yaml
 runtime:
   archive: data/CellFlow/norman2019_biolord.h5ad
   dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-020
-  reference: resources/exp_079_norman.json
+  reference: resources/scp_fm/exp_001_norman.json
   output_root: outputs/sc_fm
   log_root: logs/sc_fm
 seeds: [17, 43, 89]

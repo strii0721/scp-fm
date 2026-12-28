@@ -13,6 +13,7 @@ from src.nn.sc_fm.epsilon_flow import EpsilonVelocity, as_code, predict_endpoint
 from src.nn.scp_fm.epsilon_inference import control_state
 from src.review.epsilon.shared import hash_array, read, save, sha, tag
 from src.utils.config import load_config
+from src.utils.scp_archive import relocated
 
 
 def mean_projection(state, scale):
@@ -32,7 +33,7 @@ def original(cfg, project, split, seed):
     src = cfg["source"]
     path = project / src["root"]
     spec = read(path / "config.json")
-    if spec != load_config(src["config"]) or any(
+    if relocated(spec) != load_config(src["config"]) or any(
         cfg[key] != spec[key] for key in ("sc_fm", "seeds", "cellflow")
     ):
         raise ValueError("Original split or model specification changed")
