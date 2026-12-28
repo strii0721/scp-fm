@@ -49,6 +49,8 @@ class BlockCodec:
     split: int
     upper: np.ndarray
     lower: np.ndarray
+    exact: int = 0
+    orthogonal: bool = False
 
     @property
     def width(self):
@@ -56,9 +58,11 @@ class BlockCodec:
 
     @property
     def n_mean(self):
-        return self.split // 64 * len(self.upper) + (
-            len(self.order) - self.split
-        ) // 64 * len(self.lower)
+        return (
+            self.exact
+            + (self.split - self.exact) // 64 * len(self.upper)
+            + (len(self.order) - self.split) // 64 * len(self.lower)
+        )
 
     @property
     def depth_index(self):
@@ -73,6 +77,8 @@ class BlockCodec:
         return self.ref.avg
 
     def predict(self, q, d):
+        if self.orthogonal:
+            return self.basis.center + q.astype(float) @ self.basis.axes.T
         u = np.concatenate((q, d), axis=-1).astype(float)
         u[..., -1] -= 2 * self.basis.log_depth * u[..., -2]
         return self.avg + ((u - self.ref.mean) / self.ref.sd) @ self.ref.coef
@@ -83,9 +89,9 @@ class BlockCodec:
             [(0, 0)] * (residual.ndim - 1) + [(0, len(self.order) - len(self.avg))],
         )
         u = u[..., self.order]
-        a = []
+        a = [u[..., : self.exact]]
         for mat, op in [
-            (u[..., : self.split], self.upper),
+            (u[..., self.exact : self.split], self.upper),
             (u[..., self.split :], self.lower),
         ]:
             v = mat.reshape(*mat.shape[:-1], mat.shape[-1] // 64, 64) @ op.T
@@ -93,10 +99,10 @@ class BlockCodec:
         return np.concatenate(a, axis=-1)
 
     def residual(self, z, correct=True):
-        n = self.split // 64 * len(self.upper)
-        pieces = []
+        n = self.exact + (self.split - self.exact) // 64 * len(self.upper)
+        pieces = [z[..., : self.exact]]
         for part, op in [
-            (z[..., :n], self.upper),
+            (z[..., self.exact : n], self.upper),
             (z[..., n : self.n_mean], self.lower),
         ]:
             h = part.reshape(*part.shape[:-1], part.shape[-1] // len(op), len(op))
@@ -129,12 +135,13 @@ class BlockCodec:
         tail = np.r_[ld.mean(), ld @ ld / len(ld), raw[np.triu_indices(len(raw))][:-1]]
         return self.combine(x.mean(0, dtype=float), tail)
 
-    def restore_mean(self, z, correct=True):
+    def restore_mean(self, z, correct=True, clip=True):
         if z.shape[-1] != self.width or not np.isfinite(z).all():
             raise ValueError("Invalid endpoint")
         q = z[..., self.n_mean : self.depth_index]
         d = z[..., self.depth_index : self.depth_index + 2]
-        return (self.predict(q, d) + self.residual(z, correct)).clip(0, 9.211)
+        m = self.predict(q, d) + self.residual(z, correct)
+        return m.clip(0, 9.211) if clip else m
 
     def lift(self, z, correct=True):
         mean = self.restore_mean(z, correct)
@@ -153,13 +160,19 @@ class BlockCodec:
         with np.load(path, allow_pickle=False) as f:
             params = dict(f)
         params["split"] = int(params["split"])
+        params["exact"] = int(params.get("exact", 0))
+        params["orthogonal"] = bool(params.get("orthogonal", False))
         return cls(ref, **params)
 
     @classmethod
-    def fit(cls, ref, base, controls, rank, low=4, split=10240):
+    def fit(
+        cls, ref, base, controls, rank, low=4, split=10240, exact=0, orthogonal=False
+    ):
         g = len(ref.avg)
         if not 0 < split < g or split % 64:
             raise ValueError("Invalid split")
+        if not 0 <= exact < split or exact % 64:
+            raise ValueError("Invalid exact block")
         order = np.argsort(-base[:g])
         rng = np.random.default_rng(10701)
         for i in range(0, len(order), 512):
@@ -172,9 +185,11 @@ class BlockCodec:
             split,
             directions(rank, 10702),
             directions(low, 10703),
+            exact,
+            orthogonal,
         )
         m = controls[:, :g].astype(float)
         q = (m - ref.basis.center) @ ref.basis.axes
         est = temp.predict(q, controls[:, 3 * g : 3 * g + 2])
         noise = (m - est).std(0).clip(0.004)
-        return cls(ref, order, noise, split, temp.upper, temp.lower)
+        return cls(ref, order, noise, split, temp.upper, temp.lower, exact, orthogonal)

@@ -59,3 +59,22 @@ def test_serialization_and_population_properties(tmp_path):
             np.testing.assert_allclose(m.restore_mean(m.take(z)), z[:, :170], atol=1e-6)
         with pytest.raises(ValueError):
             m.encode(a[0, :, :-1])
+
+
+def test_exact_and_geometry(tmp_path):
+    a, ref, z = fixture()
+    b = BlockCodec.fit(ref, z[0], z, 24, 4, 128, 64, True)
+    b.save(tmp_path / "b.npz")
+    b = BlockCodec.load(tmp_path / "b.npz", ref)
+    x = b.take(z)
+    assert b.n_mean == 64 + 24 + 4
+    np.testing.assert_allclose(
+        b.restore_mean(x)[:, b.order[:64]], z[:, b.order[:64]], atol=2e-6
+    )
+    np.testing.assert_allclose(
+        b.restore_mean(x.mean(0), False, False),
+        b.restore_mean(x, False, False).mean(0),
+        atol=1e-6,
+    )
+    with pytest.raises(ValueError):
+        BlockCodec.fit(ref, z[0], z, 24, 4, 128, 65, True)
