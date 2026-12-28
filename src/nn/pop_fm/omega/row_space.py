@@ -15,7 +15,7 @@ class RowSpace:
         for lo, hi, w in b.sections:
             if not len(w) or lo == hi:
                 continue
-            ix = b.order[lo:hi].reshape(-1, 64)
+            ix = b.order[lo:hi].reshape(-1, w.shape[1])
             q = np.linalg.qr(w.T[None] / b.noise[ix][..., None], mode="reduced")[0]
             self.blocks.append((ix, q))
         c = b.directions.astype(float)

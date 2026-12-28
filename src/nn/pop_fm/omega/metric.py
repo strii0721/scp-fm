@@ -12,7 +12,7 @@ def row_rms(b, v):
     q = v[b.order[: b.limit]]
     values = [q[: b.exact]]
     for lo, hi, w in b.sections:
-        values.append(np.sqrt(q[lo:hi].reshape(-1, 64) ** 2 @ (w.T**2)).ravel())
+        values.append(np.sqrt(q[lo:hi].reshape(-1, w.shape[1]) ** 2 @ (w.T**2)).ravel())
     return np.concatenate(values)
 
 
