@@ -73,6 +73,8 @@ def evaluate(i, t, seed, r):
     timing = None
     diagnostics = {}
     for k, endpoint in entries.items():
+        if k not in env["arms"] and not (k == "flow" and "no_shape" in env["arms"]):
+            continue
         now = time.perf_counter()
         zfull = b.lift(endpoint, None if k == "average" else p.target_prior(j))
         q, cov = b.basis.moments(zfull)
