@@ -108,17 +108,17 @@ def plans(b, rows, j):
                 yield (j, joint, size, direction), np.stack(ix)
 
 
-def stress(path, b, ctrl, arms):
+def stress(path, b, ctrl, arms, fourth=False):
     rows = 24
     g = len(b.avg)
     ref = ctrl[:rows]
     codecs = [b, *[adapt(b, k) for k in arms[1:]]]
-    groupings = [b, codecs[1], adapt(b, "w8_fit")]
+    groupings = [adapt(b, "w4_fit")] if fourth else [b, codecs[1], adapt(b, "w8_fit")]
     previous = [a.restore_mean(a.take(ref)) for a in codecs]
     test = []
     patterns = []
     sites = []
-    for j, origin in enumerate(groupings):
+    for j, origin in enumerate(groupings, start=3 if fourth else 0):
         samples = list(plans(origin, rows, j))
         baseline = np.stack([ref.copy() for _ in samples])
         for i, (setting, ix) in enumerate(samples):
