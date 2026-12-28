@@ -92,10 +92,10 @@ def prepare(cfg, project):
             raise ValueError("Missing Norman gene identities")
         if not (
             len(data.heldout_controls)
-            == cfg["encoding"]["capacity"]
-            == cfg["evaluation"]["cells"]
+            == cfg.get("encoding", {}).get("capacity", cfg["cellflow"]["heldout_controls"])
+            == cfg.get("evaluation", {}).get("cells", cfg["cellflow"]["heldout_controls"])
         ):
-            raise ValueError("Input and output have to match CellFlow's 500 controls")
+            raise ValueError("Unexpected CellFlow control or output count")
         summary[split] = {
             "fit_cells": len(fit),
             "training_controls": len(data.train["control"]),

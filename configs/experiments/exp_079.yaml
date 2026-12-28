@@ -1,16 +1,12 @@
-_base_: ../base/sc_fm_epsilon.yaml
+_base_: ../base/sc_fm_norman.yaml
 runtime:
   exp_name: exp_079
-  archive: data/CellFlow/norman2019_biolord.h5ad
-  dataset_root: /sketch/chenjiahe26/pop-fm-dataset-exp-020
-  reference: resources/exp_079_norman.json
   output_root: outputs
   log_root: logs
 encoding:
   capacity: 500
   depth: 16
   fit_block: 2048
-seeds: [17, 43, 89]
 evaluation:
   seed: 12121
   cells: 500
@@ -25,38 +21,3 @@ evaluation:
     e_D1: 12.144304
     r2_D2: 0.992101
     e_D2: 3.004856
-cellflow:
-  protocol: cellflow
-  sha256: 02711fcc842000bc51c10e6c1277ebcab9333988e356ee1472231fc7716e76b1
-  splits:
-  - 1
-  - 2
-  - 3
-  - 4
-  - 5
-  n_obs: 89357
-  n_vars: 5045
-  test_conditions:
-  - 107
-  - 117
-  - 109
-  - 111
-  - 117
-  control_seed: 2024
-  heldout_controls: 500
-  cellflow_sizes:
-  - - 49349
-    - 11254
-    - 29254
-  - - 50535
-    - 4550
-    - 34772
-  - - 47615
-    - 11472
-    - 30770
-  - - 51692
-    - 8205
-    - 29960
-  - - 47694
-    - 8568
-    - 33595
