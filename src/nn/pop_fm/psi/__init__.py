@@ -117,6 +117,16 @@ class Constrained(Adaptive):
             h = bg[..., lo:hi].reshape(*z.shape[:-1], count, 64)
             if strategy == "multi":
                 x = recover(y, w, h)
+            elif strategy in ("pair", "boosted_pair", "all_pairs"):
+                from src.nn.pop_fm.psi.pairs import recover_pairs
+
+                x = recover_pairs(
+                    y,
+                    w,
+                    h,
+                    threshold=0 if strategy == "all_pairs" else 3.8,
+                    boost=3 if strategy == "boosted_pair" else 1,
+                )
             elif strategy == "posterior":
                 x = posterior(y, w, h)
             elif strategy == "linear":

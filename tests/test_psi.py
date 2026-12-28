@@ -92,3 +92,45 @@ def test_budget_and_roundtrip(parent, tmp_path):
     u = AllocatedFlow.load(tmp_path)
     np.testing.assert_array_equal(u.decode(z1), result)
     np.testing.assert_array_equal(u.coordinates(u.encode(x[:128])), z0)
+
+
+def test_two_shifts_against_full_gaussian_enumeration():
+    from itertools import combinations, product
+
+    from src.nn.pop_fm.psi.pairs import recover_pairs, support
+    from src.nn.pop_fm.upsilon import frame, posterior
+
+    rng = np.random.default_rng(13803)
+    w = frame(4, 14002, 8)
+    gram = w.T @ w
+    z = rng.normal(size=(4, 4)) * 3
+    base = rng.uniform(2, 18, size=(4, 8))
+    x = z @ w
+    mean = support(x, gram, base, pairs=False)
+    np.testing.assert_allclose(
+        x + mean - mean @ gram, posterior(z, w, base), atol=1e-10
+    )
+    expected = support(x, gram, base)
+    prior = np.array([1 / 12000, 1 / 4000])
+    for i in range(len(z)):
+        total = 0
+        estimate = 0
+        for k in [0, 1, 2]:
+            for S in combinations(range(8), k):
+                for types in product([0, 1], repeat=k):
+                    mu = np.zeros(8)
+                    sigma = np.zeros(8)
+                    prob = 1.0
+                    for j, t in zip(S, types, strict=True):
+                        mu[j] = -0.9 * base[i, j] if t == 0 else 0
+                        sigma[j] = 1 + (0.14 * base[i, j]) ** 2 if t == 0 else 36
+                        prob *= prior[t] / (1 - 8 * sum(prior))
+                    a = np.eye(4) + (w * sigma) @ w.T
+                    d = z[i] - w @ mu
+                    v = np.linalg.solve(a, d)
+                    val = mu + sigma * (w.T @ v)
+                    scale = prob * np.exp(-0.5 * d @ v) / np.sqrt(np.linalg.det(a))
+                    total += scale
+                    estimate += scale * val
+        np.testing.assert_allclose(estimate / total, expected[i], atol=1e-10)
+    np.testing.assert_allclose(recover_pairs(z, w, base, 0) @ w.T, z, atol=1e-10)
