@@ -202,6 +202,7 @@ class AugmentedFlow(ProfileFlow):
         spectral=None,
         marginal=None,
         measurements=None,
+        multiplier=None,
     ):
         if type(parent) is not ProfileFlow:
             raise ValueError("Expected a population profile flow")
@@ -240,6 +241,7 @@ class AugmentedFlow(ProfileFlow):
             train["weights"],
             rank=parent.field.basis.shape[1],
             chart=chart,
+            multiplier=multiplier,
         )
         return cls(
             field, parent.stats, parent.local_strength, parent.depth_strength, True
