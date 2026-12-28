@@ -107,6 +107,8 @@ def evaluate(i, t, seed, r):
             outputs[k] = omicron.decode(sidecar, zfull, seed=seed)
             continue
         readout = anonymous if k.startswith("rho_") else decoder
+        if k.startswith("tau_"):
+            readout = env["conditioned"](k, i, seed, r)
         pre = readout.marginal(zfull)
         y = readout.shape(pre, zfull, 2)
         if k == "flow":
@@ -138,6 +140,27 @@ def evaluate(i, t, seed, r):
             for k in labels
         ]
     )
+    if "extras" in env:
+
+        def norm(x):
+            return (x - x.mean(0)) / x.std(0).clip(1e-8)
+
+        def detected(x):
+            return np.sort((x > 0).mean(1))
+
+        t = norm(a["proj"])
+        counts = detected(ref)
+        diag = []
+        for k in labels:
+            u = norm(v[k]["proj"])
+            diag.append(
+                [
+                    rms(detected(outputs[k]) - counts),
+                    rms(u - t),
+                    abs((abs(u) > 2.5).mean() - (abs(t) > 2.5).mean()),
+                ]
+            )
+        details = np.column_stack((details, diag))
     return a, v, scaled(x1), {k: scaled(entries[k]) for k in labels}, timing, details
 
 
@@ -240,7 +263,7 @@ def score_all(dest, repetitions=1, workers=14):
     ]
     vals = np.zeros((len(names), 3, repetitions, len(arms), len(metrics) + 6))
     avg = np.zeros((len(names), len(arms), g), np.float64)
-    diag = np.zeros((len(names), len(arms), 2))
+    diag = np.zeros((len(names), len(arms), 2 + len(env.get("extras", []))))
     times = []
     with get_context("fork").Pool(workers) as pool:
         for count, (i, seed, r, row, means, latency, d) in enumerate(
@@ -283,6 +306,8 @@ def score_all(dest, repetitions=1, workers=14):
         scores=scores,
         values=vals,
         diagnostics=diag,
+        diagnostic_names=["negative_eigenvalues", "negative_mass"]
+        + env.get("extras", []),
         seconds=times,
         means=avg.astype("f"),
         truth=truth.astype("f"),
