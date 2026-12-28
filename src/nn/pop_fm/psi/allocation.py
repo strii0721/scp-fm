@@ -51,7 +51,7 @@ def optimum(loss, budget, ranks=RANKS):
     return assignment
 
 
-def loss_table(b, controls, ordering, seed=14001, rows=384):
+def loss_table(b, controls, ordering, seed=14001, rows=384, *, operator=frame):
     g = len(b.avg)
     order = rank_genes(b, ordering)[: g // 64 * 64]
     rng = np.random.default_rng(seed)
@@ -90,7 +90,7 @@ def loss_table(b, controls, ordering, seed=14001, rows=384):
     # Per-block mean distortion, affected-coordinate error and spill-over.
     costs = []
     for k in RANKS:
-        w = frame(int(k), 14002, 64)
+        w = operator(int(k), 14002, 64)
         clean = score(v, w) - v
         a = score(down, w) - down
         c = score(up, w) - up

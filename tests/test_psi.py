@@ -134,3 +134,41 @@ def test_two_shifts_against_full_gaussian_enumeration():
                     estimate += scale * val
         np.testing.assert_allclose(estimate / total, expected[i], atol=1e-10)
     np.testing.assert_allclose(recover_pairs(z, w, base, 0) @ w.T, z, atol=1e-10)
+
+
+def test_isotropic_frame(parent, tmp_path):
+    from dataclasses import replace
+
+    from src.nn.pop_fm.omega.frames import Framed, coherence, smooth_frame
+    from src.nn.pop_fm.psi.allocation import Allocated
+    from src.nn.pop_fm.upsilon import frame
+
+    m, a, x = parent
+    b = m.field.codec.model.codec
+    c = Framed.convert(
+        replace(
+            Allocated.build(b, "blend", [64, 32, 24, 20, 8, 4, 4, 0]), strategy="pair"
+        )
+    )
+    z = c.encode(x[:128])
+    np.testing.assert_allclose(
+        (c.encode(x[:32]) + 3 * c.encode(x[32:128])) / 4, z, atol=2e-5
+    )
+    for rank in [4, 8, 20, 32, 44, 64]:
+        w = smooth_frame(rank)
+        assert coherence(w).max() <= coherence(frame(rank, 14002, 64)).max() + 1e-10
+        np.testing.assert_allclose(w @ w.T, np.eye(rank), atol=1e-9)
+        np.testing.assert_allclose(np.square(w).sum(0), rank / 64, atol=1e-9)
+    c.save(tmp_path / "test.npz")
+    other = Framed.load(tmp_path / "test.npz", b.ref)
+    np.testing.assert_array_equal(other.encode(x[:128]), z)
+    np.testing.assert_allclose(
+        other.restore_mean(z, clip=False), c.restore_mean(z, clip=False)
+    )
+    np.testing.assert_allclose(
+        c.project(
+            c.restore_mean(z, clip=False) - c.predict(z[c.n_mean : c.depth_index], None)
+        ),
+        z[: c.n_mean],
+        atol=1e-5,
+    )
