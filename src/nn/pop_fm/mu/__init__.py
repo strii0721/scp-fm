@@ -80,7 +80,7 @@ class Decoder:
         depth = np.rint(np.exp(target.clip(1, 15))).astype(np.int64)
         return conserve(y, depth)
 
-    def shape(self, y, z, sweeps=1, mix=1.0, return_path=False):
+    def shape(self, y, z, sweeps=1, mix=1.0, return_path=False, *, strata="fixed"):
         q, cov = self.b.moments(z)
         a = pad(y)
         scores = self.b.projected(a).astype(float)
@@ -94,6 +94,7 @@ class Decoder:
             True,
             balance=match_moves,
             block=256,
+            strata=strata,
         )
         if np.any(output[:, -1] != 0) or np.any(np.diff(trace) > 1e-8):
             raise ArithmeticError("Swaps changed total counts or increased cost")
