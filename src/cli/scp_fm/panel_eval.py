@@ -263,6 +263,26 @@ def pair(a, b, ref0, ref1):
     return np.r_[v, p[0], q[0], en, p[1], q[1], (aux(a, ref0) + aux(b, ref1)) / 2]
 
 
+variability = ["projected", "centered", "depth", "proportions", "local_gram", "mean"]
+
+
+def scatter(a, b):
+    d = a["proj"] - b["proj"]
+    return np.array(
+        [
+            np.sum(v**2) / 2.0
+            for v in [
+                d,
+                d - d.mean(0),
+                np.sort(a["depth"]) - np.sort(b["depth"]),
+                a["props"] - b["props"],
+                a["local"] - b["local"],
+                a["mean"] - b["mean"],
+            ]
+        ]
+    )
+
+
 def pair_job(job):
     i, seed = job
     exp = env["exp"]
@@ -277,7 +297,8 @@ def pair_job(job):
     result = np.stack([pair(a[k], b[k], p, q) for k in exp.arms])
     means = np.stack([(a[k]["mean"] + b[k]["mean"]) / 2 for k in exp.arms])
     hashes = np.array([[d[k]["sha"] for k in exp.arms] for d in (a, b)])
-    return i, seed, result, means, (t + u) / 2, hashes
+    dispersion = np.stack([scatter(a[k], b[k]) for k in exp.arms] + [scatter(p, q)])
+    return i, seed, result, means, (t + u) / 2, hashes, dispersion
 
 
 def truth_job(i):
@@ -358,13 +379,15 @@ def run(
     values = np.zeros((*shape, 22))
     means = np.zeros((n, len(arms), len(genes)))
     timing = np.zeros(shape)
+    dispersion = np.zeros((n, len(seeds), len(arms) + 1, len(variability)))
     digests = np.empty((n, len(seeds), 2, len(arms)), dtype="U64")
     with get_context("fork").Pool(workers) as pool:
-        for i, seed, v, x, t, h in jobs(pool, pair_job, tasks):
+        for i, seed, v, x, t, h, scatter_value in jobs(pool, pair_job, tasks):
             j = seeds.index(seed)
             values[i, j] = v
             means[i] += x / len(seeds)
             timing[i, j] = t
+            dispersion[i, j] = scatter_value
             digests[i, j] = h
         truth = np.stack(pool.map(truth_job, range(n)))
     d = np.stack(
@@ -386,6 +409,9 @@ def run(
         values=values,
         timing=timing,
         hashes=digests,
+        dispersion=dispersion,
+        dispersion_arms=[*arms, "truth"],
+        dispersion_metrics=variability,
     )
     for k, row in zip(arms, scores.mean(0), strict=True):
         print(k, row[[0, 1, 8, 12, 13, 14, 18, 20, 21, 24]].round(6))
