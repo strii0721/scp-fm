@@ -66,11 +66,13 @@ def shrink(flow, factor):
     )
 
 
-def fit_operator(codec, full, base, controls, idx, rank=64):
-    chart = Chart(codec)
+def fit_operator(codec, full, base, controls, idx, rank=64, chart_type=Chart):
+    chart = chart_type(codec)
     k, j = len(chart.indices), chart.depth_index
     z = chart.take(full).astype(float)
     w = chart.take(base).astype(float)
+    if hasattr(chart, "debias"):
+        z, w = chart.debias(z, w, chart.take(controls))
     a = base[idx].astype(float)
     b = full[np.arange(len(idx)), 0, idx].astype(float)
     direct = float(np.clip((a @ b) / (a @ a + 1e-10), 0, 1))
