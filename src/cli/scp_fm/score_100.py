@@ -69,6 +69,9 @@ def evaluate(i, t, seed, r):
     }
     if "extend" in env:
         entries.update(env["extend"](i, seed, x))
+    populations = env["populations"](i, seed, source) if "populations" in env else {}
+    # Common auxiliary distance only. Generation consumes the actual candidate's lift.
+    entries.update({k: b.take(full) for k, full in populations.items()})
     outputs = {"control": source}
     if "thin" in env["arms"]:
         thin = source.copy()
@@ -86,8 +89,12 @@ def evaluate(i, t, seed, r):
         if k not in env["arms"] and not (k == "flow" and "no_shape" in env["arms"]):
             continue
         now = time.perf_counter()
-        zfull = b.lift(
-            endpoint, None if k in ("average", "common") else p.target_prior(j)
+        zfull = (
+            populations[k]
+            if k in populations
+            else b.lift(
+                endpoint, None if k in ("average", "common") else p.target_prior(j)
+            )
         )
         q, cov = b.basis.moments(zfull)
         neg = np.linalg.eigvalsh(cov)
