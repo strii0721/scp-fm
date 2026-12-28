@@ -113,6 +113,10 @@ def dot_ratio(y, u, v, idx):
 def screen(task):
     group, layout, order = task
     b = Constrained.make(memo["b"], layout, order)
+    return losses(b, group, layout, order)
+
+
+def losses(b, group, layout, order, strategies=("linear", "multi", "posterior")):
     x = memo["x"]
     base = b.avg
     z = b.combine(x, np.zeros((len(x), b.width - b.depth_index), dtype="f"))
@@ -124,7 +128,7 @@ def screen(task):
     js = memo["support"]
     result = []
     d = b.directions
-    for strategy in ["linear", "multi", "posterior"]:
+    for strategy in strategies:
         w = replace(b, strategy=strategy)
         e = w.estimate(z, q)
         proj = e @ d
