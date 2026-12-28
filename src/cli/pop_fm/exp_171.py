@@ -75,6 +75,11 @@ def make(b, cost, alt, width, method):
         c = Allocated.build(b, "blend", ranks)
         return replace(
             c,
+            # A direct-coordinate comparator has no partial frame, so its
+            # exact prefix includes the remainder of a non-64-aligned budget.
+            exact=width,
+            split=width,
+            limit=width,
             order=np.r_[
                 np.argsort(-b.noise, kind="stable"),
                 np.arange(len(b.noise), len(b.order)),
