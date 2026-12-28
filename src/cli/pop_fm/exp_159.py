@@ -24,7 +24,8 @@ from src.nn.pop_fm.phi import sphere
 
 out = past.parent / "exp_159"
 memo = {}
-variants = {**groups, **{n: (i,) for i, n in enumerate(names)}}
+variants = {**groups, **{"single_" + n: (i,) for i, n in enumerate(names)}}
+assert len(variants) == len(groups) + len(names)
 wt = (0.04, 0.16)
 labels = ["base"] + [
     s + k for k in variants for s in ("only_", "joint_04_", "joint_16_")
