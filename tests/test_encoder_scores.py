@@ -247,6 +247,9 @@ def test_summary_from_checkpoints_and_shared_draws(tmp_path, monkeypatch):
     audit = verify(tmp_path, cfg)
     assert audit["stress_pairs"] == {"test": 24, "validation": 4}
     assert audit["comparisons"] == 56 and audit["archive_models"] == 2
+    assert audit["relative_weight_sd"]["full"] == pytest.approx(
+        weig["full"]["relative_sd"]
+    )
     diagnostic = variance_order(tmp_path, cfg)
     assert sum(diagnostic["valid_pairs"]) == 6 * 2 * 24
     np.testing.assert_allclose(

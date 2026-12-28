@@ -160,6 +160,75 @@ def confirm_inference(report, records, panel, names, lines, methods):
     return q
 
 
+def check_weight_diagnostic(root, cfg, report, lines, refs):
+    """Verify aggregation and align each diagnostic with the corresponding fit and cells."""
+    d = root / "weights"
+    diagnostics = read(d / "results.json")
+    check(report["signature"] == diagnostics["signature"], "Wrong weight study")
+    files = diagnostics["files"]
+    check(
+        digest(d / "by_line.csv") == files["by_line.csv"], "Changed diagnostic summary"
+    )
+    rows = table(d / "by_line.csv")
+    groups = ["full", "gaussian", "gaussian_082"]
+    seeds = cfg["study"]["seeds"]
+    expected = len(groups) * len(lines) * len(seeds)
+    check(len(rows) == expected == len(files) - 1, "Incomplete weight diagnostics")
+    keyed = {(r["method"], int(r["seed"]), r["line"]): r for r in rows}
+    summary = {}
+    for method in groups:
+        averages = []
+        for seed in seeds:
+            loc = root / "runs" / method
+            if method == "gaussian_082":
+                loc = (
+                    root.parent / cfg["study"]["comparison"]["experiment"] / "runs/full"
+                )
+            stamp = read(loc / f"seed_{seed}" / "trained.json")
+            means = []
+            for line, ref in zip(lines, refs, strict=True):
+                row = keyed[method, seed, line]
+                check(
+                    stamp["sha256"] == row["checkpoint"], "Wrong diagnostic checkpoint"
+                )
+                filename = f"{method}_{seed}_{line}.npz"
+                check(
+                    digest(d / filename) == files[filename], "Changed weight diagnostic"
+                )
+                with np.load(d / filename, allow_pickle=False) as data:
+                    for k in ("names", "draws"):
+                        np.testing.assert_array_equal(data[k], ref[k])
+                    sd = data["relative_sd"]
+                    ratios = data["ratio_max"]
+                    check(
+                        sd.shape
+                        == ratios.shape
+                        == (cfg["study"]["rounds"], len(ref["names"]), 2),
+                        "Wrong population count",
+                    )
+                    check(
+                        np.isfinite(sd).all()
+                        and (sd >= 0).all()
+                        and np.isfinite(ratios).all()
+                        and (ratios >= 1).all(),
+                        "Invalid weight statistic",
+                    )
+                    close(float(row["relative_sd"]), sd.mean())
+                    close(float(row["observed_max_ratio"]), ratios.max())
+                    if method != "full":
+                        check(
+                            float(row["bound"]) + 1e-5 >= ratios.max(),
+                            "Gaussian bound violation",
+                        )
+                    means.append(sd.mean())
+            averages.append(float(np.mean(means)))
+        supplied = diagnostics["summary"][method]
+        close(averages, supplied["seeds"])
+        close(np.mean(averages), supplied["relative_sd"])
+        summary[method] = float(np.mean(averages))
+    return summary
+
+
 def verify(root, cfg, *, weights=True):
     out = root / "summary"
     report = read(out / "results.json")
@@ -331,6 +400,7 @@ def verify(root, cfg, *, weights=True):
             "JSON and CSV comparisons differ",
         )
     return {
+        "relative_weight_sd": check_weight_diagnostic(root, cfg, report, lines, refs),
         "models": fitted,
         "archive_models": len(cfg["study"]["seeds"])
         if "gaussian_082" in methods
