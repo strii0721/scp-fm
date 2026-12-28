@@ -114,6 +114,8 @@ def verify(project):
             require(key not in saved, "Duplicate test row")
             saved[key] = row
     values, base = defaultdict(list), defaultdict(list)
+    # Descriptive check only. The primary results always include every row.
+    varying, varying_base = defaultdict(list), defaultdict(list)
     errors = np.zeros(2)
     explicit = 0
     pairwise_error = 0.0
@@ -150,7 +152,10 @@ def verify(project):
                 affected[group] += 1
             target = raw[ids].toarray().mean(0, dtype="f8")
             targets[name] = (ids, group, target)
-            base[0, 0, group].append(independent_metrics(target, ctrl_mean, axes))
+            identity = independent_metrics(target, ctrl_mean, axes)
+            base[0, 0, group].append(identity)
+            if no_variance.isdisjoint(name.split("+")):
+                varying_base[0, 0, group].append(identity)
         for seed in [17, 43, 89]:
             where = folder / f"seed_{seed}"
             model = read(where / "generated.json")
@@ -212,6 +217,8 @@ def verify(project):
                         errors, np.abs(score - [float(row["r2"]), float(row["e"])])
                     )
                     values[seed, r, group].append(score)
+                    if no_variance.isdisjoint(name.split("+")):
+                        varying[seed, r, group].append(score)
                     entries += 1
             require(len(tested) == 4, "Missing group")
         print(
@@ -235,6 +242,11 @@ def verify(project):
         "target_genes": target_count,
         "zero_variance_training_control_genes": sorted(no_variance),
         "affected_test_records_by_group": dict(affected),
+        "sensitivity_only_varying_targets": {
+            "records": sum(len(x) for x in varying_base.values()),
+            "SCP-FM": summary(varying),
+            "control": summary(varying_base),
+        },
         "checked_rows": entries,
         "direct_pairwise_checks": explicit,
         "max_pairwise_error": pairwise_error,
