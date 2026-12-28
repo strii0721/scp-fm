@@ -1,0 +1,6 @@
+_base_: interval_population.yaml
+source: outputs/exp_064
+source_commit: be7d00e6472772b8e29841fbe6830877a7c1cd66
+width: 1171
+depth: 16
+sampling_stream: 56

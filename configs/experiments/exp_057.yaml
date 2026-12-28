@@ -1,0 +1,20 @@
+_base_: ../base/whole_blocks.yaml
+runtime:
+  exp_name: exp_057
+encoding:
+  context_budget: 94395
+  shared: outputs/exp_057/shared
+study:
+  root: outputs/exp_029/mk_mmd/split_3
+  cache: /sketch/chenjiahe26/pop-fm-dataset-exp-029/poppert/split_3
+  dataset: replogle
+  split: 3
+  targets: [886,60,373]
+  controls: 4976
+  plan_hash: 06afdcce25fe611a9eaf7c93eca9aa51654a48ba611f4047f6b733f3b241fca9
+  signature: 5c74aa07acb1dc3121f66f6451c021804b8e21090fa35f923e3cd8ea4b71ed99
+  checksums:
+    index.npz: 77a8035d763c1026071a7468fdbdd4153f7045d9dfcc543e6ad16d0388088b35
+    x.npy: 4cc0e998213f72e21c40fc3ef9c7cbc82fe76462c58d34542e28f32978a152ac
+method:
+  width: 433

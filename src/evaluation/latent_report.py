@@ -128,6 +128,6 @@ def latent_report(cfg, root, dest, manifest):
     ]:
         write_csv(dest / f"{name}.csv", table)
     np.savez_compressed(dest / "resampling.npz", **samples)
-    atomic_json_save(
-        {"records": len(rows), "overall": overall, "test": test}, dest / "summary.json"
-    )
+    summary = {"records": len(rows), "overall": overall, "test": test}
+    atomic_json_save(summary, dest / "summary.json")
+    return summary

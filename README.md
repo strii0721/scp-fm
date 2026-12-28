@@ -4,23 +4,173 @@ SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 The Pop-FM validation tasks in this checkout cover the first stage only.
 
+## Reusable epsilon checkpoint
+
+A single checkpoint contains the ordered gene names, training projection and
+learned expression dictionary. Load it on CPU or with `device="cuda:0"`.
+Use a dense, finite, nonnegative float32 array `x` in the training expression
+space. Preserve its gene order. Each row represents a cell in the same group.
+
+```python
+from src.nn.restore_blocks import PopFMBlocks
+
+model = PopFMBlocks.load("outputs/exp_058/models/Replogle_22_RPE1.npz")
+code = model.encode(x, genes=gene_ids)
+sample = model.decode(code, cells=128, seed=17)
+```
+
+The code carries the original population size. The decoder checks the
+optional `support_size` if supplied. For double-precision cross moments
+call `model.encode(x, genes=gene_ids, cross_bits=64)`. This reduced incorrect
+expression indices in the Norman audit, at higher memory cost. The default
+remains 32 bits for the cross moment and 64 bits for both symmetric moments.
+Use `code.moments.bytes_used()` to check actual tensor storage.
+
+For a new cell line, pass only its training matrix and one training condition
+label per row. Configure the maximum input count before fitting. The number of
+positive within-condition principal components must cover this capacity.
+A larger capacity increases the moment storage, including for small populations.
+`model.code_bytes` gives the tensor payload for one population.
+
+```python
+from src.utils.config import load_config
+
+cfg = load_config("configs/base/pop_fm_epsilon.yaml")
+new = PopFMBlocks.fit(train_x, genes=gene_ids, conditions=train_conditions, config=cfg)
+new.save("outputs/my_project/population.npz")
+```
+
+To export an existing archive run
+`python -m src.cli.export_blocks --line Replogle_22_RPE1 --dest outputs/exp_058/models/Replogle_22_RPE1.npz`.
+For a full-condition archive use `--condition outputs/exp_056` in place of
+`--line Replogle_22_RPE1`. The command checks that every parameter survives
+serialization and refuses to overwrite an existing file.
+
+## Independent sampling with the epsilon model
+
+Use the fitted two-gene dictionaries with the original 128-cell populations.
+The inputs must be in the same log-normalized space and order as the selected
+cell line. This example draws a new batch from the reconstructed population.
+
+```python
+from src.nn.restore_blocks import PopFMBlocks
+
+model = PopFMBlocks.from_outputs("outputs", "Replogle_22_RPE1", dictionary="exp_058")
+code = model.encode(x, genes=gene_ids)
+support = model.reconstruct(code, support_size=len(x))
+sample = model.decode(code, support_size=len(x), cells=128, seed=17)
+```
+
+Choose `Nadig_24_Jurkat`, `Replogle_22_K562_essential`, or `Replogle_22_RPE1`.
+The loader requires the corresponding training projection in
+`outputs/exp_048/shared/<line>` and dictionary files in `outputs/exp_058/<line>`.
+Use `dictionary="exp_052"` to reproduce the 12-level model. Omitting the argument
+still selects that earlier model. EXP_058 uses 16 levels at the same code size.
+It checks their digests. The per-population code has no table of original cells.
+It contains two packed double-precision moments and one single-precision matrix.
+Keep both dtypes intact. The model distinguishes a fixed reconstruction and
+independent sampling with replacement from it. Repeated rows are expected.
+
+The discrete leaf assignments were validated for reconstruction of observed
+populations. Predicted moments may change those assignments. The decoder is
+not designed for backpropagation through the lookup operation.
+
+Load a fit sized for complete Adamson or HepG2 conditions using
+`PopFMBlocks.from_condition("outputs/exp_056")` or
+`PopFMBlocks.from_condition("outputs/exp_057")`. Set the output count with `cells`.
+Each model has its own training population, ordered genes and maximum input
+size in `model.capacity`. Enlarging the requested output does not recover
+missing input information. With more input rows than the key dimension,
+individual profiles cannot generally be separated. The public loader rejects
+inputs larger than the fitted capacity.
+
+## Earlier epsilon interval decoder
+
+The spectral encoder averages projection products and per-gene interval features.
+Its decoder estimates cell projections from the moments, ranks values inside each
+gene, then applies one projection correction. It never takes input rows or
+cell identifiers from outside the population code.
+
+```python
+from src.nn.popfm_epsilon import PopFMEpsilon
+
+model = PopFMEpsilon.from_outputs("outputs", "Replogle_22_RPE1", device="cpu")
+code = model.encode(x, genes=gene_ids)
+y = model.decode(code, cells=len(x), seed=17)
+```
+
+For the fitted 6,836-gene models use the exact ordered gene list and CP10K log1p
+preprocessing from the corresponding line. The other two line names are
+`Nadig_24_Jurkat` and `Replogle_22_K562_essential`. The loader reads
+`outputs/exp_046/shared/<line>/{basis.npz,mixture.json}` and
+`outputs/exp_048/shared/<line>/{projection.npz,projection.json}`.
+These files contain the shared training parameters used by EXP_049.
+The compact symmetric arrays require float64. The remaining arrays use float32.
+Each code uses 2,050,552 bytes of tensor data plus a model identifier.
+
+The reconstruction comparison used 128 input and 128 output cells. The decoder
+returns one jointly sampled population. Cells in that batch are dependent.
+With more than 129 distinct input rows the projection key matrix cannot have
+full row rank. Near-duplicate keys may be numerically unstable. The reported
+scores apply to encoded measurements. They give no guarantee for endpoints
+predicted by a separate flow model.
+
+## Pop-FM delta
+
+The four-group reconstruction model takes a complete population in the original
+preprocessed expression space. Its representation has four rows. Each row holds
+the expression-interval features for all genes and the upper triangle of a
+projected second-moment matrix with an intercept. The fitted dictionary,
+projection and group boundaries come only from training cells.
+
+Use the checked-out architecture code and the saved outputs. The example takes
+an input matrix `x` and its ordered gene identifiers `gene_ids`.
+
+```python
+from src.nn.popfm_delta import PopFMDelta
+
+model = PopFMDelta("outputs/exp_044", device="cpu")
+code = model.encode(x, genes=gene_ids)
+y = model.decode(code, cells=len(x), sampling="stratified", seed=17)
+```
+
+The input must have the same gene names, order and transformation as the
+fitted data. The model exposes the expected order through `model.genes`.
+The output is nonnegative expression on that same scale. The output count
+may differ from the input count. Each call uses the entire input.
+
+- Choose `independent` for independent draws conditional on the population code.
+- Choose `stratified` for one representative batch. Group allocations and ranks
+  are coupled across generated cells. A count-matched batch can have nearly
+  identical gene detection rates by construction.
+
+| Fitted population | Model directory | Dictionary |
+| --- | --- | --- |
+| Norman | `outputs/exp_042` | Pass `basis_path="outputs/exp_035/shared/basis.npz"` |
+| Adamson | `outputs/exp_044` | Located in `shared` |
+| Replogle HepG2 | `outputs/exp_045` | Located in `shared` |
+| RPE1, Jurkat or K562 | `outputs/exp_046/shared/<line>` | Located beside `mixture.json` |
+
+To move a model, copy its matching `mixture.json` and `basis.npz` into one
+directory. The loader checks the recorded SHA-256 digest before use.
+Genetic perturbation prediction with SC-FM and decoding of predicted latent
+endpoints have separate validation requirements.
+
 ## Experiment records
 
-Register each Pop-FM experiment before launching it on a compute node.
-In the research workspace, create one Markdown file per experiment under
-`Pop-FM/experiments/`. Use the lowercase experiment name as the filename.
-The new series starts with `exp_001.md`. Record the date, objective, datasets
-and launch commands in that file. After the run, add the numerical results
-as tables without images and write the conclusions in the same file.
+Register each Pop-FM experiment in the research workspace before launching it.
+Use one Markdown file under `Pop-FM/experiments/` per experiment. Add the group
+to `Pop-FM/experiments.md` and update the experiment roadmap. Keep a single
+table of final scores in the individual file and describe what the data support.
 
 ## Development
 
-Develop on `dev`, commit with Conventional Commits and push to GitHub.
-The compute nodes share one Git checkout and one uv-managed environment.
-From the development machine, run `bash scripts/sync_to_server.sh NAME-host`
-after pushing. This checks for remote changes, pulls with fast-forward only,
-verifies the commit and runs `uv sync --locked`. Run it once per shared checkout.
-Avoid updating training code while jobs using that code are running.
+Make shared changes on the active architecture branch. Start each experiment
+from its latest commit on a branch named `exp/pop-fm/NNN`. Merge supported changes
+back using `git merge --no-ff`. Use Conventional Commits and push to GitHub.
+Use a separate Git worktree for each running branch on the shared home volume.
+Pull its pinned code before running a task with the uv environment. Keep samples
+under `/sketch/chenjiahe26` and retrieve results and logs with rsync.
 
 The compute-node inventory lives in `resources/cluster_nodes.yaml`. On the
 development machine use Python with PyYAML to run `scripts/snapshot_nodes.py`
@@ -28,7 +178,112 @@ to refresh it. Pass `--live` for a read-only usage check. A mount of `/`
 means that `/sketch` shares the root volume. The installed PyTorch wheel
 requires a GPU with compute capability 7.5 or later.
 
-## Pop-FM experiments
+## EXP_019 inference with the earlier MLP
+
+EXP_019 trains on up to 128 measured cells per condition. To use an existing
+multi-kernel checkpoint, pass all measured cells for a test condition to the
+encoder and request the number of cells the decoder should generate in one call.
+
+```bash
+bash tasks/exp_019.sh --loss mk_mmd --full-input --stage infer \
+  --split 0 --seed 17 --gpus 0 --condition 'AHR+FEV' --output-cells 512
+```
+
+Omit `--condition` to reconstruct every test condition separately. The default
+output count is 128. Use `--output-cells observed` to match each condition's
+measured count. Use `--round` to change the noise draw (default 0). Selecting
+one condition uses the same noise as selecting it within the whole split.
+
+The command uses the prepared Norman cache, the original sampling plan and
+the paired checkpoint, falling back to the original multi-kernel checkpoint
+when the paired weights are absent. It never trains or scores a model.
+It prints the path of `reconstructed.npz` under
+`outputs/exp_019/full_input/mk_mmd/inference/`. For condition `labels[i]`,
+read `expression[offsets[i]:offsets[i+1]]` in the original model gene order.
+The registered paired evaluation (`--full-input --stage run`) still compares
+the original draw and the full input with 128 generated cells for each.
+
+## Shared Pop-FM dataset
+
+Run `bash scripts/preprocess_pop_fm.sh` on a compute node after `uv sync --locked`.
+The defaults live in `configs/preprocess/pop_fm_dataset.yaml`. Each node stores
+the dataset under `/sketch/chenjiahe26/pop-fm-dataset-exp-002/` and the expression
+matrices under `/sketch/chenjiahe26/pop_fm_354ecd0/`. Keep both outside the
+project and sync only experiment results and logs back to the project.
+
+The scratch disks are local to each node. When adding a node, copy the entire
+dataset directory from a verified node to the same path, including `sampling/`.
+Use `bash scripts/preprocess_pop_fm.sh --verify` to check the split, test
+draws and dataset ID. Run the command without `--verify` to also check
+the matrix cache. Use `--cache PATH` for a different matrix cache and
+`--output PATH` for a different dataset directory. This command performs
+no model training.
+
+One fixed split is shared by all models and seeds. A knockdown with at least
+512 cells in a given line contributes all its cells to the test set. Exclude
+every test target across all cell lines from training, even in lines where
+it has fewer than 512 cells. Other conditions enter the training set with
+at least 128 cells. Shuffle the sorted training targets with Python seed
+6427 and reserve the first 10% for internal validation. The original 30%
+fitting and 10% validation control cells retain their IDs. No controls enter
+the test set. Only fitting cells enter PCA, variance ranking and MMD calibration.
+
+Each dataset directory contains the following files.
+
+* `data/manifest.json` records settings, fit statistics and checksums.
+* `data/targets.json` lists training targets by internal role and the test targets.
+* `data/summary.csv` and `data/conditions.csv` report counts and exclusions.
+  Cell totals include controls. The condition counts exclude them.
+* `data/<line>/rows.npz` contains raw-order labels, batches, barcodes and two
+  Boolean masks `train` and `test`. Rows with neither flag are excluded.
+* `data/<line>/train.npz` holds the original row indices for fitting and internal
+  validation. Their disjoint union is exactly the training set.
+* `data/<line>/statistics.npz` contains the PCA, projections and feature ranking.
+  The manifest records the three MMD bandwidths for the line.
+* `sampling/<line>.npz` stores sorted condition names and `pairs` with axes
+  condition, X/Y, round, cell. For each of 100 rounds, permute all test rows
+  in the condition and keep two disjoint consecutive groups of 128. Reuse
+  the first 20 X draws for reconstruction across models and training seeds.
+
+Use `PopulationData.load(root, entry)` in `src.data.pop_partitions` for each
+entry in `manifest["datasets"]` to load row IDs and test draws. Historical experiment entry points below retain
+their own validation split, checkpoints and evaluation protocol. Do not use
+the shared test samples for model selection or early stopping.
+
+### Fixed reconstruction draws and references
+
+Use `configs/preprocess/pop_fm_shared.yaml` after preparing the shared split.
+Run the first command on each node or copy the published files. Run the
+second once and copy its entire `shared/references/` directory to the other
+nodes. Verify the checksums and recompute the aggregate on each node.
+
+```bash
+bash scripts/prepare_pop_fm_shared.sh draws
+CUDA_VISIBLE_DEVICES=0 bash scripts/prepare_pop_fm_shared.sh references
+bash scripts/prepare_pop_fm_shared.sh verify
+```
+
+The output is inside the dataset directory. The draw manifest records the
+input dataset ID, sorted conditions, seed order, random streams and checksums.
+Use `SharedDraws.load(root / "shared" / "draws", manifest, line)` with the
+**draw** manifest. Its `batch(condition, round_index, seed)` returns raw
+row IDs, positions and standard normal noise. Rounds are zero based.
+
+* `shared/draws/<line>/input_ids.npy` fixes the first 20 X samples.
+  `positions.npy` stores 1,000 ordered draws per input and training seed.
+  Use `matrix[ids[positions[b]]]` to recover the b-th resample, including
+  duplicate cells. `noise.npy` stores one float32 matrix per input and seed
+  for EXP_002, EXP_009 and EXP_012 only.
+* `shared/references/<line>/scores.npy` holds errors against X, in condition,
+  round, training seed, replicate and metric order. `valid_genes.npy` flags
+  which training-selected genes vary in each X. All unordered pairs among
+  those genes enter the correlation error.
+* `shared/references/replicates.csv` averages rounds, then seeds, conditions
+  within each line, and finally lines with equal weight. `tau.csv` stores
+  the 950th smallest value in each column. All six registered reconstruction
+  experiments use the same reference file.
+
+## Historical Pop-FM experiments
 
 Every task can run from an empty workspace. It prepares its data, trains any
 missing models and evaluates the checkpoint with the lowest validation loss.
@@ -37,7 +292,7 @@ Each task only reads its own output directory and the shared private cache.
 | Entry point | Models and jobs | Question |
 |---|---|---|
 | `tasks/exp_001.sh` | 15 Pop-FM | Can the encoder retrieve an independent sample of the same knockdown? |
-| `tasks/exp_002.sh` | 15 Pop-FM | Are both reconstruction distances within a measured reference bound? |
+| `tasks/exp_002.sh` | 15 Pop-FM | Which of the nine reconstruction scores are within their empirical bounds? |
 | `tasks/exp_003.sh` | 15 Pop-FM and 15 pseudobulk | Which distribution features improve over gene means? |
 | `tasks/exp_004.sh` | 15 Pop-FM and 15 nonlinear mean | How do the two complete encoders compare at similar parameter counts? |
 
@@ -146,6 +401,90 @@ updates the training cache nor verifies the scores. To reproduce full reports
 from before the control split change, use the recorded revision in a separate
 checkout. Keep the original reports and data manifests together.
 
+## Pop-FM evaluators
+
+The public classes in `src.evaluation` follow the two groups of metrics in
+section 4 of the Pop-FM proposal. Both expose `evaluate(model, data, seed,
+dest, device)` for a frozen run and `report(root, dest, manifest)` for a
+study. Use the CLI to verify run fingerprints and sample identities before
+reporting a study.
+
+* `LatentEvaluator.score(queries, candidates)` returns per-query Recall@1
+  credit for aligned encodings shaped `[round, condition, ...]`. Ties share
+  one point. The study report uses a shared permutation within each fold
+  and cell line.
+* `ReconstructionEvaluator.score(generated, y=y, stats=stats)` returns per-round
+  errors. `evaluate_condition` below also draws real references and returns
+  all nine decisions for one condition and training seed. Both take expression
+  values in the same gene order and normalization used for training.
+
+```python
+from src.evaluation import ReconstructionEvaluator
+from src.utils.config import load_config
+
+cfg = load_config("configs/experiments/exp_002.yaml")
+evaluator = ReconstructionEvaluator(cfg)
+metrics = evaluator.evaluate_condition(
+    generated, expression, pools, ids, stats,
+    stream=[cfg["evaluation"]["seed"], seed, case_index, condition_index, 83],
+)
+for name, row in metrics.items():
+    print(name, row["t_model"], row["tau"], row["supported"])
+```
+
+By default the evaluator returns all nine scores. Pass a list such as
+`metrics=["mean_l2"]` to `score`, `references`, `evaluate_condition`, `evaluate`
+or `report` to select metrics. For a complete run, set `evaluation.metrics` in
+YAML so scoring, verification and reporting share the same list. Use a fresh
+output directory for a partial report. The mean-only path needs no PCA,
+selected genes or assignment solver. The paired comparisons retain their
+four prespecified errors.
+
+Here `expression` is the cell-by-gene matrix. `pools` holds the two disjoint
+arrays of eligible row indices. `ids` contains the X and Y row indices with
+shape `[2, rounds, cells]`, and `generated` has shape `[rounds, cells, genes]`.
+Use the fold and cell line's training statistics (`mean`, `components`,
+`directions` and `selected`). The case and condition indices come from the
+saved sampling plan. Use a common seed stream for paired models.
+
+| Score | Space | Compared to |
+|---|---|---|
+| `w2` | All genes, exact minimum-cost assignment | Y |
+| `centered_w2` | All genes, centered by each sample's gene means | Y |
+| `mmd2` | Unbiased squared MMD with a fixed mixture of Gaussian kernels on all genes | Y |
+| `sw2` | 256 projections of 50 training PCs | Y |
+| `centered_sw2` | Centered projected distributions | Y |
+| `mean_l2` | Euclidean distance between sample means across all genes | Y |
+| `variance_mae` | Sample variances (denominator n − 1) on all shared genes | Y |
+| `zero_mae` | Exact zero fractions on all shared genes | Y |
+| `corr_rmse` | Pearson correlations on pairs of the 200 training-selected genes that vary in Y | Y |
+
+For `mmd2`, shuffle sorted training cell IDs within each fold and line using
+`[evaluation.seed, fold_index, line_index]` with zero-based indices. Pair
+consecutive cells, ignoring the last if needed. Multiply the median Euclidean
+pair distance by `evaluation.mmd_scales` to obtain the Gaussian bandwidths.
+The evaluator saves `mmd_bandwidths.json` and uses the same values for all
+model seeds and real references. For direct calls pass the fitted values in
+`stats["mmd_bandwidths"]`. Average the kernels, exclude the two within-sample
+diagonals, retain every cross-sample term and preserve negative estimates.
+
+Compute `mean_l2` before averaging rounds. Use all shared genes without
+normalizing by the gene count. Compute `centered_w2` separately for every generated sample and every draw of C.
+Subtract the squared distance between the two gene means from the corresponding
+squared W2, take the square root, then aggregate. Centering uses all genes.
+
+X conditions generation. Only the independent sample Y is used for scoring.
+For each round, exclude the cells in X and Y and sample C without replacement,
+taking half of its cells from each pool. Use the same C for all nine metrics.
+Average each `generated_holdout_<metric>` over rounds, seeds, conditions and
+cell lines in order. For each reference replicate, aggregate the errors between
+C and Y in the same order. The default bound `tau` is the 950th of 1,000 sorted
+replicate means. Each metric passes when `t_model <= tau`.
+
+Only Y determines which gene pairs have nonzero variance. A round with no
+eligible pairs is excluded from the model and reference correlation means.
+If any cell line loses all pairs, correlation has a null bound and decision.
+
 ## Reports
 
 Use `outputs/<experiment>/summary/summary.json` for decisions and the CSV files
@@ -156,14 +495,18 @@ pools, check model selection and require a full set of scores.
   cells over 100 rounds. Test the 128-cell score against chance with 9,999
   candidate label permutations within folds and lines. The confidence
   interval describes the gap. Non-targeting controls are excluded.
-* EXP_002 compares generated cells to X and Y. In each replicate, draw C
-  from the remaining cells in both pools. Average each distance, then
-  take the larger mean. The 950th of 1,000 sorted real maxima defines the
-  threshold. See `reference.csv` for all replicates. For each knockdown
-  `references.npz` stores C positions within ascending pool indices by
-  round, replicate, side and cell, plus both corresponding SW2 distances.
+* Reconstruction runs write all nine decisions to `metrics.csv` and
+  `summary.json` under `metrics`. `metric_references.csv` contains the
+  replicate scores used for the nine bounds. Each run's `references.npz`
+  stores positions for C and nine arrays per condition with dimensions
+  [round, replicate, 1]. The single column is the error against Y.
+  When `sw2` is selected, `overall.csv`, `reference.csv` and the top-level `sw2`
+  entry report the sliced distance against Y. For archived paired runs,
+  extract the Y scores and reference columns before aggregating. The former
+  maximum and its bound cannot be used as the new score or bound.
 * EXP_003 and EXP_004 use identical X, Y and noise in each paired round.
-  For centered SW2, variance MAE, zero-fraction MAE and correlation RMSE,
+  Both paired comparisons retain the original 200-gene set for variance,
+  zero fractions and correlation. For centered SW2 and these three errors,
   `intervals.csv` reports Pop-FM minus baseline. A negative upper 95%
   bound supports a smaller Pop-FM error on that metric. A positive lower
   bound favors the baseline. See `skipped_corr.csv` for rounds with no
@@ -203,3 +546,17 @@ model selection or formal decisions.
 The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently
 trained weights on its own feature space.
+
+### Replay a historical evaluation with epsilon
+
+Use the corresponding experiment branch and retain the historical Git objects and benchmark caches. The pinned scorer runs in a temporary checkout. It reads registered splits from the original output tree, checks their saved digests, and uses the original test and gene order. It neither reads nor trains any gamma model. If the protocol requires a validation index or test PCA file removed after scoring, it is rebuilt outside the historical tree and checked against its original checksum.
+
+For example, from the EXP_069 branch with the shared outputs and data directories linked into the workspace, run:
+
+```bash
+bash tasks/exp_069.sh --gpus 0
+```
+
+The phases are `--stage prepare`, `--stage fit`, `--stage score`, and `--stage summary`. Workers may partition `--split`, and scores may be computed by `--seed` and `--round`. Run summary once when all parts are ready. For PRiMeFlow, use `--stage projection` after preparation on the original scoring hardware to verify the exact test PCA file before scoring. The scorer also performs this check automatically. Use `--scratch` for temporary decoded leaf indices and `--original-outputs` for the original scoring artifacts. Discard temporary indices after verifying the summary. Evaluation retains per-round scores and checksums, not all virtual cells.
+
+Each split uses the largest test population size capped at the positive training projection rank. The full input passes the unchanged moment encoder even if a population exceeds that rank. In that case exact recovery is not guaranteed. See coverage.csv for the actual component counts. Only the measured test cells enter the encoder. Each dictionary is fitted with one training profile per training group. Reusing the symmetric eigendecomposition across dictionaries does not mix the dictionary-specific cross matrices. The decoded leaf indices are drawn with replacement before looking up their trained centers, which is equivalent to sampling the corresponding reconstructed profiles.

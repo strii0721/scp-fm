@@ -1,0 +1,8 @@
+encoding:
+  marginal_sizes: [4]
+method:
+  module: src.nn.whole_blocks
+  prepare_module: src.nn.whole_blocks
+  arms: [full_iid, full_fixed]
+  depth: 16
+  block: 2

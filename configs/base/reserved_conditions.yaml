@@ -1,0 +1,3 @@
+reserved:
+  conditions: [39, 51, 97]
+  paired: [5, 4, 18]

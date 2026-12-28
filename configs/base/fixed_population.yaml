@@ -1,0 +1,21 @@
+dataset:
+  root: /sketch/chenjiahe26/pop-fm-dataset-exp-002
+  matrices: /sketch/chenjiahe26/pop_fm_354ecd0
+  partition: 7e2079a2dd8da3105a2a32c172ac85695b276af87751e51652ec482b2427deee
+  draws: 45aaf56074c6a879bb2977784d7fab8994ba600fd99a0124d798197bd1e427be
+  references: 464ca850132bb39f9fbfe52213f6512f758c795ce43f7bbd5c6e5b80f0d8edef
+  conditions: [26, 23, 22]
+  genes: 6836
+  cells: 128
+encoding:
+  shared: outputs/exp_046/shared
+  marginal_sizes: [4]
+  resolution: 128
+  context_budget: 16896
+  groups: 4
+  fit_block: 2048
+evaluation:
+  seed: 12121
+  seeds: [17, 43, 89]
+  quantile: 0.95
+  reconstruction_rounds: 20

@@ -1,0 +1,7 @@
+_base_: fixed_population.yaml
+spectrum:
+  shared: outputs/exp_048/shared
+  divisor: 2
+audit:
+  workers: 2
+  batch: 4

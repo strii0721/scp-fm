@@ -7,7 +7,7 @@ import torch
 
 from src.data.pop_dataset import sample_pair
 from src.evaluation.pop_fm_eval import DISTANCES, projections, rms
-from src.evaluation.pop_latent import distance_matrix, encode_pairs, nearest_weights
+from src.evaluation.pop_latent import LatentEvaluator, encode_pairs
 
 
 def _check_pool(pool, spec, name):
@@ -63,8 +63,7 @@ def monitor(model, data, spec, device):
                 )
             )
         a, b = (torch.stack([p[side] for p in pairs], dim=1) for side in range(2))
-        weights = nearest_weights(distance_matrix(a, b).cpu().numpy())
-        recall = float(weights.diagonal(axis1=1, axis2=2).mean())
+        recall = float(LatentEvaluator.score(a, b).mean())
         x, y = line.x[np.concatenate(ids, axis=1)]
         pred = model.reconstruct_from_population(
             torch.from_numpy(x).to(device),

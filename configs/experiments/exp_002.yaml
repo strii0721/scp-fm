@@ -4,7 +4,5 @@ runtime:
 methods: [pop]
 evaluation:
   task: reconstruction
-  reference:
-    repeats: 1000
-    quantile: 0.95
-    batch_size: 128
+  # Multiples of each fold and cell line's training median pair distance.
+  mmd_scales: [0.5, 1.0, 2.0]

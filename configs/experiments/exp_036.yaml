@@ -1,0 +1,6 @@
+_base_: ../base/interval_population.yaml
+runtime:
+  exp_name: exp_036
+method:
+  module: src.nn.gaussian_population
+  arms: [adaptive, static, independent]

@@ -1,0 +1,13 @@
+_base_: pop_fm_dataset.yaml
+
+# Streams use the test seed, the training seed and the exact input address.
+shared:
+  seeds: [17, 43, 89]
+  replicates: 1000
+  quantile: 0.95
+  noise_stream: 20
+  bootstrap_stream: 83
+  batch_size: 512
+  workers: 12
+  noise_experiments: [exp_002, exp_009, exp_012]
+  reference_experiments: [exp_002, exp_009, exp_012, exp_013, exp_017, exp_018]

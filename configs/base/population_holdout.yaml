@@ -1,0 +1,22 @@
+data_loader: src.data.interval_holdout
+seeds: [17, 43, 89]
+study:
+  control_seed: 42
+  reference: 2000
+encoding:
+  marginal_sizes: [4]
+  resolution: 128
+  context_budget: 16896
+evaluation:
+  seed: 12121
+  rounds: 10
+  fdr: 0.05
+  bootstrap: 10000
+  corr_genes: 200
+  components: 50
+  directions: 256
+method:
+  module: src.nn.fixed_population
+  arms: [stratified, iid]
+  prepare_module: src.nn.population_sampler
+  groups: 4

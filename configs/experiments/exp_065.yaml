@@ -1,0 +1,22 @@
+_base_:
+  - ../base/population_holdout.yaml
+  - ../base/fine_whole_blocks.yaml
+runtime:
+  exp_name: exp_065
+encoding:
+  context_budget: 163306
+  shared: outputs/exp_065/shared
+study:
+  root: outputs/exp_029/mk_mmd/split_2
+  cache: /sketch/chenjiahe26/pop-fm-dataset-exp-029/poppert/split_2
+  dataset: adamson
+  split: 2
+  targets: [53,7,15]
+  controls: 24263
+  plan_hash: e0be84d968db34c953cc6a3b23b93bf2b47a872e3aceeca44f2b04b000949918
+  signature: 6abcc3afa575733206acd8efd6e1d9c4a58e0a27fe2d8fa4eb87d9d494718950
+  checksums:
+    index.npz: 83e5d209da47dd0a86d9ee6d378ffa0597f6506b597d9778d8b5183303dfc930
+    x.npy: 45d5a0f7730ce0c77e35a573678165eddb86ca8a54444d789fabc807826ac24d
+method:
+  width: 570

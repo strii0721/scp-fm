@@ -1,0 +1,6 @@
+# Fit once per cell line. Use the maximum supported population size as capacity.
+capacity: 128
+depth: 16
+fit_block: 2048
+# The archived RPE1 dictionary uses the same three NumPy SeedSequence inputs.
+seed: [12121, 52, 0]

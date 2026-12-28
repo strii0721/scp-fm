@@ -57,6 +57,118 @@ def test_reference_positions_and_numeric_gaps(tmp_path):
         reference_check(a, b)
 
 
+def _expanded_draws(columns=1):
+    scores = {
+        "x_positions": np.arange(24).reshape(2, 3, 2, 2),
+        "x_sw2": np.ones((2, 3, 2)),
+        "x_w2": np.full((2, 3, 2), 2.0),
+    }
+    for metric in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):
+        scores["x_" + metric] = np.ones((2, 3, columns))
+    scores["x_corr_rmse"][0, :, 0] = np.nan
+    return scores
+
+
+@pytest.mark.parametrize("left,right", [(0, 1), (1, 0), (1, 1), (0, 2), (1, 2), (2, 1), (2, 2)])
+def test_reference_check_across_formats(tmp_path, left, right):
+    paths = tmp_path / "a.npz", tmp_path / "b.npz"
+    for i, columns in enumerate((left, right)):
+        # Zero is the oldest SW2-only format. These two legacy formats have six metrics.
+        scores = _expanded_draws(columns or 1)
+        scores["x_sw2"] += i * 0.125
+        if not columns:
+            scores = {k: scores[k] for k in ("x_positions", "x_sw2")}
+        np.savez(paths[i], **scores)
+    check = reference_check(*paths)
+    assert check["reference_draws"] == 6
+    assert check["max_abs_sw2_gap"] == pytest.approx(0.125)
+
+
+@pytest.mark.parametrize(
+    "previous", ["sw2", "mixed", "paired", "holdout", "seven", "eight", "nine"]
+)
+def test_reference_check_aligns_holdout_column_across_formats(tmp_path, previous):
+    old, current = tmp_path / "old.npz", tmp_path / "current.npz"
+    scores = _expanded_draws(2 if previous == "paired" else 1)
+    # The earlier X column differs deliberately. Y is always the final column.
+    scores["x_sw2"][:, :, 0] = 100
+    if previous == "sw2":
+        scores = {k: scores[k] for k in ("x_positions", "x_sw2")}
+    elif previous in ("holdout", "seven", "eight", "nine"):
+        for key in ("x_sw2", "x_w2"):
+            scores[key] = scores[key][..., -1:]
+    if previous in ("seven", "eight", "nine"):
+        scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
+    if previous in ("eight", "nine"):
+        scores["x_mean_l2"] = np.full((2, 3, 1), np.sqrt(1.75))
+    if previous == "nine":
+        scores["x_mmd2"] = np.full((2, 3, 1), -0.05)
+    np.savez(old, **scores)
+    scores = _expanded_draws()
+    scores["x_sw2"] = np.full((2, 3, 1), 1.125)
+    scores["x_w2"] = scores["x_w2"][..., -1:]
+    scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
+    scores["x_mean_l2"] = np.full((2, 3, 1), np.sqrt(1.75))
+    scores["x_mmd2"] = np.full((2, 3, 1), -0.125)
+    np.savez(current, **scores)
+    for a, b in ((old, current), (current, old)):
+        check = reference_check(a, b)
+        assert check["reference_draws"] == 6
+        assert check["max_abs_sw2_gap"] == pytest.approx(0.125)
+
+
+@pytest.mark.parametrize(
+    "metric,invalid",
+    [
+        ("x_zero_mae", None),
+        ("x_w2", np.ones((2, 3, 1))),
+        ("x_centered_sw2", np.ones((2, 3, 2))),
+        ("x_variance_mae", np.full((2, 3, 1), np.nan)),
+        ("x_corr_rmse", np.array([[[0], [np.nan], [0]], [[1], [1], [1]]])),
+        ("x_corr_rmse", np.full((2, 3, 1), np.inf)),
+    ],
+)
+def test_reference_check_rejects_partial_expanded_archives(tmp_path, metric, invalid):
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    scores = _expanded_draws()
+    np.savez(a, **scores)
+    if invalid is None:
+        del scores[metric]
+    else:
+        scores[metric] = invalid
+    np.savez(b, **scores)
+    with pytest.raises(ValueError, match="reference"):
+        reference_check(a, b)
+
+
+@pytest.mark.parametrize("value", [np.full((2, 3, 1), np.nan), np.ones((2, 3, 2))])
+@pytest.mark.parametrize("metric", ["x_centered_w2", "x_mean_l2", "x_mmd2"])
+def test_new_full_gene_references_require_single_finite_column(tmp_path, value, metric):
+    old, new = tmp_path / "old.npz", tmp_path / "new.npz"
+    scores = _expanded_draws()
+    for key in ("x_sw2", "x_w2"):
+        scores[key] = scores[key][..., -1:]
+    np.savez(old, **scores)
+    if metric in ("x_mean_l2", "x_mmd2"):
+        scores["x_centered_w2"] = np.full((2, 3, 1), 1.5)
+    if metric == "x_mmd2":
+        scores["x_mean_l2"] = np.full((2, 3, 1), np.sqrt(1.75))
+    scores[metric] = value
+    np.savez(new, **scores)
+    with pytest.raises(ValueError, match="reference"):
+        reference_check(old, new)
+
+
+def test_two_column_references_reject_a_partially_missing_side(tmp_path):
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    scores = _expanded_draws(2)
+    np.savez(a, **scores)
+    scores["x_corr_rmse"][0, 1, 1] = np.nan
+    np.savez(b, **scores)
+    with pytest.raises(ValueError, match="reference"):
+        reference_check(a, b)
+
+
 def test_repeated_pop_scores():
     row = {"control": "False", "draw_hash": "xy", "noise_hash": "z"}
     for name in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):

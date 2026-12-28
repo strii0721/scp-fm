@@ -12,12 +12,26 @@ from src.nn.flow_decoder import ConditionalFlowDecoder
 from src.nn.pop_encoder import PopulationEncoder
 
 
+def build_population_encoder(gene_dim: int, cfg: dict[str, Any]) -> PopulationEncoder:
+    """Build the shared Pop-FM encoder without constructing a decoder."""
+    return PopulationEncoder(
+        gene_dim=gene_dim,
+        num_centers=cfg.get("num_centers", 32),
+        latent_dim=cfg.get("latent_dim", 512),
+        hidden_dim=cfg.get("enc_hidden_dim", 768),
+        num_mlp_layers=cfg.get("enc_layers", 2),
+        use_fourier_features=cfg.get("use_fourier_features", False),
+        fourier_dim=cfg.get("fourier_dim", 256),
+        fourier_sigma=cfg.get("fourier_sigma", 1.0),
+        normalize_keys=cfg.get("normalize_keys", False),
+    )
+
+
 class PopAutoencoder(nn.Module):
     def __init__(self, gene_dim: int, model_cfg: dict[str, Any], method: str = "pop"):
         super().__init__()
         c = model_cfg
         centers, width = c.get("num_centers", 32), c.get("latent_dim", 512)
-        hidden, layers = c.get("enc_hidden_dim", 768), c.get("enc_layers", 2)
         # Identical initial decoder parameters across methods for a fixed seed.
         self.decoder = ConditionalFlowDecoder(
             gene_dim=gene_dim,
@@ -30,18 +44,9 @@ class PopAutoencoder(nn.Module):
             param_mode=c.get("dec_param_mode", "v"),
         )
         if method == "pop":
-            self.encoder = PopulationEncoder(
-                gene_dim,
-                centers,
-                width,
-                hidden,
-                layers,
-                use_fourier_features=c.get("use_fourier_features", False),
-                fourier_dim=c.get("fourier_dim", 256),
-                fourier_sigma=c.get("fourier_sigma", 1.0),
-                normalize_keys=c.get("normalize_keys", False),
-            )
+            self.encoder = build_population_encoder(gene_dim, c)
         elif method in {"raw", "nonlinear"}:
+            hidden, layers = c.get("enc_hidden_dim", 768), c.get("enc_layers", 2)
             self.encoder = MeanEncoder(
                 gene_dim,
                 centers + 1,

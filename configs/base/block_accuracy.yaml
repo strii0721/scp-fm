@@ -1,0 +1,9 @@
+_base_: spectral_population.yaml
+audit:
+  dictionary: outputs/exp_052
+  replicates: 100
+  reference_draws: 1000
+  workers: 3
+  batch: 50
+accuracy:
+  paired: true

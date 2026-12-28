@@ -1,0 +1,5 @@
+_base_: ../base/aligned_reconstruction.yaml
+runtime:
+  exp_name: exp_068
+report: src.evaluation.cross_precision
+precision: [32, 64]

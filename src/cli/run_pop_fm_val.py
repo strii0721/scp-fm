@@ -115,8 +115,15 @@ def identity(cfg, job):
     scorer = "pop_latent" if cfg["evaluation"]["task"] == "latent" else "pop_fm_eval"
     files = [f"evaluation/{scorer}.py", "data/pop_dataset.py"]
     if cfg["evaluation"]["task"] == "reconstruction":
-        files.append("evaluation/pop_reference.py")
-    evaluation_code = code_id(*files)
+        files.extend(
+            [
+                "evaluation/pop_reference.py",
+                "evaluation/pop_w2.py",
+                "evaluation/pop_mmd.py",
+                "evaluation/reconstruction_report.py",
+            ]
+        )
+    evaluation_code = code_id("evaluation/__init__.py", *files)
     return digest((stable, job, evaluation_code))
 
 
@@ -124,6 +131,9 @@ def artifacts(cfg):
     names = ["draws.npz", "scores.json"]
     if cfg["evaluation"]["task"] == "reconstruction":
         names.extend(["references.npz", "validation_check.json"])
+        selected = cfg["evaluation"].get("metrics")
+        if selected is None or "mmd2" in selected:
+            names.append("mmd_bandwidths.json")
     return names
 
 
@@ -132,6 +142,7 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
 
     from src.cli.pop_checkpoint import checkpoint
     from src.data.pop_dataset import RealData
+    from src.evaluation import pop_evaluator
     from src.nn.pop_autoencoder import PopAutoencoder
     from src.preprocess.pop_fm_preprocess import checksum
     from src.utils.io import atomic_json_save
@@ -161,14 +172,7 @@ def train_one(cfg, job, dest, revision, fingerprint, gpu, *, device="cuda:0"):
     save_effective_config(cfg, dest / "config.yaml")
     atomic_json_save(record, dest / "started.json")
     source = checkpoint(model, data, cfg, job, dest, device, revision)
-    if cfg["evaluation"]["task"] == "latent":
-        from src.evaluation.pop_latent import evaluate
-
-        evaluate(model.encoder, data, cfg, dest, device)
-    else:
-        from src.evaluation.pop_fm_eval import evaluate
-
-        evaluate(model, data, cfg, seed, dest, device)
+    pop_evaluator(cfg).evaluate(model, data, seed, dest, device)
     record.update(
         fit=source,
         files={name: checksum(dest / name) for name in artifacts(cfg)},

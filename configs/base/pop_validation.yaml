@@ -2,6 +2,17 @@ _base_:
   - ../preprocess/pop_fm_shared6836.yaml
   - pop_fm_model.yaml
 
+# Historical experiments only. The shared dataset has a single split.
+preprocess:
+  # NTC only: pretraining, validation, unused, unused. Keep the original
+  # four strata so rounding and batch sampling reproduce the registered IDs.
+  split_ratios: [0.30, 0.10, 0.30, 0.30]
+  folds: 5
+  targets_per_fold: 479
+  expected_folds: [[5, 4, 5], [5, 5, 5], [5, 5, 4], [5, 5, 4], [6, 4, 4]]
+  expected_training: [1242, 1236, 1204, 1214, 1233]
+  expected_targets: 55
+
 cases: [B1, B2, B3, B4, B5]
 
 model:

@@ -1,0 +1,24 @@
+_base_: pop_fm_shared6836.yaml
+
+preprocess:
+  output_root: /sketch/chenjiahe26/pop_fm_354ecd0
+  validation_fraction: 0.10
+  # Replay historical control IDs exactly, including rounding across two unused blocks.
+  control_strata: [0.30, 0.10, 0.30, 0.30]
+  expected_targets: {fit: 1161, validation: 129, test: 55}
+  # Counts exclude controls. Columns: under 128, excluded same target, fit, validation, test.
+  expected_conditions:
+    Replogle_22_RPE1: [1890, 14, 424, 39, 26]
+    Nadig_24_Jurkat: [1810, 17, 492, 51, 23]
+    Replogle_22_K562_essential: [1100, 15, 823, 97, 22]
+cells: 128
+evaluation:
+  seed: 12121
+  rounds: 100
+  reconstruction_rounds: 20
+  components: 50
+  directions: 256
+  genes: 200
+  mmd_scales: [0.5, 1.0, 2.0]
+runtime:
+  output_root: /sketch/chenjiahe26/pop-fm-dataset-exp-002

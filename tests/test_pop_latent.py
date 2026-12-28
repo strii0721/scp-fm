@@ -8,7 +8,12 @@ import pytest
 import torch
 
 from src.evaluation.latent_report import permutation_test
-from src.evaluation.pop_latent import distance_matrix, evaluate, nearest_weights
+from src.evaluation.pop_latent import (
+    LatentEvaluator,
+    distance_matrix,
+    evaluate,
+    nearest_weights,
+)
 
 
 def test_nearest_neighbor_ties_and_duplicate_predictions():
@@ -19,6 +24,22 @@ def test_nearest_neighbor_ties_and_duplicate_predictions():
     np.testing.assert_array_equal(nearest_weights(d)[0].diagonal(), [1, 0.5, 0])
     with pytest.raises(ValueError):
         nearest_weights([[np.inf]])
+
+
+def test_latent_evaluator_matrix_encodings_and_ties():
+    queries = torch.zeros((2, 3, 2, 2), requires_grad=True)
+    candidates = torch.zeros_like(queries)
+    candidates[0, 0, 0, 1] = 1
+    candidates[0, 1, 1, 0] = -1
+    candidates[0, 2, 1, 1] = 2
+    hits, distances = LatentEvaluator.score(queries, candidates, return_distances=True)
+    np.testing.assert_array_equal(distances[0], [[1, 1, 4]] * 3)
+    np.testing.assert_array_equal(hits, [[0.5, 0.5, 0], [1 / 3] * 3])
+    np.testing.assert_array_equal(LatentEvaluator.score(queries, candidates), hits)
+    with pytest.raises(ValueError):
+        LatentEvaluator.score(queries, candidates.flatten(2))
+    with pytest.raises(ValueError):
+        LatentEvaluator.score(queries, candidates.fill_(float("nan")))
 
 
 def test_permutation_blocks_and_line_weighting():
@@ -50,6 +71,8 @@ def test_nested_retrieval_excludes_control(tmp_path):
     )
     data = SimpleNamespace(case_index=0, case="B1", lines=[line])
     cfg = {
+        "cases": ["B1"],
+        "seeds": [17],
         "preprocess": {"control_label": "ctrl"},
         "cells": 8,
         "evaluation": {
@@ -58,10 +81,18 @@ def test_nested_retrieval_excludes_control(tmp_path):
             "sizes": [2, 4, 8],
             "repeats": 3,
             "batch_size": 2,
+            "bootstrap": 20,
+            "permutations": 99,
+            "alpha": 0.05,
         },
     }
+    dest = tmp_path / "B1_pop_17"
+    dest.mkdir()
+    evaluator = LatentEvaluator(cfg)
+    evaluator.evaluate(SimpleNamespace(encoder=Encoder()), data, 17, dest, "cpu")
+    rows = json.loads((dest / "scores.json").read_text())
     evaluate(Encoder(), data, cfg, tmp_path, "cpu")
-    rows = json.loads((tmp_path / "scores.json").read_text())
+    assert rows == json.loads((tmp_path / "scores.json").read_text())
     assert len(rows) == 9
     with np.load(tmp_path / "draws.npz") as draws:
         assert set(draws.files) == {"line0_condition0", "line0_condition2"}
@@ -74,3 +105,13 @@ def test_nested_retrieval_excludes_control(tmp_path):
                 ]
             )
             np.testing.assert_allclose(row["distances"], (means[:, 0, None] - means[:, 1]) ** 2)
+
+    manifest = {"datasets": [{"name": "a", "reports": {"B1": {"candidates": list(line.test)}}}]}
+    report = evaluator.report(tmp_path, tmp_path, manifest)
+    assert report == json.loads((tmp_path / "summary.json").read_text())
+    assert report["test"]["cells"] == 8
+    assert report["test"]["permutations"] == 99
+    assert [row["cells"] for row in report["overall"]] == [2, 4, 8]
+    for row in report["overall"]:
+        assert row["recall_at_1"] == 1 and row["chance"] == 0.5
+        assert row["ci_low"] == row["gap"] == row["ci_high"] == 0.5

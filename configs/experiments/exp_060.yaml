@@ -1,0 +1,9 @@
+_base_: ../base/block_accuracy.yaml
+runtime:
+  exp_name: exp_060
+audit:
+  module: src.evaluation.second_population
+  dictionary: outputs/exp_058
+  workers: 4
+  stream: 60
+  bootstrap_batch: 128

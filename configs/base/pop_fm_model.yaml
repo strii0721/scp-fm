@@ -1,11 +1,6 @@
+_base_: pop_fm_encoder.yaml
+
 model:
-  num_centers: 32
-  latent_dim: 512
-  enc_hidden_dim: 768
-  enc_layers: 2
-  use_fourier_features: false
-  fourier_dim: 256
-  fourier_sigma: 1.0
   dec_model_dim: 512
   dec_layers: 3
   dec_heads: 8

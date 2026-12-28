@@ -1,0 +1,13 @@
+_base_:
+  - ../base/block_accuracy.yaml
+  - ../base/reserved_conditions.yaml
+runtime:
+  exp_name: exp_062
+audit:
+  module: src.evaluation.reserved_reconstruction
+  dictionary: outputs/exp_058
+  workers: 4
+  stream: 62
+  bootstrap_batch: 128
+reserved:
+  stream: 62

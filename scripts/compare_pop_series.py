@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 
 KEY = ("case", "seed", "line", "condition", "repeat")
+HOLDOUT_ERRORS = ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
+REFERENCE_METRICS = ("sw2", "w2", *HOLDOUT_ERRORS)
 
 
 def rows(folder, filename):
@@ -70,28 +72,65 @@ def decomposition(full, centered, alternate):
         }
 
 
+def _checked_sw2(archive, group, shape):
+    """Verify the complete per-condition scores but only compare SW2 across versions."""
+    sw2 = archive[f"{group}_sw2"]
+    metrics = REFERENCE_METRICS if f"{group}_w2" in archive.files else ("sw2",)
+    if f"{group}_centered_w2" in archive.files:
+        metrics = (*metrics, "centered_w2")
+        if sw2.shape != (*shape, 1):
+            raise ValueError("Expected Y-only reference scores for centered W2")
+    if f"{group}_mean_l2" in archive.files:
+        metrics = (*metrics, "mean_l2")
+    if f"{group}_mmd2" in archive.files:
+        metrics = (*metrics, "mmd2")
+    # Y is the final column in old paired archives and the only column now.
+    width = sw2.shape[-1] if sw2.ndim == 3 else 0
+    if width not in (1, 2) or (width == 1 and len(metrics) == 1):
+        raise ValueError(f"Inconsistent reference distances for {group}")
+    error_width = None
+    for metric in metrics:
+        key = f"{group}_{metric}"
+        x = sw2 if metric == "sw2" else archive[key]
+        if metric in HOLDOUT_ERRORS and error_width is None:
+            error_width = 1 if x.shape == (*shape, 1) else 2
+        columns = error_width if width == 2 and metric in HOLDOUT_ERRORS else width
+        if x.shape != (*shape, columns):
+            raise ValueError(f"Inconsistent reference distances for {key}")
+        if metric == "corr_rmse":
+            # Each comparison sample determines eligibility across all replicates.
+            missing = np.isnan(x).all(axis=1)
+            x = x.transpose(0, 2, 1)[~missing]
+        if not np.isfinite(x).all() or (metric != "mmd2" and (x < 0).any()):
+            raise ValueError(f"Invalid reference distances for {key}")
+    return sw2[:, :, -1]
+
+
 def reference_check(old, new):
-    """Check that every sampled C used the same positions within the held-out pools."""
+    """Compare C positions and SW2 across archived and current metric sets."""
     count, gap = 0, 0.0
     with np.load(old) as a, np.load(new) as b:
         groups = {key.removesuffix("_positions") for key in a.files if key.endswith("_positions")}
-        expected = {k + suffix for k in groups for suffix in ("_positions", "_sw2")}
-        if not groups or set(a.files) != expected or set(b.files) != expected:
-            raise ValueError("Different reference groups")
-        for name in a.files:
-            if not name.endswith("_positions"):
-                continue
+        legacy = {f"{k}_{m}" for k in groups for m in ("positions", "sw2")}
+        expanded = {f"{k}_{m}" for k in groups for m in ("positions", *REFERENCE_METRICS)}
+        centered = expanded | {f"{k}_centered_w2" for k in groups}
+        means = centered | {f"{k}_mean_l2" for k in groups}
+        current = means | {f"{k}_mmd2" for k in groups}
+        if not groups or any(set(s.files) not in (legacy, expanded, centered, means, current) for s in (a, b)):
+            raise ValueError("Different or incomplete reference groups")
+        for group in sorted(groups):
+            name = f"{group}_positions"
             pos = a[name]
-            if pos.ndim != 4 or pos.shape[2] != 2 or not np.array_equal(pos, b[name]):
+            if (
+                pos.ndim != 4
+                or not pos.size
+                or pos.shape[2] != 2
+                or not np.array_equal(pos, b[name])
+            ):
                 raise ValueError(f"Different reference cells for {name}")
-            metric = name.removesuffix("_positions") + "_sw2"
-            x, y = a[metric], b[metric]
-            if x.shape != y.shape or x.shape != pos.shape[:-1] or not np.isfinite(x - y).all():
-                raise ValueError(f"Inconsistent reference distances for {name}")
+            x, y = (_checked_sw2(s, group, pos.shape[:2]) for s in (a, b))
             gap = max(gap, float(np.abs(x - y).max()))
             count += pos.shape[0] * pos.shape[1]
-    if not count:
-        raise ValueError("Missing reference draws")
     return {"job": new.parent.name, "reference_draws": count, "max_abs_sw2_gap": gap}
 
 
@@ -102,7 +141,7 @@ def score_check(left, right):
     for key, a in left.items():
         if any(a[k] != right[key][k] for k in ("draw_hash", "noise_hash")):
             raise ValueError(f"Different repeated samples for {key}")
-    for metric in ("centered_sw2", "variance_mae", "zero_mae", "corr_rmse"):
+    for metric in HOLDOUT_ERRORS:
         field = "pop_" + metric
         diffs = []
         for key, a in left.items():
@@ -147,8 +186,13 @@ def summary_changes(original, current, index):
                 raise ValueError("Different retrieval setup")
             yield difference(f"recall_at_1_{x['cells']}", x["recall_at_1"], y["recall_at_1"])
         elif index == 1:
+            if ("input" in x) != ("input" in y):
+                # The historical maximum and its quantile are different endpoints.
+                yield difference("holdout", x["holdout"], y["holdout"])
+                continue
             for key in ("input", "holdout", "t_model", "tau"):
-                yield difference(key, x[key], y[key])
+                if key in x:
+                    yield difference(key, x[key], y[key])
         else:
             if x["metric"] != y["metric"]:
                 raise ValueError("Different comparison metric")

@@ -1,0 +1,8 @@
+_base_: exp_019.yaml
+
+runtime:
+  exp_name: exp_019/mk_mmd
+
+variant:
+  # scDFM uses sigma² = scale * median squared distance in each real sample.
+  scdfm_mmd_scales: [0.5, 1.0, 2.0, 4.0]

@@ -74,7 +74,7 @@ def test_shared_target_resampled_as_a_unit_with_equal_line_weight():
     assert group_average([{"d": None}], [], ["d"]) == [{"d": None}]
 
 
-def test_individual_intervals_and_joint_distance_decision():
+def test_individual_intervals_for_paired_models():
     condition = {"condition": "target", "line": "line"}
     for metric, d in zip(ERRORS, [-1, 2, 0, None]):
         valid = d is not None
@@ -90,16 +90,17 @@ def test_individual_intervals_and_joint_distance_decision():
     assert "corr_rmse" not in samples
 
 
-def test_reference_quantile_and_max_after_averaging():
+def test_reference_quantile_uses_holdout_mean_and_accepts_equality():
     from src.evaluation.pop_reference import threshold
 
-    real = np.column_stack([np.arange(1, 1001), np.zeros(1000)])
-    model = np.mean([[1900, 0], [0, 1900]], axis=0)
+    real = np.arange(1000, 0, -1)[:, None]
+    model = np.mean([[1900], [0]], axis=0)
     result = threshold(model, real, 0.95)
-    assert result["tau"] == result["t_model"] == 950
+    assert result["rank"] == 950
+    assert result["tau"] == result["t_model"] == result["holdout"] == 950
+    assert "input" not in result
     assert result["supported"]
-    assert not threshold([950, 951], real, 0.95)["supported"]
-    assert not threshold([951, 950], real, 0.95)["supported"]
+    assert not threshold([951], real, 0.95)["supported"]
 
 
 def test_reference_disjoint_and_independent():
@@ -136,7 +137,7 @@ class Decoder(torch.nn.Module):
 
 
 def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
-    # The first holdout draw has no variable gene pair, the second has three.
+    # The first holdout draw has no variable selected pair, the second has one.
     x = np.repeat(np.arange(4, dtype="f")[:, None], 3, axis=1)
     line = SimpleNamespace(
         name="example",
@@ -144,7 +145,10 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
         stats_path=tmp_path / "stats.npz",
         x=np.concatenate([x, x * 0 + 4, x + 4]),
     )
-    np.savez(line.stats_path, **identity_stats())
+    # EXP_003/004 compare the two encoders on the training-selected genes
+    # only. Gene 1 has a different variance and zero fraction in the input.
+    line.x[:4, 1] = 1
+    np.savez(line.stats_path, **(identity_stats() | {"selected": np.array([2, 0])}))
     data = SimpleNamespace(cells=4, case="B1", case_index=1)
     ids = np.array([[[0, 1, 2, 3]] * 2, [[4, 5, 6, 7], [8, 9, 10, 11]]])
     monkeypatch.setattr(
@@ -192,6 +196,9 @@ def test_paired_report_with_one_undefined_round(tmp_path, monkeypatch):
     assert row["pop_variance_mae"] == row["baseline_variance_mae"]
     path = dest / "scores.json"
     scores = json.loads(path.read_text())
+    assert scores[0]["variance_mae"] == pytest.approx(5 / 3)
+    assert scores[1]["variance_mae"] == pytest.approx(0)
+    assert [r["zero_mae"] for r in scores] == [0.25, 0.25]
     scores[0]["noise_hash"] = "altered"
     path.write_text(json.dumps(scores))
     with pytest.raises(ValueError, match="Unpaired"):
