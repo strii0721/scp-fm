@@ -24,7 +24,7 @@ def mean_projection(state, scale):
     return state[0, 1 : 1 + len(scale)].double() * scale
 
 
-def project(mu, location, axes):
+def project_mean(mu, location, axes):
     return (np.asarray(mu, dtype="f8") - location) @ axes
 
 
@@ -77,7 +77,7 @@ def replay(cfg, project, split, seed, dest, device):
     loc = base.loc.cpu().numpy().astype("f8")
     axes = base.v.cpu().numpy().astype("f8")
     scale = base.scale
-    direct = project(query.controls.mean(0, dtype="f8"), loc, axes)
+    direct = project_mean(query.controls.mean(0, dtype="f8"), loc, axes)
     recovered = mean_projection(source, scale).cpu().numpy()
     # The encoder projects float32 cells before taking a float64 mean.
     np.testing.assert_allclose(recovered, direct, atol=1e-5, rtol=1e-5)
@@ -108,8 +108,8 @@ def replay(cfg, project, split, seed, dest, device):
         after_means.append(decode_mean(ids))
         prior_means.append(decode_mean(old))
     before = torch.stack(before).cpu().numpy()
-    decoded = project(torch.stack(after_means).cpu().numpy(), loc, axes)
-    archived = project(torch.stack(prior_means).cpu().numpy(), loc, axes)
+    decoded = project_mean(torch.stack(after_means).cpu().numpy(), loc, axes)
+    archived = project_mean(torch.stack(prior_means).cpu().numpy(), loc, axes)
     changes = torch.stack(changes).cpu().numpy()
     if not all(np.isfinite(v).all() for v in (before, decoded, archived)):
         raise FloatingPointError("Non-finite projected endpoint")
@@ -149,7 +149,7 @@ def report(cfg, project, out):
             if sha(src) != read(dest / "replay.json")["models"]["epsilon.npz"]:
                 raise ValueError("Fitted axes changed")
             with np.load(src) as model:
-                y = project(truth, model["location"].astype("f8"), model["loadings"].astype("f8"))
+                y = project_mean(truth, model["location"].astype("f8"), model["loadings"].astype("f8"))
             with np.load(dest / "means.npz") as x:
                 if x["names"].tolist() != names:
                     raise ValueError("Condition order changed")
