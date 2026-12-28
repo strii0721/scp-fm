@@ -157,6 +157,7 @@ def readout(
     anchors=(("comp5158", "comp5158"), ("wide5670_locked", "wide5670")),
 ):
     dest = experiment.origin / panel
+    dest.mkdir(exist_ok=True, parents=True)
     cfg = experiment.config
     _, x, idx, sizes, genes = partition(panel, "validation", True)
     valid = np.flatnonzero(sizes >= 256)
