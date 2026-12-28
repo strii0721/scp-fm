@@ -1,6 +1,6 @@
-_base_: ../../base/sc_fm_norman.yaml
+_base_: ../base/sc_fm_norman.yaml
 runtime:
-  exp_name: exp_001
+  exp_name: exp_080
 source:
   root: outputs/exp_079
   config: configs/experiments/exp_079.yaml

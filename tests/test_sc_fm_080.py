@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.sc_fm.exp_001 import mean_projection, project_mean
+from src.cli.sc_fm.exp_080 import mean_projection, project_mean
 from src.utils.config import load_config
 
 
@@ -23,21 +23,24 @@ def test_readout_recovers_training_axis_means():
 
 
 def test_original_compatibility():
-    cfg = load_config("configs/experiments/sc_fm/exp_001.yaml")
+    cfg = load_config("configs/experiments/exp_080.yaml")
     original = load_config(cfg["source"]["config"])
     assert cfg["cellflow"] == original["cellflow"]
-    assert cfg["runtime"]["output_root"] != original["runtime"]["output_root"]
+    assert cfg["runtime"]["output_root"] == original["runtime"]["output_root"] == "outputs"
+    assert cfg["runtime"]["exp_name"] == "exp_080"
+    assert original["runtime"]["exp_name"] == "exp_079"
+    assert cfg["source"]["root"] == "outputs/exp_079"
     assert cfg["seeds"] == original["seeds"]
 
 
 def test_replay_saved_identity_flow(tmp_path, monkeypatch):
-    from src.cli.sc_fm import exp_001 as task
+    from src.cli.sc_fm import exp_080 as task
     from src.data.scp_fm.epsilon_cellflow import Query
     from src.nn.pop_fm.epsilon import PopFMBlocks
     from src.nn.sc_fm.epsilon_flow import EpsilonVelocity
     from src.review.epsilon.shared import hash_array
 
-    cfg = load_config("configs/experiments/sc_fm/exp_001.yaml")
+    cfg = load_config("configs/experiments/exp_080.yaml")
     cfg["sc_fm"].update(model_dim=16, num_heads=2, num_layers=1, control_features=5)
     names = tuple(f"g{i}" for i in range(23))
     x = np.random.default_rng(43).random((36, 23), dtype=np.float32)
