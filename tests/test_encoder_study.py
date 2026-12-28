@@ -7,11 +7,11 @@ import pytest
 import torch
 from torch.nn.functional import cross_entropy
 
-from src.cli.pop_fm.encoder.exp_082 import jobs
+from src.cli.pop_fm.encoder.exp_082 import jobs, training_config
 from src.cli.pop_fm.encoder.train import fit
 from src.data.pop_fm.encoder_simulation import balanced_masks, coefficients, simulate
 from src.nn.pop_fm.alpha.encoder_study import build_encoder, retrieval_loss
-from src.utils.config import load_config
+from src.utils.config import load_config, save_effective_config
 from src.utils.io import read_json
 
 
@@ -113,3 +113,19 @@ def test_partition_and_fit(cfg, tmp_path):
         )
         val.add(result["validation_plan"])
     assert len(val) == 1
+
+
+def test_migrated_training_config(tmp_path, cfg):
+    root = tmp_path / "exp_082"
+    assert training_config(root, cfg) == cfg
+    previous = {**cfg, "runtime": {**cfg["runtime"], "exp_name": "exp_079"}}
+    with pytest.raises(ValueError, match="output directory"):
+        training_config(tmp_path / "exp_079", previous)
+    save_effective_config(cfg, root / "config.yaml")
+    save_effective_config(previous, root / "provenance/config.yaml")
+    assert training_config(root, cfg) == previous
+    with pytest.raises(ValueError, match="Archive"):
+        training_config(root, {**cfg, "cells": cfg["cells"] + 1})
+    save_effective_config(previous, root / "config.yaml")
+    with pytest.raises(ValueError, match="Archive"):
+        training_config(root, cfg)

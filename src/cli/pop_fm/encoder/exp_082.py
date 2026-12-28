@@ -24,6 +24,24 @@ TRAIN_SOURCES = (
 )
 
 
+def training_config(root, cfg):
+    """Preserve the input to the original fit signature after renumbering."""
+    if cfg["runtime"]["exp_name"] != "exp_082" or root.name != "exp_082":
+        raise ValueError("EXP_082 requires its own output directory")
+    archive = root / "provenance" / "config.yaml"
+    if not archive.exists():
+        return cfg
+    original = load_config(archive)
+    runtime = original["runtime"]
+    if (
+        runtime["exp_name"] != "exp_079"
+        or {**original, "runtime": {**runtime, "exp_name": "exp_082"}} != cfg
+        or load_config(root / "config.yaml") != cfg
+    ):
+        raise ValueError("Archive does not match the registered encoder study")
+    return original
+
+
 def jobs(cfg, chosen, index, count):
     registered = [
         (method, seed)
@@ -97,7 +115,7 @@ def main():
     rt = cfg["runtime"]
     root = args.project.resolve() / rt["output_root"] / rt["exp_name"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    signature = tag([cfg, {p: sha(p) for p in TRAIN_SOURCES}])
+    signature = tag([training_config(root, cfg), {p: sha(p) for p in TRAIN_SOURCES}])
     if args.stage == "prepare":
         prepare(cfg, root, signature, revision)
         return
