@@ -1,4 +1,4 @@
-"""SCP-FM EXP_001: true out-of-condition perturbation prediction on CellFlow Norman."""
+"""EXP_079: true out-of-condition perturbation prediction on CellFlow Norman."""
 
 import argparse
 from pathlib import Path
@@ -9,7 +9,6 @@ from src.cli.epsilon_sc_train import fit
 from src.data.epsilon_cellflow import prepare
 from src.review.shared import guard, read, save, tag
 from src.utils.config import load_config
-from src.utils.scp_archive import relocated
 
 
 def check_training(cfg, out):
@@ -38,7 +37,7 @@ def partition(cfg, jobs, index, count):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--config", default="configs/experiments/scp_fm/exp_001.yaml")
+    p.add_argument("--config", default="configs/experiments/exp_079.yaml")
     p.add_argument("--project", type=Path, default=Path.cwd())
     p.add_argument(
         "--stage",
@@ -53,11 +52,6 @@ def main():
     project = args.project.resolve()
     out = project / cfg["runtime"]["output_root"] / cfg["runtime"]["exp_name"]
     out.mkdir(parents=True, exist_ok=True)
-    if (out / "config.json").is_file():
-        stored = read(out / "config.json")
-        if relocated(stored) != cfg:
-            raise ValueError("Output directory belongs to another configuration")
-        cfg = stored  # archived checkpoints are keyed by their unmodified config
     if args.stage == "prepare":
         with guard(out / ".prepare"):
             if (out / "config.json").exists() and cfg != read(out / "config.json"):

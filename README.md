@@ -2,7 +2,28 @@
 
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
-SCP-FM EXP_001 evaluates both stages together on CellFlow's five Norman splits.
+EXP_079 evaluates both stages together on CellFlow's five Norman splits.
+
+## Experiment numbers
+
+All three experiment directories share one chronological sequence. Keep the
+Markdown record in the directory of the module being tested. Check all three
+directories before allocating a number, including registered studies that
+have no saved outputs. A revision of an existing experiment keeps its number.
+
+| Record directory | Branch | Study |
+| --- | --- | --- |
+| `experiments/` | `exp/scp-fm/079` | End-to-end Norman perturbation prediction |
+| `SC-FM/experiments/` | `exp/sc-fm/080` | Mean expression before and after decoding |
+| `SC-FM/experiments/` | `exp/sc-fm/081` | Mean-space prediction |
+| `Pop-FM/experiments/` | `exp/pop-fm/082` | Population encoder retrieval and distance preservation |
+
+Use the corresponding experiment branch for its full implementation. The
+entry point and configuration for these studies are `tasks/exp_NNN.sh` and
+`configs/experiments/exp_NNN.yaml`. Logs and artifacts go directly in
+`logs/exp_NNN/` and `outputs/exp_NNN/`. For migrated runs, keep the original
+training configuration in the run's `provenance/` directory when its paths or
+number have changed. The recorded model and score identities depend on it.
 
 ## SCP-FM prediction on Norman
 
@@ -10,12 +31,12 @@ Place the [original H5AD](https://ndownloader.figshare.com/files/39756463)
 in `data/CellFlow/norman2019_biolord.h5ad`. The project root holds data,
 logs and outputs. In a Git worktree, the launcher defaults to the main
 checkout as the project root. Override it with `--project PATH`.
-The dataset cache is configured in `configs/experiments/scp_fm/exp_001.yaml`.
+The dataset cache is configured in `configs/experiments/exp_079.yaml`.
 Use a CUDA node with bfloat16 support and a frozen uv environment.
 
 ```bash
 uv sync --frozen
-tasks/scp_fm/exp_001.sh --gpus 0,1,2,3
+tasks/exp_079.sh --gpus 0,1,2,3
 ```
 
 The stages are `prepare`, `train`, `predict`, `score` and `summary`.
@@ -29,9 +50,9 @@ PCA axes are used for scoring only.
 
 The per-fit `predictions.npy` stores indices in the expression dictionary
 in `epsilon.npz` before resampling. The seeds in the configuration reproduce
-each of the ten 500-cell draws. See `outputs/scp_fm/exp_001/summary/results.csv`
+each of the ten 500-cell draws. See `outputs/exp_079/summary/results.csv`
 for the final scores and `condition_scores.csv` for the individual results.
-Run `uv run --frozen python scripts/verify_scp_fm_001.py --project <root>`
+Run `uv run --frozen python scripts/verify_exp_079.py --project <root>`
 on the node to check every score against the original H5AD and archived
 predictions. The audit also checks the definition of energy distance
 by explicitly averaging pairwise squared distances on 60 examples.

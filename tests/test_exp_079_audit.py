@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-from scripts.verify_scp_fm_001 import (
+from scripts.verify_exp_079 import (
     expected_group,
     independent_metrics,
     pairwise,
