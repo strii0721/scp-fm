@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def measured(bank, c, ids):
 
 def continuous(bank, x, ld=None, extra=None, simulation=True):
     """Lift log-expression groups with known total depth, or freeze nuisance columns."""
-    m = bank["psi"]
+    m = next(iter(bank.values()))
     b = m.field.codec.model.codec.basis
     l = len(x)
     if ld is None:
@@ -85,12 +86,18 @@ def continuous(bank, x, ld=None, extra=None, simulation=True):
     ) / stats.scale
     high = np.stack([stats.vector(h, "mixed") for h in points])
     keys = []
-    shared = m.field.codec.model.codec.combine(mean, tail)
+    composition = None
     for name, m in bank.items():
         b = m.field.codec.model.codec
-        y = b.combine(mean, tail) if name == "b5314" else shared
+        y = b.combine(mean, tail)
         main = m.chart.cross.take(y)
-        h = high if name == "psi" else m.chart.projection.take(high)
+        if hasattr(m.chart, "profile"):
+            profile = m.chart.profile
+            if composition is None:
+                composition = np.stack([profile.encode(a) for a in x])
+            h = np.column_stack([m.chart.core.projection.take(high), composition])
+        else:
+            h = high if name == "psi" else m.chart.projection.take(high)
         z = np.concatenate([main, h], -1).astype("f")
         assert z.shape == (l, m.width)
         keys.extend([z, m.coordinates(z)])
@@ -108,7 +115,7 @@ def check(bank, c, idx):
         np.testing.assert_allclose(x, z, rtol=1e-4, atol=1e-4)
 
 
-def run(pair):
+def run(pair, out=out):
     li, r = pair
     line, sim, masks, ref, bank, c = jobs[li]
     ids = line.real("test", cfg)[1][r].transpose(1, 0, 2)
@@ -131,7 +138,7 @@ def run(pair):
     return pair
 
 
-def summarize():
+def summarize(out=out, arms=arms):
     scores, targets, lines = [], [], []
     for li, (_, _, _, ref, _, _) in jobs.items():
         records = [
@@ -174,7 +181,7 @@ def summarize():
     (out / "geometry.json").write_text(json.dumps(result, indent=2))
 
 
-def main():
+def main(out=out, arms=arms, assets=assets):
     torch.set_num_threads(1)
     out.mkdir(parents=True, exist_ok=True)
     base = source / "reference"
@@ -203,9 +210,9 @@ def main():
             for i in jobs
             if "--resume" not in sys.argv or not (out / f"geo_{i}_{r}.npz").exists()
         ]
-        for pair in p.imap_unordered(run, todo):
+        for pair in p.imap_unordered(partial(run, out=out), todo):
             print("scored", pair, flush=True)
-    summarize()
+    summarize(out, arms)
 
 
 if __name__ == "__main__":

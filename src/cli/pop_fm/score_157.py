@@ -2,6 +2,7 @@
 
 import json
 import os
+from functools import partial
 from multiprocessing import get_context
 
 import numpy as np
@@ -71,7 +72,7 @@ def stability(m, x, seed, repeats=192):
     )
 
 
-def job(item):
+def job(item, out=out):
     li, role, name = item
     bank, c, part = pools[li]
     ctrl = cfg["preprocess"]["control_label"]
@@ -81,7 +82,7 @@ def job(item):
     return item, r["cells"], r["max_err"]
 
 
-if __name__ == "__main__":
+def main(out=out, assets=assets):
     out.mkdir(parents=True, exist_ok=True)
     tasks = []
     for li, line in enumerate(load_lines(cfg)):
@@ -89,5 +90,9 @@ if __name__ == "__main__":
         pools[li] = bank, c, line.part
         tasks.extend((li, role, k) for role in ["fit", "validation"] for k in bank)
     with get_context("fork").Pool(int(os.environ.get("WORKERS", 4))) as pool:
-        for i in pool.imap_unordered(job, tasks):
+        for i in pool.imap_unordered(partial(job, out=out), tasks):
             print(i, flush=True)
+
+
+if __name__ == "__main__":
+    main()
