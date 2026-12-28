@@ -182,10 +182,13 @@ class Coordinates:
 
 
 class AugmentedFlow(ProfileFlow):
+    observation_type = Observations
+    chart_type = Coordinates
+
     @cached_property
     def chart(self):
         u = self.field.codec
-        return Coordinates(
+        return self.chart_type(
             ProfileCoordinates.build(u, self.stats), u.model.codec, u.hist
         )
 
@@ -208,7 +211,7 @@ class AugmentedFlow(ProfileFlow):
         margin, rel, style, level = (
             (None, None, "fixed", 1.0) if marginal is None else marginal
         )
-        op = Observations(
+        op = cls.observation_type(
             u.hist.axes, u.hist.profile, curve, spectra, margin, rel, style, level
         )
         codec = replace(u, hist=op)
@@ -227,7 +230,7 @@ class AugmentedFlow(ProfileFlow):
         target = raw(train["full"], train["high"], profiles["full"], t, 1)
         index = g.train["idx"]
         direct = train["full"][np.arange(len(index)), 0, index]
-        chart = Coordinates(parent.chart, g.codec, op)
+        chart = cls.chart_type(parent.chart, g.codec, op)
         field = Phi.fit(
             codec,
             ctrl,
@@ -249,7 +252,7 @@ class AugmentedFlow(ProfileFlow):
             u, v, r = [f[k].item() for k in ["local", "depth", "residual"]]
         if not r:
             raise ValueError("Expected residual shape chart")
-        field = Phi.load(p, Allocated, Graph, Observations)
+        field = Phi.load(p, Allocated, Graph, cls.observation_type)
         m = cls(field, DepthLocal.load(p / "local.npz"), u, v, True)
         if (
             m.width != m.chart.width

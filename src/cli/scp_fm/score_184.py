@@ -30,23 +30,28 @@ def variants(k, swap=False):
             yield k + "_source", None
 
 
-def arms(swap):
+def arms(swap, configs=configs, variants=variants):
     return [a for k in configs for a, _ in variants(k, swap)]
 
 
 class Compare(Experiment):
+    config = configs
+    origin = out
+    load = staticmethod(load)
+    variants = staticmethod(variants)
+
     def __init__(self, path, idx, genes, arms):
         super().__init__(path, idx, genes, arms)
         self.fields = {}
-        for k in configs:
-            m = load(k, out / path.name)
+        for k in self.config:
+            m = self.load(k, self.origin / path.name)
             self.fields[k] = (m, *m.prepare(self.names))
 
     def generate(self, i, source, draw):
         for key, (m, c, d) in self.fields.items():
             z = m.coordinates(m.encode(source))
             v = m.transport(z, (c[i], d[i]))
-            for name, kwargs in variants(key, True):
+            for name, kwargs in self.variants(key, True):
                 if kwargs is None:
                     u = v.copy()
                     j = m.chart.op.nm
@@ -56,12 +61,26 @@ class Compare(Experiment):
                     yield name, m.decode(v, draw, **kwargs)
 
 
-def prediction(panel, workers):
-    dest = out / panel
-    run(panel, root / panel, dest, "validation", workers, arms(True), Compare)
+def prediction(
+    panel,
+    workers,
+    experiment=Compare,
+    reference=old,
+    anchors=("comp5158", "wide5670_locked"),
+):
+    dest = experiment.origin / panel
+    run(
+        panel,
+        root / panel,
+        dest,
+        "validation",
+        workers,
+        arms(True, experiment.config, experiment.variants),
+        experiment,
+    )
     a = np.load(dest / "evaluation.npz")
-    b = np.load(old / panel / "evaluation.npz")
-    for k in ["comp5158", "wide5670_locked"]:
+    b = np.load(reference / panel / "evaluation.npz")
+    for k in anchors:
         i, j = list(a["arms"]).index(k), list(b["arms"]).index(k)
         np.testing.assert_array_equal(a["hashes"][..., i], b["hashes"][..., j])
         np.testing.assert_allclose(a["scores"][:, i], b["scores"][:, j], atol=1.0e-7)
@@ -93,7 +112,7 @@ def test(task):
         z = np.stack([m.encode(c) for c in x])
         u, v = [m.coordinates(t) for t in z]
         codes.append((z, np.stack([u, v])))
-        for name, kwargs in variants(key):
+        for name, kwargs in memo["variants"](key):
             f, _, _ = m.targets(u, **kwargs)
             g = len(m.genes)
             marg = dict(
@@ -124,13 +143,21 @@ def test(task):
     return task, (np.asarray(rows), codes)
 
 
-def readout(panel, workers):
-    dest = out / panel
+def readout(
+    panel,
+    workers,
+    experiment=Compare,
+    reference=old,
+    anchors=(("comp5158", "comp5158"), ("wide5670_locked", "wide5670")),
+):
+    dest = experiment.origin / panel
+    cfg = experiment.config
     _, x, idx, sizes, genes = partition(panel, "validation", True)
     valid = np.flatnonzero(sizes >= 256)
     tasks = [(i, s) for s in seeds for i in valid]
     memo.update(
-        models={k: load(k, dest) for k in configs},
+        models={k: experiment.load(k, dest) for k in cfg},
+        variants=experiment.variants,
         cells=x,
         idx=idx,
         sizes=sizes,
@@ -139,19 +166,19 @@ def readout(panel, workers):
     )
     with get_context("fork").Pool(workers) as pool:
         data = dict(jobs(pool, test, tasks))
-    labels = arms(False)
+    labels = arms(False, cfg, experiment.variants)
     v = np.stack([data[t][0] for t in tasks]).reshape(
         len(seeds), len(valid), len(labels), 2, -1
     )
     hits = np.stack(
         [
             [recall(np.stack([data[t][1][j][i] for t in tasks])) for i in range(2)]
-            for j in range(len(configs))
+            for j in range(len(cfg))
         ]
     )
-    ref = np.load(old / panel / "readout.npz")
+    ref = np.load(reference / panel / "readout.npz")
     np.testing.assert_array_equal(genes[idx[valid]], ref["names"])
-    for name, k in [("comp5158", "comp5158"), ("wide5670_locked", "wide5670")]:
+    for name, k in anchors:
         i, j = labels.index(name), list(ref["arms"]).index(k)
         np.testing.assert_allclose(
             v[:, :, i, :, :20], ref["values"][:, :, j], atol=1.0e-7
@@ -160,7 +187,7 @@ def readout(panel, workers):
     np.savez(
         dest / "readout.npz",
         arms=labels,
-        keys=list(configs),
+        keys=list(cfg),
         names=genes[idx[valid]],
         seeds=seeds,
         values=v,
