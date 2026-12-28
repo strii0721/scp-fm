@@ -33,3 +33,21 @@ def test_spectrum(mode, residual, tmp_path):
         sp.solve(y, depth, z[:-1])
     with pytest.raises(ValueError):
         Spectrum.fit(v, -1)
+
+
+@pytest.mark.parametrize("k", [3, 7, 16, 48])
+def test_protected_leading_axes(k):
+    r = np.random.default_rng(507)
+    x = r.normal(size=(128, 48))
+    op = Spectrum.fit(x, 128)
+    x[:, 3] = x[:, 0] + x[:, 1]
+    y = x[:, 2].copy()
+    goal = op.encode(r.normal(size=(128, 48)))
+    u, _ = op.solve(x, y, goal, preserve=k)
+    np.testing.assert_array_equal(u[:, :k], x[:, :k])
+    np.testing.assert_allclose(u.T @ u, x.T @ x, atol=1.0e-8)
+    np.testing.assert_allclose(y @ u, y @ x, atol=1.0e-8)
+    if k < 48:
+        assert np.linalg.norm(u - x) > 0.01
+    with pytest.raises(ValueError):
+        op.solve(x, y, goal, preserve=55)

@@ -218,6 +218,7 @@ class SpectralFlow(ProfileFlow):
         profile_sweeps=1,
         spectral=1.0,
         steps=24,
+        preserve=0,
     ):
         full, h = self.lift(y, fix)
         reader = self.codec.reader(h, seed, n)
@@ -225,7 +226,7 @@ class SpectralFlow(ProfileFlow):
 
         def transform(v, depth):
             return self.chart.spectrum.solve(
-                v, depth, self.spectral_at(y), spectral, steps
+                v, depth, self.spectral_at(y), spectral, steps, preserve
             )[0]
 
         u = reader.shape(init, full, sweeps, projection=transform if spectral else None)
