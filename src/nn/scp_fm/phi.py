@@ -222,7 +222,7 @@ class Phi:
         )
 
     @classmethod
-    def load(cls, path, codec_cls=Adaptive):
+    def load(cls, path, codec_cls=Adaptive, cross_cls=Cross, histogram_cls=Histograms):
         p = Path(path)
         with np.load(p / "descriptor.npz", allow_pickle=False) as f:
             d = dict(f)
@@ -233,11 +233,11 @@ class Phi:
             d.pop("genes"),
             d.pop("baseline"),
             dict(control=None, idx=d["idx"], profiles=d["profiles"]),
-            Cross.load(p / "cross.npz"),
+            cross_cls.load(p / "cross.npz"),
             d["beta"],
         )
         codec = Upsilon(
-            m, Hurdle.load(p / "hurdle.npz"), Histograms.load(p / "hist.npz"), None
+            m, Hurdle.load(p / "hurdle.npz"), histogram_cls.load(p / "hist.npz"), None
         )
         with np.load(p / "velocity.npz", allow_pickle=False) as f:
             state = dict(f)
