@@ -46,7 +46,7 @@ def case():
 
 
 def test_frozen_code_roundtrip(case):
-    codec, data, cfg = case
+    codec, data, _ = case
     h, values = cell_features(codec, torch.tensor(data.expression), 10)
     ids = torch.tensor([[1, 4, 5, 6, 7, 8], [24, 24, 29, 30, 31, 31]])
     for rows, packed in zip(ids, batched_codes(h, values, ids), strict=True):
@@ -128,3 +128,102 @@ def test_all_models_covered():
     cfg = load_config("configs/experiments/exp_079.yaml")
     ids = [z for i in range(4) for z in partition(cfg, "all", i, 4)]
     assert len(set(ids)) == len(ids) == 15
+
+
+def test_locked_predictions_full_scoring_and_integrity(tmp_path, case, monkeypatch):
+    """Run the inference and scoring stages separately on held-out synthetic rows."""
+    from types import SimpleNamespace
+
+    from src.evaluation import epsilon_cellflow as ev
+    from src.evaluation.cellflow import GROUPS
+    from src.review.shared import read, save, sha, tag
+
+    codec, train, cfg = case
+    cfg["cellflow"].update(splits=[1], test_conditions=[4])
+    cfg.update(seeds=[17])
+    cfg["evaluation"].update(cells=6, rounds=2)
+    dest = tmp_path / "split_1/seed_17"
+    dest.mkdir(parents=True)
+    codec.save(dest / "epsilon.npz")
+    rng = np.random.default_rng(712)
+    x = rng.random((40, 23), dtype="f4")
+    x[x < 0.4] = 0
+    val = Query(x[:6], ("g9+g12", "g10+ctrl"))
+    query = Query(x[:6], ("g11+g12", "g12+g13", "g15+g9", "g17+ctrl"))
+    truth = x[6:12].reshape(2, 3, -1).mean(1)
+    run = tag([cfg, 1, 17])
+    stats = train_velocity(codec, train, val, truth, cfg, 17, dest, run)
+    save(
+        dest / "trained.json",
+        dict(
+            stats,
+            run_id=run,
+            split=1,
+            seed=17,
+            host="toy",
+            gpu=-1,
+            sha={n: sha(dest / n) for n in ["epsilon.npz", "velocity.pt"]},
+        ),
+    )
+    # No test response or test PCA is available to the generator.
+    monkeypatch.setattr(
+        ev, "test_query", lambda *a: (query, train.genes, train.symbols)
+    )
+    ev.generate(cfg, tmp_path, 1, 17, dest, torch.device("cpu"))
+    support = np.load(dest / "predictions.npy")
+    predictions = ev.predict_round(
+        support,
+        codec._net.tree.centers.numpy(),
+        query.targets,
+        23,
+        cfg["evaluation"],
+        1,
+        17,
+        0,
+    )
+    assert all(v.shape == (6, 23) for v in predictions.values())
+    group_labels = dict(zip(query.targets, GROUPS, strict=True))
+    test_rows = {
+        k: np.arange(12 + i * 7, 19 + i * 7) for i, k in enumerate(query.targets)
+    }
+    benchmark = SimpleNamespace(
+        x=x,
+        groups=group_labels,
+        test=test_rows,
+        heldout_controls=np.arange(6),
+        pca=np.eye(23)[:, :10],
+        train=dict.fromkeys(train.labels),
+    )
+    monkeypatch.setattr(
+        ev,
+        "verified_split",
+        lambda *a: (benchmark, train.labels, train.genes, None, None),
+    )
+    ev.score(cfg, tmp_path, 1, 17, dest)
+    ev.summary(cfg, tmp_path, tmp_path)
+    results = read(tmp_path / "summary/results.json")
+    assert results["condition_scores"] == 8 and results["models"] == 1
+    assert results["group_counts"] == dict.fromkeys(GROUPS, 1)
+    assert results["sources_with_negative_modes"] == 0
+    assert results["endpoints"] == 4
+    for j, name in enumerate(query.targets):
+        r = x[test_rows[name]].astype("f8").mean(0)
+        controls = x[:6].astype("f8").mean(0)
+        expected_r2 = 1 - np.sum((controls - r) ** 2) / np.sum((r - r.mean()) ** 2)
+        assert results["methods"]["control"]["r2_" + GROUPS[j]] == pytest.approx(
+            expected_r2
+        )
+        assert results["methods"]["control"]["e_" + GROUPS[j]] == pytest.approx(
+            2 * ((controls - r)[:10] ** 2).sum()
+        )
+    (dest / "round_01/results.csv").write_text("invalid")
+    with pytest.raises(ValueError, match="Modified result"):
+        ev.summary(cfg, tmp_path, tmp_path)
+
+
+def test_original_test_inputs_not_needed_before_15_checkpoints(tmp_path):
+    from src.cli.exp_079 import check_training
+
+    cfg = load_config("configs/experiments/exp_079.yaml")
+    with pytest.raises(ValueError, match="Incomplete training"):
+        check_training(cfg, tmp_path)

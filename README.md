@@ -2,7 +2,36 @@
 
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
-The Pop-FM validation tasks in this checkout cover the first stage only.
+EXP_079 evaluates both stages together on CellFlow's five Norman splits.
+
+## SCP-FM prediction on Norman
+
+Place the [original H5AD](https://ndownloader.figshare.com/files/39756463)
+in `data/CellFlow/norman2019_biolord.h5ad`. The project root holds data,
+logs and outputs. In a Git worktree, the launcher defaults to the main
+checkout as the project root. Override it with `--project PATH`.
+The dataset cache is configured in `configs/experiments/exp_079.yaml`.
+Use a CUDA node with bfloat16 support and a frozen uv environment.
+
+```bash
+uv sync --frozen
+tasks/exp_079.sh --gpus 0,1,2,3
+```
+
+The stages are `prepare`, `train`, `predict`, `score` and `summary`.
+Use `--stage` to run them separately. The preparation checks the data
+and row order against EXP_020 and EXP_070. Training fits epsilon on the
+training cells, freezes it and trains a conditional SC-FM velocity model.
+Each of the 15 validation-selected checkpoints must cover every training
+cell and perturbation before inference. Prediction consumes 500 held-out
+control cells and the requested targets. Test responses and the benchmark
+PCA axes are used for scoring only.
+
+The per-fit `predictions.npy` stores indices in the expression dictionary
+in `epsilon.npz` before resampling. The seeds in the configuration reproduce
+each of the ten 500-cell draws. See `outputs/exp_079/summary/results.csv`
+for the final scores and `condition_scores.csv` for the individual results.
+The CellFlow reference is taken from the [authors’ numerical results](https://github.com/theislab/cellflow_reproducibility/blob/b93f5d4e1c46b52166d025257cce4782359c362b/suppl_fig/norman/downstream_analysis/get_numerical_values_for_text.ipynb).
 
 ## Reusable epsilon checkpoint
 
@@ -305,7 +334,7 @@ remaining 60% are unused. All four tests use held-out knockdowns only.
 The original sampling indices are reserved so that excluding controls leaves
 the knockdown cells, noise and reference samples unchanged.
 The test pools have independent random streams. All tasks share the first
-20 pairs of 128 cells per knockdown. No task trains SC-FM.
+20 pairs of 128 cells per knockdown. These four tasks evaluate Pop-FM alone.
 
 ## Node commands
 
