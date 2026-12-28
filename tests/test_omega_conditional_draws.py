@@ -35,3 +35,32 @@ def test_distribution_scores():
         np.testing.assert_allclose(crps(x, v)[k], energy(x[:, k], v[k]))
     with pytest.raises(ValueError):
         crps(x[:1], v)
+
+
+def test_two_draw_energy():
+    from src.evaluation.pop_fm.ensemble import paired_statistic
+
+    rng = np.random.default_rng(0)
+
+    def draw():
+        return {
+            k: rng.normal(size=8)
+            for k in [
+                "mean",
+                "zero",
+                "var",
+                "corr",
+                "props",
+                "local",
+                "detected",
+                "proj",
+            ]
+        }
+
+    a, b, c, d = [draw() for i in range(4)]
+    x = np.stack([a["mean"], b["mean"]])
+    v = paired_statistic(a, b, c, d, np.array_split(np.arange(8), 4))
+    np.testing.assert_allclose(v[0], (energy(x, c["mean"]) + energy(x, d["mean"])) / 2)
+    np.testing.assert_allclose(
+        v[1], (crps(x, c["mean"]) + crps(x, d["mean"])).mean() / 2
+    )
