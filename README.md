@@ -1,5 +1,7 @@
 # SCP-FM
 
+See [THETA.md](THETA.md) for the validated population codec and field scaling on this branch.
+
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 
