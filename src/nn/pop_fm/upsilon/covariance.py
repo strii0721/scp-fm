@@ -166,7 +166,11 @@ class Cross:
         m[..., -1] -= self.ld
         raw = c + m[..., :, None] * m[..., None, :]
         i, l = np.triu_indices(self.p)
-        return np.concatenate((z[..., : j + 2], raw[..., i[:-1], l[:-1]]), axis=-1)
+        # The PSD floor can also change depth variance at singular inputs.
+        ld2 = c[..., -1, -1] + z[..., j].astype(float) ** 2
+        return np.concatenate(
+            (z[..., : j + 1], ld2[..., None], raw[..., i[:-1], l[:-1]]), axis=-1
+        )
 
     def convert(self, x, inverse=False):
         """Keep the absolute depth coordinate layout of the linear velocity fitter."""

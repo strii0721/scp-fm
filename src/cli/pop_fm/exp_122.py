@@ -61,15 +61,22 @@ def main():
     a, c = C[:, :, -1], C[:, :, 0]
     result = {}
     data = []
+    regular = np.linalg.eigvalsh(S)[..., 0] > 1e-7
+    diagnostics = {}
     for style in ["ordered", "learned"]:
         for k in ranks:
             model = Cross.fit(k, style, S[:, 0], S[:, 1:], b.basis.log_depth)
             key = f"{style}{k}"
             model.save(out / f"{key}.npz")
-            h = model.take(z[:10, 1])
+            h = model.take(z)
             u = model.convert(h)
-            np.testing.assert_allclose(model.take(model.expand(h)), h, atol=1e-7)
-            np.testing.assert_allclose(model.convert(u, True), h, atol=1e-7)
+            mismatch = []
+            for check in [model.take(model.expand(h)), model.convert(u, True)]:
+                e = np.max(np.abs(check - h), axis=-1)
+                np.testing.assert_array_less(e[regular], 1e-7)
+                assert np.isfinite(e).all()
+                mismatch.append(e)
+            diagnostics[key] = np.stack(mismatch)
             x = model.approximate(a)
             if k == 48:
                 np.testing.assert_allclose(x, a, atol=1e-5)
@@ -88,6 +95,7 @@ def main():
             )
             result[key] = val
             print(key, val["fields"], np.round(list(val.values())[2:], 5))
+    np.savez(out / "roundtrip.npz", regular=regular, **diagnostics)
     minimum = result["ordered48"]["recall"] - 0.03
     for k, r in result.items():
         r["eligible"] = (
