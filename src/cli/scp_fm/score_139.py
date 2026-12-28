@@ -58,10 +58,10 @@ def recall(x):
     return np.array(result)
 
 
-def observed(panel, workers):
+def observed(panel, workers, keys=keys, out=out, factory=Five):
     _, x, idx, sizes, genes = partition(panel, "validation", True)
     valid = np.flatnonzero(sizes >= 256)
-    exp = Five(root / panel, idx, genes, keys)
+    exp = factory(root / panel, idx, genes, keys)
     memo.update(exp=exp, cells=x, edges=np.r_[0, np.cumsum(sizes)], sizes=sizes)
     tasks = [(i, seed, r) for seed in seeds for r in range(2) for i in valid]
     result = {}
