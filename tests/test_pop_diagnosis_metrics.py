@@ -3,7 +3,7 @@ import pytest
 import torch
 from scipy.stats import false_discovery_control, mannwhitneyu
 
-from src.evaluation.pop_diagnosis import (
+from src.evaluation.pop_fm.reconstruction.pop_diagnosis import (
     DE,
     Sample,
     comparison,

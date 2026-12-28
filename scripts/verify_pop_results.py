@@ -11,10 +11,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.cli.eval_pop_fm import summarize, write_csv
-from src.cli.pop_checkpoint import training_key, verify_fit
-from src.cli.preprocess import read_manifest
-from src.cli.run_pop_fm_val import job_id
+from src.cli.pop_fm.eval_pop_fm import summarize, write_csv
+from src.cli.pop_fm.pop_checkpoint import training_key, verify_fit
+from src.cli.pop_fm.run_pop_fm_val import job_id
+from src.preprocess.pop_fm.cache import read_manifest
 from src.utils.config import load_config
 
 

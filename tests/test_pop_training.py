@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli import pop_checkpoint, train_pop_ae
-from src.cli.pop_checkpoint import checkpoint, verify_fit
-from src.evaluation.pop_monitor import monitor, validation_pairs
+from src.cli.pop_fm import pop_checkpoint, train_pop_ae
+from src.cli.pop_fm.pop_checkpoint import checkpoint, verify_fit
+from src.evaluation.pop_fm.pop_monitor import monitor, validation_pairs
 from src.utils.config import load_config
 
 
@@ -247,7 +247,7 @@ def test_verify_archived_training_code_without_reusing_it(monkeypatch):
     current = pop_checkpoint.training_key(cfg, job, "data")
     revision = "a" * 40
 
-    def source_at_revision(cmd, cwd):
+    def source_at_revision(cmd, cwd, **kwargs):
         assert cmd[:2] == ["git", "show"]
         commit, source = cmd[2].split(":")
         assert commit == revision

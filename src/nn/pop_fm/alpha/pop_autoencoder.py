@@ -1,0 +1,92 @@
+"""Stage-one training on a single population, conditional on its own representation."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import torch
+from torch import nn
+
+from src.nn.pop_fm.alpha.baselines import MeanEncoder
+from src.nn.pop_fm.alpha.flow_decoder import ConditionalFlowDecoder
+from src.nn.pop_fm.alpha.pop_encoder import PopulationEncoder
+
+
+def build_population_encoder(gene_dim: int, cfg: dict[str, Any]) -> PopulationEncoder:
+    """Build the shared Pop-FM encoder without constructing a decoder."""
+    return PopulationEncoder(
+        gene_dim=gene_dim,
+        num_centers=cfg.get("num_centers", 32),
+        latent_dim=cfg.get("latent_dim", 512),
+        hidden_dim=cfg.get("enc_hidden_dim", 768),
+        num_mlp_layers=cfg.get("enc_layers", 2),
+        use_fourier_features=cfg.get("use_fourier_features", False),
+        fourier_dim=cfg.get("fourier_dim", 256),
+        fourier_sigma=cfg.get("fourier_sigma", 1.0),
+        normalize_keys=cfg.get("normalize_keys", False),
+    )
+
+
+class PopAutoencoder(nn.Module):
+    def __init__(self, gene_dim: int, model_cfg: dict[str, Any], method: str = "pop"):
+        super().__init__()
+        c = model_cfg
+        centers, width = c.get("num_centers", 32), c.get("latent_dim", 512)
+        # Identical initial decoder parameters across methods for a fixed seed.
+        self.decoder = ConditionalFlowDecoder(
+            gene_dim=gene_dim,
+            num_centers=centers,
+            latent_dim=width,
+            model_dim=c.get("dec_model_dim", 512),
+            num_layers=c.get("dec_layers", 3),
+            num_heads=c.get("dec_heads", 8),
+            mlp_ratio=c.get("dec_mlp_ratio", 2.0),
+            param_mode=c.get("dec_param_mode", "v"),
+        )
+        if method == "pop":
+            self.encoder = build_population_encoder(gene_dim, c)
+        elif method in {"raw", "nonlinear"}:
+            hidden, layers = c.get("enc_hidden_dim", 768), c.get("enc_layers", 2)
+            self.encoder = MeanEncoder(
+                gene_dim,
+                centers + 1,
+                width,
+                c.get("nonlinear_hidden_dim", hidden),
+                layers,
+                method == "nonlinear",
+            )
+        else:
+            raise ValueError(f"Unknown population representation: {method}")
+
+    def encode(self, x: torch.Tensor, return_weights: bool = False):
+        if return_weights:
+            if not isinstance(self.encoder, PopulationEncoder):
+                raise ValueError("Kernel weights only exist for Pop-FM")
+            return self.encoder(x, return_weights=True)
+        return self.encoder(x)
+
+    def losses(
+        self, cells: torch.Tensor, generator: torch.Generator
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        population = self.encoder(cells)
+        loss = self.decoder.compute_flow_loss(cells, population, generator)
+        orth = (
+            self.encoder.orthogonality_loss()
+            if isinstance(self.encoder, PopulationEncoder)
+            else loss.new_zeros(())
+        )
+        return loss, orth
+
+    @torch.no_grad()
+    def reconstruct_from_population(
+        self,
+        x_pool: torch.Tensor,
+        num_cells: int,
+        num_steps: int = 30,
+        method: str = "heun",
+        clamp_nonneg: bool = True,
+        noise: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        return self.decoder.sample(
+            self.encoder(x_pool), num_cells, num_steps, method, clamp_nonneg, noise
+        )

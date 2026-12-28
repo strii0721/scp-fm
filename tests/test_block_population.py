@@ -2,8 +2,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.evaluation.block_reconstruction import draw, inspection
-from src.nn.block_population import BlockPopulation, BlockTree, fit_dictionary
+from src.evaluation.pop_fm.epsilon.block_reconstruction import draw, inspection
+from src.nn.pop_fm.epsilon.block_population import (
+    BlockPopulation,
+    BlockTree,
+    fit_dictionary,
+)
 
 
 def small(q):

@@ -5,15 +5,15 @@ from itertools import permutations
 import numpy as np
 import pytest
 
-from src.data.pop_dataset import sample_pair
-from src.evaluation.pop_reference import reference_positions
-from src.evaluation.pop_w2 import (
+from src.data.pop_fm.pop_dataset import sample_pair
+from src.evaluation.pop_fm.metrics.pop_w2 import (
     centered_w2,
     full_w2,
     reference_centered_w2,
     reference_mean_distances,
     reference_w2,
 )
+from src.evaluation.pop_fm.pop_reference import reference_positions
 
 
 def _brute_force(u, v):

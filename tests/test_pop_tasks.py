@@ -10,10 +10,9 @@ import numpy as np
 import pytest
 
 from scripts.verify_pop_results import verify_checkpoints
-from src.cli.eval_pop_fm import summarize
-from src.cli.pop_checkpoint import training_key
-from src.cli.preprocess import prepare
-from src.cli.run_pop_fm_val import (
+from src.cli.pop_fm.eval_pop_fm import summarize
+from src.cli.pop_fm.pop_checkpoint import training_key
+from src.cli.pop_fm.run_pop_fm_val import (
     artifacts,
     config,
     identity,
@@ -22,7 +21,8 @@ from src.cli.run_pop_fm_val import (
     tasks,
     train_one,
 )
-from src.data.pop_dataset import sample_pair, sampling_plan
+from src.data.pop_fm.pop_dataset import sample_pair, sampling_plan
+from src.preprocess.pop_fm.cache import prepare
 
 ROOT = Path(__file__).resolve().parents[1]
 

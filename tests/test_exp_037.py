@@ -1,10 +1,10 @@
 import numpy as np
 import torch
 
-from src.cli.fit_interval import pc_basis
-from src.nn.adjusted_population import create
-from src.nn.gaussian_population import GaussianPopulation
-from src.nn.interval_code import fit_tables
+from src.nn.pop_fm.delta.adjusted_population import create
+from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.delta.gaussian_population import GaussianPopulation
+from src.nn.pop_fm.shared.interval_code import fit_tables
 
 
 def test_adjusted_samples():

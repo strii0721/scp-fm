@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.run_pop_fm_val import job_id
-from src.data.pop_dataset import sample_pair
+from src.cli.pop_fm.run_pop_fm_val import job_id
+from src.data.pop_fm.pop_dataset import sample_pair
 from src.evaluation import LatentEvaluator, ReconstructionEvaluator, pop_evaluator
-from src.evaluation.pop_fm_eval import METRIC_FIELDS, SCORE_FIELDS
-from src.evaluation.pop_reference import threshold
-from src.evaluation.reconstruction_report import _decisions, round_means
+from src.evaluation.pop_fm.pop_fm_eval import METRIC_FIELDS, SCORE_FIELDS
+from src.evaluation.pop_fm.pop_reference import threshold
+from src.evaluation.pop_fm.reports.reconstruction_report import _decisions, round_means
 from src.utils.config import load_config
 
 
@@ -163,9 +163,9 @@ def test_mean_l2_only_uses_all_genes_before_averaging(monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("Mean error requires neither optimal assignment nor PCA")
 
-    monkeypatch.setattr("src.evaluation.pop_w2.linear_sum_assignment", unexpected)
-    monkeypatch.setattr("src.evaluation.pop_fm_eval.project", unexpected)
-    monkeypatch.setattr("src.evaluation.pop_reference.project", unexpected)
+    monkeypatch.setattr("src.evaluation.pop_fm.metrics.pop_w2.linear_sum_assignment", unexpected)
+    monkeypatch.setattr("src.evaluation.pop_fm.pop_fm_eval.project", unexpected)
+    monkeypatch.setattr("src.evaluation.pop_fm.pop_reference.project", unexpected)
     chosen = ["mean_l2"]
     scores = evaluator.score(pred, y=y, stats=None, metrics=chosen)
     assert set(scores) == {"generated_holdout_mean_l2"}

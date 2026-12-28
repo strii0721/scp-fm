@@ -8,9 +8,10 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.run_pop_fm_val import job_id
-from src.evaluation import pop_fm_eval as reconstruction
-from src.evaluation.pop_fm_eval import (
+from src.cli.pop_fm.run_pop_fm_val import job_id
+from src.evaluation.pop_fm import pop_fm_eval as reconstruction
+from src.evaluation.pop_fm.metrics.pop_stats import group_average, target_bootstrap
+from src.evaluation.pop_fm.pop_fm_eval import (
     ERRORS,
     compare,
     comparison_report,
@@ -19,7 +20,6 @@ from src.evaluation.pop_fm_eval import (
     paired_intervals,
     rms,
 )
-from src.evaluation.pop_stats import group_average, target_bootstrap
 
 
 def identity_stats():
@@ -91,7 +91,7 @@ def test_individual_intervals_for_paired_models():
 
 
 def test_reference_quantile_uses_holdout_mean_and_accepts_equality():
-    from src.evaluation.pop_reference import threshold
+    from src.evaluation.pop_fm.pop_reference import threshold
 
     real = np.arange(1000, 0, -1)[:, None]
     model = np.mean([[1900], [0]], axis=0)
@@ -104,8 +104,11 @@ def test_reference_quantile_uses_holdout_mean_and_accepts_equality():
 
 
 def test_reference_disjoint_and_independent():
-    from src.data.pop_dataset import sample_pair
-    from src.evaluation.pop_reference import reference_positions, validate_positions
+    from src.data.pop_fm.pop_dataset import sample_pair
+    from src.evaluation.pop_fm.pop_reference import (
+        reference_positions,
+        validate_positions,
+    )
 
     pools = (np.arange(256), np.arange(256, 513))
     ids = sample_pair(pools, 128, 3, [23])

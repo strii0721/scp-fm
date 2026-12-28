@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from src.nn.restore_blocks import PopFMBlocks
-from src.review.fit import basis, fit_model, restore
-from src.review.shared import checked_plan, mean, sample
+from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.review.epsilon.fit import basis, fit_model, restore
+from src.review.epsilon.shared import checked_plan, mean, sample
 
 
 def test_shared_projection_and_decoded_indices():

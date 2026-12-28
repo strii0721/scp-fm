@@ -6,8 +6,8 @@ import pytest
 from scipy.sparse import csr_matrix
 from sklearn.model_selection import train_test_split
 
-from src.data import norman_biolord as nb
-from src.preprocess.pop_fm_preprocess import checksum
+from src.data.benchmarks import norman_biolord as nb
+from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 
 def _categorical(obs, name, values):

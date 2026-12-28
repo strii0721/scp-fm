@@ -1,10 +1,11 @@
 import numpy as np
 import torch
 
-from src.cli.fit_interval import pc_basis
-from src.nn.full_groups import Model
-from src.nn.interval_code import fit_tables
-from src.nn.population_sampler import GroupSampler, full_experts, systematic
+from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.delta.full_groups import Model
+from src.nn.pop_fm.delta.population_sampler import GroupSampler, full_experts
+from src.nn.pop_fm.shared.interval_code import fit_tables
+from src.nn.pop_fm.shared.sampling import systematic
 
 
 def test_randomized_allocation():

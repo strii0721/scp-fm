@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from src.evaluation.pop_bootstrap import METRICS
-from src.evaluation.spectral_reconstruction import summarize
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
+from src.evaluation.pop_fm.epsilon.spectral_reconstruction import summarize
 
 
 def test_equal_line_weighting_and_completeness():
@@ -29,8 +29,8 @@ def test_equal_line_weighting_and_completeness():
 
 import torch
 
-from src.nn.interval_code import Marginal
-from src.nn.spectral_population import SpectralPopulation, packed_size
+from src.nn.pop_fm.epsilon.spectral_population import SpectralPopulation, packed_size
+from src.nn.pop_fm.shared.interval_code import Marginal
 
 
 def model():

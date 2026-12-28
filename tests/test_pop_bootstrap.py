@@ -3,14 +3,14 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from src.data.pop_shared import SharedDraws
-from src.evaluation.pop_bootstrap import (
+from src.data.pop_fm.pop_shared import SharedDraws
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap import (
     METRICS,
     line_average,
     reference_limits,
     score_line,
 )
-from src.evaluation.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator
+from src.evaluation.pop_fm.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator
 
 
 def test_reference_weighting_and_rank():

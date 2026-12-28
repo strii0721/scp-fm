@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.data.reserved_conditions import report_config, reserved_draws
+from src.data.pop_fm.reserved_conditions import report_config, reserved_draws
 
 
 def test_untouched_targets_and_retrieval_pairs():

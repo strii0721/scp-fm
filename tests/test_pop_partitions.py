@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from src.data import pop_partitions as partitions
-from src.preprocess.pop_splits import TRAIN, VAL, partition
+from src.data.pop_fm import pop_partitions as partitions
+from src.preprocess.pop_fm.pop_splits import TRAIN, VAL, partition
 from src.utils.config import load_config
 
 CFG = load_config(Path(__file__).parents[1] / "configs/preprocess/pop_fm_dataset.yaml")

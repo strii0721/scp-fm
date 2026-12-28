@@ -2,7 +2,46 @@
 
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
-The Pop-FM validation tasks in this checkout cover the first stage only.
+
+## Source layout
+
+The `dev` branch contains all five Pop-FM architectures. Import the
+architecture used by the checkpoint or experiment. Each keeps its original
+model inputs, training objective and checkpoint format.
+
+| Package | Entry points | Purpose |
+| --- | --- | --- |
+| `src.nn.pop_fm.alpha` | `PopAutoencoder`, `load_population` | Population encoder and conditional flow decoder |
+| `src.nn.pop_fm.beta` | `PopulationV2`, `load_population_v2` | Moment encoder and conditional rank decoder |
+| `src.nn.pop_fm.gamma` | `FrozenPopulationMLP`, `NormanPopulationMLP` | MLP decoder with a frozen or jointly trained encoder |
+| `src.nn.pop_fm.delta` | `PopFMDelta` | Grouped population distributions |
+| `src.nn.pop_fm.epsilon` | `PopFMBlocks`, `PopFMEpsilon` | Expression dictionaries and the earlier projection model |
+
+For example, load the classes for multiple architectures in the same process.
+
+```python
+from src.nn.pop_fm import alpha, beta, gamma, delta, epsilon
+from src.nn.sc_fm.epsilon_flow import EpsilonVelocity
+from src.nn.scp_fm import SCPFMModel
+```
+
+- `src/nn/pop_fm/shared/` holds reusable sampling, projection and interval routines.
+  `src/nn/sc_fm/` contains the velocity models and loss functions.
+  `src/nn/scp_fm/` combines the two stages.
+- `src/preprocess/`, `src/data/`, `src/evaluation/` and `src/cli/` group code by
+  task. Benchmark adapters live in the corresponding `benchmarks/` packages.
+  `src/review/epsilon/` runs archived evaluations against their pinned code.
+- Keep using the existing `tasks/*.sh` and `scripts/*.sh` entry points.
+  For direct Python imports or `python -m`, use the nested package names.
+  Config loaders accept the old component paths in saved YAML files.
+
+Beta uses `configs/base/pop_v2.yaml`, the training features in
+`src.data.pop_fm.pop_v2` and `PopulationV2.paired_losses`. The original
+EXP_005–008 runners remain on `arch/pop-fm/beta`. The EXP_001–004 runner
+on `dev` is specific to alpha.
+
+For the SCP-FM CellFlow experiment, `dev` contains preparation and training.
+The experiment-specific prediction and scoring code is on `exp/scp-fm/001`.
 
 ## Reusable epsilon checkpoint
 
@@ -12,7 +51,7 @@ Use a dense, finite, nonnegative float32 array `x` in the training expression
 space. Preserve its gene order. Each row represents a cell in the same group.
 
 ```python
-from src.nn.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.epsilon import PopFMBlocks
 
 model = PopFMBlocks.load("outputs/exp_058/models/Replogle_22_RPE1.npz")
 code = model.encode(x, genes=gene_ids)
@@ -41,7 +80,7 @@ new.save("outputs/my_project/population.npz")
 ```
 
 To export an existing archive run
-`python -m src.cli.export_blocks --line Replogle_22_RPE1 --dest outputs/exp_058/models/Replogle_22_RPE1.npz`.
+`python -m src.cli.pop_fm.epsilon.export_blocks --line Replogle_22_RPE1 --dest outputs/exp_058/models/Replogle_22_RPE1.npz`.
 For a full-condition archive use `--condition outputs/exp_056` in place of
 `--line Replogle_22_RPE1`. The command checks that every parameter survives
 serialization and refuses to overwrite an existing file.
@@ -53,7 +92,7 @@ The inputs must be in the same log-normalized space and order as the selected
 cell line. This example draws a new batch from the reconstructed population.
 
 ```python
-from src.nn.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.epsilon import PopFMBlocks
 
 model = PopFMBlocks.from_outputs("outputs", "Replogle_22_RPE1", dictionary="exp_058")
 code = model.encode(x, genes=gene_ids)
@@ -92,7 +131,7 @@ gene, then applies one projection correction. It never takes input rows or
 cell identifiers from outside the population code.
 
 ```python
-from src.nn.popfm_epsilon import PopFMEpsilon
+from src.nn.pop_fm.epsilon import PopFMEpsilon
 
 model = PopFMEpsilon.from_outputs("outputs", "Replogle_22_RPE1", device="cpu")
 code = model.encode(x, genes=gene_ids)
@@ -127,7 +166,7 @@ Use the checked-out architecture code and the saved outputs. The example takes
 an input matrix `x` and its ordered gene identifiers `gene_ids`.
 
 ```python
-from src.nn.popfm_delta import PopFMDelta
+from src.nn.pop_fm.delta import PopFMDelta
 
 model = PopFMDelta("outputs/exp_044", device="cpu")
 code = model.encode(x, genes=gene_ids)
@@ -245,7 +284,7 @@ Each dataset directory contains the following files.
   in the condition and keep two disjoint consecutive groups of 128. Reuse
   the first 20 X draws for reconstruction across models and training seeds.
 
-Use `PopulationData.load(root, entry)` in `src.data.pop_partitions` for each
+Use `PopulationData.load(root, entry)` in `src.data.pop_fm.pop_partitions` for each
 entry in `manifest["datasets"]` to load row IDs and test draws. Historical experiment entry points below retain
 their own validation split, checkpoints and evaluation protocol. Do not use
 the shared test samples for model selection or early stopping.
@@ -387,7 +426,7 @@ matching frozen encoder and decoder. Input columns must follow the gene
 order in the original manifest.
 
 ```python
-from src.nn.pop_restore import load_population
+from src.nn.pop_fm.alpha import load_population
 
 model = load_population("outputs/exp_001/runs/B1_pop_17")
 ```

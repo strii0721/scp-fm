@@ -6,9 +6,9 @@ import h5py
 import numpy as np
 import pytest
 
-from src.cli.pop_dataset import prepare
-from src.data.pop_partitions import PopulationData
-from src.evaluation.pop_mmd import fit_bandwidths
+from src.cli.pop_fm.data.pop_dataset import prepare
+from src.data.pop_fm.pop_partitions import PopulationData
+from src.evaluation.pop_fm.metrics.pop_mmd import fit_bandwidths
 from src.utils.config import load_config
 
 

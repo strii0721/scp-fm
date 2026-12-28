@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 import torch
 
-from src.nn.popfm_epsilon import PopFMEpsilon
-from src.preprocess.pop_fm_preprocess import checksum
+from src.nn.pop_fm.epsilon.popfm_epsilon import PopFMEpsilon
+from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 
 def test_projection_inference(tmp_path):

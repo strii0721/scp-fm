@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import subprocess
 from pathlib import Path
 
 import h5py
 
-from src.preprocess.gene_vocab import build_vocab_from_hgnc_tsv
-from src.preprocess.pop_fm_preprocess import _decode_str_array
-
+from src.preprocess.pop_fm.pop_fm_preprocess import _decode_str_array
+from src.preprocess.scp_fm.gene_vocab import build_vocab_from_hgnc_tsv
 
 HGNC_URL = "https://storage.googleapis.com/public-download-files/hgnc/tsv/tsv/locus_groups/protein-coding_gene.txt"
 

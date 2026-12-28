@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 import torch
 
-from src.evaluation.latent_report import permutation_test
-from src.evaluation.pop_latent import (
+from src.evaluation.pop_fm.pop_latent import (
     LatentEvaluator,
     distance_matrix,
     evaluate,
     nearest_weights,
 )
+from src.evaluation.pop_fm.reports.latent_report import permutation_test
 
 
 def test_nearest_neighbor_ties_and_duplicate_predictions():

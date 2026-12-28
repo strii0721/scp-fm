@@ -1,0 +1,35 @@
+_base_: pop_validation.yaml
+model:
+  version: 2
+  nonlinear_hidden_dim: 669
+  selected_genes: 1024
+  projection_dim: 20
+  active_centers: 4
+  quantile_segments: 16
+  max_expression: 9.210440366976517
+  prior_cells: 16384
+  profile_temperature: 0.001
+  marginal_hidden: 48
+  context_dims: 4
+  scale_batches: 4
+train:
+  selection: reconstruction
+  lambda_orth: 0
+  monitor:
+    every: 1
+    cells: 128
+    batch_size: 12
+  loss:
+    velocity: 1.0
+    detection: 1.0
+    pinball: 1.0
+    mean: 2.0
+    second: 0.5
+    projected_mean: 0.25
+    mmd: 0.1
+    mmd_start_epoch: 11
+    mmd_every: 16
+    mmd_samples: 16
+    mmd_heun_steps: 4
+    mmd_directions: 32
+    mmd_bandwidths: [0.5, 1.0, 2.0]

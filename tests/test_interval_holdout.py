@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.data.interval_holdout import partition
+from src.data.pop_fm.interval_holdout import partition
 
 
 def test_controls_and_heldout_background():

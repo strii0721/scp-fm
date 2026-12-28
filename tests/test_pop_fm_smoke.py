@@ -5,9 +5,9 @@ import json
 import pytest
 import torch
 
-from src.nn.pop_autoencoder import PopAutoencoder
-from src.nn.pop_restore import load_population
-from src.preprocess.pop_fm_preprocess import checksum
+from src.nn.pop_fm.alpha.pop_autoencoder import PopAutoencoder
+from src.nn.pop_fm.alpha.pop_restore import load_population
+from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.config import save_effective_config
 
 SPEC = {

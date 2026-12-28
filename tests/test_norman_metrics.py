@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from src.evaluation import norman
+from src.evaluation.benchmarks import norman
 
 
 @pytest.fixture

@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from src.data.full_input import reconstruct_full
-from src.data.pooled_sampling import evaluation_draw, reconstruct
+from src.data.sampling.full_input import reconstruct_full
+from src.data.sampling.pooled_sampling import evaluation_draw, reconstruct
 
 
 class Echo(torch.nn.Module):

@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from src.nn.interval_code import Marginal, fit_tables, select
+from src.nn.pop_fm.shared.interval_code import Marginal, fit_tables, select
 
 
 def test_interval_encoding():

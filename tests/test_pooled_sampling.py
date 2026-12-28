@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.data.pooled_sampling import (
+from src.data.sampling.pooled_sampling import (
     evaluation_draw,
     make_plan,
     reconstruct,

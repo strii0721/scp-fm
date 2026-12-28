@@ -2,8 +2,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.evaluation.decoder_benchmark import aggregate, corr_rmse, task_metrics
-from src.evaluation.pop_diagnosis import Sample
+from src.evaluation.pop_fm.reconstruction.decoder_benchmark import (
+    aggregate,
+    corr_rmse,
+    task_metrics,
+)
+from src.evaluation.pop_fm.reconstruction.pop_diagnosis import Sample
 
 
 def test_identity_and_empty_generator():

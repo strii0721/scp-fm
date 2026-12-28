@@ -2,11 +2,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.epsilon_sc_train import train_velocity
-from src.cli.exp_079 import partition
-from src.data.epsilon_batches import PopulationBatches
-from src.data.epsilon_cellflow import Query, TrainingData, target_ids
-from src.nn.epsilon_flow import (
+from src.cli.scp_fm.epsilon_sc_train import train_velocity
+from src.cli.scp_fm.exp_079 import partition
+from src.data.scp_fm.epsilon_batches import PopulationBatches
+from src.data.scp_fm.epsilon_cellflow import Query, TrainingData, target_ids
+from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.sc_fm.epsilon_flow import (
     EndpointMMD,
     EpsilonVelocity,
     as_code,
@@ -16,8 +17,7 @@ from src.nn.epsilon_flow import (
     dense_code,
     predict_endpoint,
 )
-from src.nn.epsilon_inference import control_state, predicted_leaves
-from src.nn.restore_blocks import PopFMBlocks
+from src.nn.scp_fm.epsilon_inference import control_state, predicted_leaves
 from src.utils.config import load_config
 
 

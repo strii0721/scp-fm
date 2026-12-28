@@ -1,1 +1,1 @@
-"""Neural network architectures for Pop-FM and baselines."""
+"""Population models, perturbation flows and their integration."""

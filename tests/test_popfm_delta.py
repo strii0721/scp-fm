@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.fit_interval import pc_basis
-from src.nn.interval_code import fit_tables
-from src.nn.popfm_delta import PopFMDelta
-from src.preprocess.pop_fm_preprocess import checksum
+from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.delta.popfm_delta import PopFMDelta
+from src.nn.pop_fm.shared.interval_code import fit_tables
+from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 
 def test_standalone_popfm_delta(tmp_path):

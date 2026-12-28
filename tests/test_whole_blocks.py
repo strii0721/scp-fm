@@ -1,9 +1,13 @@
 import numpy as np
 import torch
 
-from src.evaluation.pop_diagnosis import rng
-from src.nn.block_population import BlockPopulation, BlockTree, fit_dictionary
-from src.nn.whole_blocks import ConditionModel
+from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
+from src.nn.pop_fm.epsilon.block_population import (
+    BlockPopulation,
+    BlockTree,
+    fit_dictionary,
+)
+from src.nn.pop_fm.epsilon.whole_blocks import ConditionModel
 
 
 def test_full_condition_odd_gene_count_and_changing_controls():

@@ -4,8 +4,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from src.evaluation.pop_bootstrap import METRICS
-from src.evaluation.second_population import fresh_stream, other_input, report
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
+from src.evaluation.pop_fm.epsilon.second_population import (
+    fresh_stream,
+    other_input,
+    report,
+)
 from src.utils.config import load_config
 
 

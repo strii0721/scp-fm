@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 
-from src.data.pop_dataset import sample_pair
+from src.data.pop_fm.pop_dataset import sample_pair
 from src.evaluation import ReconstructionEvaluator
-from src.evaluation.pop_fm_eval import score_row
-from src.evaluation.pop_mmd import fit_bandwidths, mmd2, reference_mmd2
-from src.evaluation.pop_reference import reference_positions, threshold
-from src.evaluation.reconstruction_report import round_means
+from src.evaluation.pop_fm.metrics.pop_mmd import fit_bandwidths, mmd2, reference_mmd2
+from src.evaluation.pop_fm.pop_fm_eval import score_row
+from src.evaluation.pop_fm.pop_reference import reference_positions, threshold
+from src.evaluation.pop_fm.reports.reconstruction_report import round_means
 
 
 def direct(u, v, bandwidths):

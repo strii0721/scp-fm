@@ -1,8 +1,13 @@
 import numpy as np
 import pytest
 
-from src.cli.pop_shared import publish, validate
-from src.data.pop_shared import SharedDraws, draw_settings, random_batch, write_line
+from src.cli.pop_fm.data.pop_shared import publish, validate
+from src.data.pop_fm.pop_shared import (
+    SharedDraws,
+    draw_settings,
+    random_batch,
+    write_line,
+)
 from src.utils.config import load_config
 
 

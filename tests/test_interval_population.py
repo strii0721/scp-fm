@@ -1,9 +1,12 @@
 import numpy as np
 import torch
 
-from src.cli.fit_interval import pc_basis
-from src.evaluation.interval_population import metrics, sw_centered
-from src.evaluation.pop_diagnosis import Sample, moments
+from src.evaluation.pop_fm.reconstruction.interval_population import (
+    metrics,
+    sw_centered,
+)
+from src.evaluation.pop_fm.reconstruction.pop_diagnosis import Sample, moments
+from src.nn.pop_fm.delta.fit_interval import pc_basis
 
 
 def test_basis_and_centered_distance():

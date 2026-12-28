@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from src.nn.block_population import BlockTree, fit_dictionary
+from src.nn.pop_fm.epsilon.block_population import BlockTree, fit_dictionary
 from src.utils.config import load_config
 
 

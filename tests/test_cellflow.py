@@ -10,7 +10,7 @@ from scipy.sparse import csr_matrix
 from scipy.spatial.distance import cdist
 from sklearn.decomposition import TruncatedSVD
 
-from src.evaluation import cellflow
+from src.evaluation.benchmarks import cellflow
 
 
 def _population():

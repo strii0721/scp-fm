@@ -12,4 +12,4 @@ source "$(dirname "$0")/_common.sh"
 if [[ -n "$environment" ]]; then
   export UV_PROJECT_ENVIRONMENT="$environment"
 fi
-run_py src.cli.pop_dataset "$@"
+run_py src.cli.pop_fm.data.pop_dataset "$@"

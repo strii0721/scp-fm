@@ -8,14 +8,19 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.cli.eval_scp_fm import evaluate_scp_fm_unseen
-from src.cli.train_sc_fm import train_stage2_sc_fm
-from src.data.scp_dataset import ConditionGroupedPopulationSampler, load_formal_dataset_handles
-from src.evaluation.perturbation_metrics import compute_perturbation_metrics, normalized_recovery
-from src.nn.condition_encoder import DOSE_MODE_VOCAB, PerturbationConditionEncoder
-from src.nn.pop_autoencoder import PopAutoencoder
-from src.nn.scp_fm import SCPFMModel
-from src.preprocess.gene_vocab import GeneVocabulary, build_vocab_from_hgnc_tsv
+from src.cli.scp_fm.eval_scp_fm import evaluate_scp_fm_unseen
+from src.cli.scp_fm.train_sc_fm import train_stage2_sc_fm
+from src.data.scp_fm.scp_dataset import (
+    ConditionGroupedPopulationSampler,
+    load_formal_dataset_handles,
+)
+from src.evaluation.scp_fm.perturbation_metrics import (
+    compute_perturbation_metrics,
+    normalized_recovery,
+)
+from src.nn.pop_fm.alpha.pop_autoencoder import PopAutoencoder
+from src.nn.sc_fm.condition_encoder import DOSE_MODE_VOCAB
+from src.preprocess.scp_fm.gene_vocab import GeneVocabulary, build_vocab_from_hgnc_tsv
 from src.utils.io import atomic_torch_save
 
 

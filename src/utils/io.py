@@ -10,6 +10,11 @@ from typing import Any
 import torch
 
 
+def read_json(path: str | Path) -> Any:
+    """Read a JSON file written by a training or evaluation task."""
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
 def atomic_torch_save(obj: Any, path: str | Path) -> Path:
     """Write PyTorch payload to a temporary sibling file and atomically swap into place."""
     target = Path(path)

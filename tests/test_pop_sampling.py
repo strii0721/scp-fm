@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from src.data.pop_sampling import draw_pairs
+from src.data.sampling.pop_sampling import draw_pairs
 
 STREAM = {"seed": 12121, "line": 1, "condition": 2}
 

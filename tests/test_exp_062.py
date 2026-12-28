@@ -1,7 +1,7 @@
 import numpy as np
 
-from src.data.reserved_conditions import report_config, reserved_draws
-from src.evaluation.fixed_resampling import new_reference
+from src.data.pop_fm.reserved_conditions import report_config, reserved_draws
+from src.evaluation.pop_fm.reconstruction.fixed_resampling import new_reference
 from src.utils.config import load_config
 
 

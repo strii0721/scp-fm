@@ -26,7 +26,7 @@ fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFERED=1
 logs="$project/logs/exp_079"
 mkdir -p "$logs"
-cmd=(uv run --frozen python -m src.cli.exp_079 --project "$project")
+cmd=(uv run --frozen python -m src.cli.scp_fm.exp_079 --project "$project")
 run_stage() {
     local which=$1 index gpu pid failed=0
     local -a pids=()

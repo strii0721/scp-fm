@@ -1,7 +1,7 @@
 import numpy as np
 
-from src.cli.fit_fixed_population import training_components
-from src.cli.fit_interval import pc_basis
+from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.shared.projection import training_components
 
 
 def test_streamed_covariance_retains_training_statistics():

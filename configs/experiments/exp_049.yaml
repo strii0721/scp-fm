@@ -2,4 +2,4 @@ _base_: ../base/spectral_population.yaml
 runtime:
   exp_name: exp_049
 audit:
-  module: src.evaluation.half_gene_budget
+  module: src.evaluation.pop_fm.epsilon.half_gene_budget

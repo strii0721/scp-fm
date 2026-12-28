@@ -1,7 +1,7 @@
 import numpy as np
 
-from src.evaluation.refine_scores import score_batch
-from src.evaluation.repeated_scores import (
+from src.evaluation.pop_fm.refine_scores import score_batch
+from src.evaluation.pop_fm.reports.repeated_scores import (
     combine,
     marginal_and_sliced,
     transport_and_mmd,

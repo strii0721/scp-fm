@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from src.data.norman import NormanSplit
-from src.data.norman_sampling import NormanPopulations
+from src.data.benchmarks.norman import NormanSplit
+from src.data.sampling.norman_sampling import NormanPopulations
 
 
 @pytest.fixture

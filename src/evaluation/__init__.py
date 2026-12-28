@@ -1,7 +1,7 @@
 """Two entry points for formal Pop-FM evaluation."""
 
-from src.evaluation.pop_fm_eval import ReconstructionEvaluator
-from src.evaluation.pop_latent import LatentEvaluator
+from src.evaluation.pop_fm.pop_fm_eval import ReconstructionEvaluator
+from src.evaluation.pop_fm.pop_latent import LatentEvaluator
 
 __all__ = ["LatentEvaluator", "ReconstructionEvaluator", "pop_evaluator"]
 

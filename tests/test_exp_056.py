@@ -1,4 +1,4 @@
-from src.cli.interval_population import evaluation_factory
+from src.cli.pop_fm.distribution.interval_population import evaluation_factory
 from src.utils.config import load_config
 
 
@@ -9,4 +9,4 @@ def test_population_dimensions():
     assert cfg["encoding"]["context_budget"] == (w + 1) * (w + 2) // 2
     assert cfg["study"]["targets"][-1] == 15
     assert cfg["method"]["arms"] == ["full_iid", "full_fixed", "limited_iid"]
-    assert evaluation_factory(cfg["method"]).__name__ == "src.nn.whole_blocks"
+    assert evaluation_factory(cfg["method"]).__name__ == "src.nn.pop_fm.epsilon.whole_blocks"

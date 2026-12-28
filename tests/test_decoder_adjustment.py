@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.pop_diagnosis import model_config
-from src.cli.tune_decoder import tune
-from src.nn.decoder_adjustment import FixedPopulation, prepare_schedule
-from src.nn.variant_019 import build
+from src.cli.pop_fm.reconstruction.pop_diagnosis import model_config
+from src.cli.pop_fm.reconstruction.tune_decoder import tune
+from src.nn.pop_fm.gamma.decoder_adjustment import FixedPopulation, prepare_schedule
+from src.nn.pop_fm.gamma.variant_019 import build
 from src.utils.config import load_config
 
 
@@ -79,6 +79,6 @@ def test_sourced_task_path():
         check=True,
     )
     assert (
-        "src.cli.decoder_benchmark --config configs/experiments/exp_033.yaml --stage prepare"
+        "src.cli.pop_fm.reconstruction.decoder_benchmark --config configs/experiments/exp_033.yaml --stage prepare"
         in x.stdout
     )

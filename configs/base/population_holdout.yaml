@@ -1,4 +1,4 @@
-data_loader: src.data.interval_holdout
+data_loader: src.data.pop_fm.interval_holdout
 seeds: [17, 43, 89]
 study:
   control_seed: 42
@@ -16,7 +16,7 @@ evaluation:
   components: 50
   directions: 256
 method:
-  module: src.nn.fixed_population
+  module: src.nn.pop_fm.delta.fixed_population
   arms: [stratified, iid]
-  prepare_module: src.nn.population_sampler
+  prepare_module: src.nn.pop_fm.delta.population_sampler
   groups: 4

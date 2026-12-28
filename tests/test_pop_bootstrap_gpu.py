@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 import torch
 
-from src.evaluation.pop_bootstrap_gpu import bootstrap_gpu
-from src.evaluation.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap_gpu import bootstrap_gpu
+from src.evaluation.pop_fm.pop_fm_eval import METRIC_FIELDS, ReconstructionEvaluator
 
 METRICS = ("sw2", "centered_sw2", "variance_mae", "zero_mae", "corr_rmse")
 

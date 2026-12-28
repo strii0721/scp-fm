@@ -2,12 +2,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.aligned_reconstruction import (
+from src.cli.pop_fm.epsilon.aligned_reconstruction import (
     make_model,
     mean_contrast,
     relative_diagnostics,
 )
-from src.nn.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
 
 
 def test_matched_precision_and_order():

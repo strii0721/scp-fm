@@ -10,4 +10,4 @@ config="configs/experiments/$1.yaml"
 requirements="configs/experiments/$1.requirements.txt"
 shift
 if [[ -f "$requirements" ]]; then SCP_TASK_REQUIREMENTS="$requirements"; fi
-run_py src.cli.review_epsilon --config "$config" "$@"
+run_py src.cli.pop_fm.epsilon.review_epsilon --config "$config" "$@"

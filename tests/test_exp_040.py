@@ -1,9 +1,9 @@
 import numpy as np
 import torch
 
-from src.cli.fit_interval import pc_basis
-from src.nn.full_groups import Model
-from src.nn.interval_code import fit_tables
+from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.delta.full_groups import Model
+from src.nn.pop_fm.shared.interval_code import fit_tables
 
 
 def test_weighted_codes_and_empty_groups():

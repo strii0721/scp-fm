@@ -3,10 +3,10 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from src.cli.refine_train import update_schedule
-from src.data.refine import RefineData
-from src.evaluation.pop_bootstrap import METRICS
-from src.evaluation.refine_scores import aggregate, score_batch
+from src.cli.pop_fm.reconstruction.refine_train import update_schedule
+from src.data.pop_fm.refine import RefineData
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
+from src.evaluation.pop_fm.refine_scores import aggregate, score_batch
 from src.utils.config import load_config
 
 

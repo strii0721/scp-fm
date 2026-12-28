@@ -2,8 +2,8 @@ import math
 
 import torch
 
-from src.nn.interval_code import Marginal
-from src.nn.interval_moments import factor_normal, normal_cross_moment
+from src.nn.pop_fm.delta.interval_moments import factor_normal, normal_cross_moment
+from src.nn.pop_fm.shared.interval_code import Marginal
 
 
 def test_closed_form_bernoulli_and_constants():

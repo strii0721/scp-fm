@@ -5,7 +5,7 @@ import pytest
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
-from src.evaluation.pop_bootstrap_cpu import bootstrap_cpu
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap_cpu import bootstrap_cpu
 
 STATS = {"mmd_bandwidths": np.array([0.5, 1.0, 2.0])}
 

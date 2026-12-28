@@ -1,8 +1,16 @@
 import numpy as np
 import torch
 
-from src.evaluation.block_retrieval import distances, prefix_codes, summarize
-from src.nn.block_population import BlockPopulation, BlockTree, fit_dictionary
+from src.evaluation.pop_fm.epsilon.block_retrieval import (
+    distances,
+    prefix_codes,
+    summarize,
+)
+from src.nn.pop_fm.epsilon.block_population import (
+    BlockPopulation,
+    BlockTree,
+    fit_dictionary,
+)
 
 
 def test_prefix_equivalence_and_retrieval():

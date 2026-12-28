@@ -1,8 +1,8 @@
 import numpy as np
 
-from src.evaluation.block_accuracy import samples, summarize
-from src.evaluation.pop_bootstrap import METRICS
-from src.evaluation.pop_diagnosis import rng
+from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
+from src.evaluation.pop_fm.epsilon.block_accuracy import samples, summarize
+from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
 
 
 def test_primary_and_secondary_sampling_streams():

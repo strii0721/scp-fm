@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-from src.data.norman import _verify_genes, load_split, prepare
+from src.data.benchmarks.norman import _verify_genes, load_split, prepare
 from src.utils.config import load_config
 
 DOUBLES = ["A+B", "A+C", "A+D", "B+C", "B+D"]

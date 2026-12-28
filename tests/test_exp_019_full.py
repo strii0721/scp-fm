@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli import exp_019 as base
-from src.cli import exp_019_full as full
-from src.data.norman import NormanSplit
+from src.cli.benchmarks import exp_019 as base
+from src.cli.benchmarks import exp_019_full as full
+from src.data.benchmarks.norman import NormanSplit
 from src.utils.config import load_config
 
 

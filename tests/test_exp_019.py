@@ -5,12 +5,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli import exp_019 as task
-from src.data.norman import NormanSplit
-from src.data.norman_sampling import NormanPopulations, population_loss
-from src.nn.pop_autoencoder import PopAutoencoder
-from src.nn.variant_009 import MLPDecoder, gaussian_mmd2
-from src.nn.variant_019 import build
+from src.cli.benchmarks import exp_019 as task
+from src.data.benchmarks.norman import NormanSplit
+from src.data.sampling.norman_sampling import NormanPopulations, population_loss
+from src.nn.pop_fm.alpha.pop_autoencoder import PopAutoencoder
+from src.nn.pop_fm.gamma.variant_009 import MLPDecoder, gaussian_mmd2
+from src.nn.pop_fm.gamma.variant_019 import build
 from src.utils.config import load_config
 
 

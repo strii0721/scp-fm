@@ -4,8 +4,8 @@ from collections import Counter
 
 import numpy as np
 
-from src.preprocess.pop_fm_preprocess import train_statistics
-from src.preprocess.pop_splits import (
+from src.preprocess.pop_fm.pop_fm_preprocess import train_statistics
+from src.preprocess.pop_fm.pop_splits import (
     UNUSED,
     assign_folds,
     audit,

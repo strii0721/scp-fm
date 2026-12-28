@@ -4,7 +4,7 @@ _base_:
 runtime:
   exp_name: exp_062
 audit:
-  module: src.evaluation.reserved_reconstruction
+  module: src.evaluation.pop_fm.reconstruction.reserved_reconstruction
   dictionary: outputs/exp_058
   workers: 4
   stream: 62

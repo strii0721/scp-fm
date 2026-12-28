@@ -4,7 +4,7 @@ _base_:
 runtime:
   exp_name: exp_063
 audit:
-  module: src.evaluation.reserved_retrieval
+  module: src.evaluation.pop_fm.reconstruction.reserved_retrieval
   dictionary: outputs/exp_058
   sizes: [16, 32, 64, 128]
   rounds: 100

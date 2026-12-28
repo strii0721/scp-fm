@@ -6,7 +6,7 @@ def test_retrieval_protocol_is_unchanged():
     prev = load_config("configs/experiments/exp_061.yaml")
     assert cfg["audit"] == {
         **prev["audit"],
-        "module": "src.evaluation.reserved_retrieval",
+        "module": "src.evaluation.pop_fm.reconstruction.reserved_retrieval",
     }
     assert cfg["dataset"] == prev["dataset"]
     assert cfg["reserved"]["conditions"] == [39, 51, 97] and cfg["reserved"][
