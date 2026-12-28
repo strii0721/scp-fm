@@ -190,7 +190,16 @@ class AugmentedFlow(ProfileFlow):
         )
 
     @classmethod
-    def fit_from(cls, parent, train, profiles, curve, spectral=None, marginal=None):
+    def fit_from(
+        cls,
+        parent,
+        train,
+        profiles,
+        curve,
+        spectral=None,
+        marginal=None,
+        measurements=None,
+    ):
         if type(parent) is not ProfileFlow:
             raise ValueError("Expected a population profile flow")
         u = parent.field.codec
@@ -204,16 +213,18 @@ class AugmentedFlow(ProfileFlow):
         )
         codec = replace(u, hist=op)
 
-        def raw(a, b, h, q):
+        def raw(a, b, h, q, k):
             items = [g.cross.take(g.codec.take(a)), u.hist.take(b), h]
             if op.ns:
                 items.append(q)
             if op.nm:
-                items.append(margin.take(a))
+                if measurements is None or measurements[k].shape[-1] < op.nm:
+                    raise ValueError("Need unrounded training measurements")
+                items.append(measurements[k][..., : op.nm])
             return np.concatenate(items, axis=-1).astype("f")
 
-        ctrl = raw(train["controls"], train["hc"], profiles["controls"], c)
-        target = raw(train["full"], train["high"], profiles["full"], t)
+        ctrl = raw(train["controls"], train["hc"], profiles["controls"], c, 0)
+        target = raw(train["full"], train["high"], profiles["full"], t, 1)
         index = g.train["idx"]
         direct = train["full"][np.arange(len(index)), 0, index]
         chart = Coordinates(parent.chart, g.codec, op)
@@ -310,3 +321,37 @@ class AugmentedFlow(ProfileFlow):
             strength,
             profile_sweeps,
         )[0]
+
+
+def margin_bank(op, bg, x, train, workers=1):
+    """Aggregate the same feature rows in training and at inference."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    sizes = train["sizes"]
+    seed = int(train["seed"])
+    if sum(sizes) != len(x):
+        raise ValueError("Wrong target panel")
+    edges = np.r_[0, np.cumsum(sizes)]
+
+    def control(i):
+        rng = np.random.default_rng([seed, 3, i])
+        return op.encode(bg[rng.integers(len(bg), size=128)])
+
+    def group(i):
+        rng = np.random.default_rng([seed, 2, i])
+        a = x[edges[i] : edges[i + 1]]
+        y = np.empty((len(a), op.width))
+        for j in range(0, len(a), 256):
+            y[j : j + 256] = op.features(a[j : j + 256])
+        return np.stack(
+            [y.mean(0)]
+            + [
+                y[rng.integers(len(a), size=128)].mean(0)
+                for _ in range(train["full"].shape[1] - 1)
+            ]
+        )
+
+    with ThreadPoolExecutor(workers) as pool:
+        c = np.stack(list(pool.map(control, range(len(train["controls"])))))
+        q = np.stack(list(pool.map(group, range(len(sizes)))))
+    return c, q.astype("f")

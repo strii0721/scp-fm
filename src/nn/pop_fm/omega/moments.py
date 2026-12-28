@@ -4,9 +4,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from src.nn.pop_fm.iota import encode
-from src.nn.pop_fm.mu import pad
-
 modes = ("joint", "detection", "second", "raw")
 
 
@@ -181,10 +178,35 @@ class Margins:
         )
         return y.astype("f")
 
-    def encode(self, x):
-        if x.ndim != 2 or x.shape[1] != self.genes or len(x) == 0:
+    def features(self, x):
+        """Form the per-cell linear combination before any rounding of moments."""
+        if (
+            x.ndim != 2
+            or x.shape[1] != self.genes
+            or not len(x)
+            or x.dtype.kind not in "iu"
+            or np.any(x < 0)
+        ):
             raise ValueError("Expected count population")
-        return self.take(encode(pad(x)))
+        d = x.sum(1, dtype=float)
+        if np.any(d <= 0):
+            raise ValueError("Empty cell")
+        ld = np.log(d)[:, None]
+        h = (
+            np.log1p(x[:, self.indices] * (10000.0 / d[:, None]))
+            .astype("f")
+            .astype(float)
+        )
+        a, b, c, u, v = self.coef.T
+        return (
+            h * (a + c * h)
+            + b * (h > 0)
+            + ld * (u + v * (ld - 2 * self.depth))
+            - self.offset
+        )
+
+    def encode(self, x):
+        return self.features(x).mean(0, dtype=float).astype("f")
 
     def apply(self, full, code, strength=1.0, *, report=False):
         if (
