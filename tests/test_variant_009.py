@@ -2,7 +2,7 @@ import pytest
 import torch
 
 from src.nn.pop_fm.alpha.pop_autoencoder import PopAutoencoder
-from src.nn.pop_fm.gamma.variant_009 import build, gaussian_mmd2
+from src.nn.pop_fm.alpha.mlp.variant_009 import build, gaussian_mmd2
 
 
 def test_signed_mmd_exact_median_per_input():

@@ -19,7 +19,7 @@ from src.cli.pop_fm.reconstruction.refine_train import fit
 from src.data.benchmarks.poppert_norman import load
 from src.data.sampling.norman_sampling import population_loss
 from src.data.sampling.training_batches import TrainingBatches
-from src.nn.pop_fm.gamma.variant_019 import build
+from src.nn.pop_fm.alpha.mlp.variant_019 import build
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.config import load_config, save_effective_config
@@ -49,8 +49,8 @@ def train_signature(cfg, data):
         "data/sampling/training_batches.py",
         "data/benchmarks/poppert_norman.py",
         "data/sampling/norman_sampling.py",
-        "nn/pop_fm/gamma/variant_019.py",
-        "nn/pop_fm/gamma/variant_009.py",
+        "nn/pop_fm/alpha/mlp/variant_019.py",
+        "nn/pop_fm/alpha/mlp/variant_009.py",
         "nn/pop_fm/alpha/pop_encoder.py",
     )
     return digest([settings, code, digest(data.plan)])

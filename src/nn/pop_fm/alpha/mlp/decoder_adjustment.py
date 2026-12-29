@@ -10,8 +10,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from src.nn.pop_fm.gamma.variant_009 import gaussian_mmd2
-from src.nn.pop_fm.gamma.variant_019 import build, scdfm_mmd2
+from src.nn.pop_fm.alpha.mlp.variant_009 import gaussian_mmd2
+from src.nn.pop_fm.alpha.mlp.variant_019 import build, scdfm_mmd2
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 

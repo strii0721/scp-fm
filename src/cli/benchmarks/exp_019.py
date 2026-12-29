@@ -19,7 +19,7 @@ from src.cli.pop_fm.reconstruction.refine_train import fit
 from src.data.benchmarks.norman import load_split, prepare
 from src.data.sampling.norman_sampling import NormanPopulations, population_loss
 from src.evaluation.benchmarks.norman import METRICS, evaluate
-from src.nn.pop_fm.gamma.variant_019 import build
+from src.nn.pop_fm.alpha.mlp.variant_019 import build
 from src.preprocess.pop_fm.cache import digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.config import load_config, resolve_exp_dirs, save_effective_config

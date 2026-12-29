@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from src.data.sampling.training_batches import TrainingBatches
-from src.nn.pop_fm.gamma.decoder_adjustment import calibrate, prepare_schedule, terms
+from src.nn.pop_fm.alpha.mlp.decoder_adjustment import calibrate, prepare_schedule, terms
 from src.utils.io import atomic_json_save, atomic_torch_save
 
 

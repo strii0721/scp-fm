@@ -12,14 +12,14 @@ from src.utils.modules import load_component
 
 
 def test_all_architectures_are_available_together():
-    from src.nn.pop_fm import alpha, beta, delta, epsilon, gamma
+    from src.nn.pop_fm import alpha, beta, delta, epsilon
     from src.nn.scp_fm import SCPFMModel
 
     for package, model in (
         (alpha, alpha.PopAutoencoder),
         (beta, beta.PopulationV2),
-        (gamma, gamma.FrozenPopulationMLP),
-        (gamma, gamma.NormanPopulationMLP),
+        (alpha, alpha.FrozenPopulationMLP),
+        (alpha, alpha.NormanPopulationMLP),
         (delta, delta.PopFMDelta),
         (epsilon, epsilon.PopFMEpsilon),
         (epsilon, epsilon.PopFMBlocks),

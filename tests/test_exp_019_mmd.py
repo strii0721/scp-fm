@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from src.nn.pop_fm.gamma.variant_019 import build, scdfm_mmd2
+from src.nn.pop_fm.alpha.mlp.variant_019 import build, scdfm_mmd2
 from src.utils.config import load_config
 
 

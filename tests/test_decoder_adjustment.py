@@ -6,8 +6,8 @@ import torch
 
 from src.cli.pop_fm.reconstruction.pop_diagnosis import model_config
 from src.cli.pop_fm.reconstruction.tune_decoder import tune
-from src.nn.pop_fm.gamma.decoder_adjustment import FixedPopulation, prepare_schedule
-from src.nn.pop_fm.gamma.variant_019 import build
+from src.nn.pop_fm.alpha.mlp.decoder_adjustment import FixedPopulation, prepare_schedule
+from src.nn.pop_fm.alpha.mlp.variant_019 import build
 from src.utils.config import load_config
 
 

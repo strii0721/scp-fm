@@ -6,7 +6,7 @@ import torch
 from src.cli.pop_fm.reconstruction.pop_diagnosis import model_config, validation
 from src.data.benchmarks.poppert_norman import partition
 from src.data.sampling.training_batches import TrainingBatches
-from src.nn.pop_fm.gamma.variant_019 import build
+from src.nn.pop_fm.alpha.mlp.variant_019 import build
 from src.utils.config import load_config
 
 

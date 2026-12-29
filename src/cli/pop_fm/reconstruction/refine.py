@@ -79,7 +79,7 @@ def main():
         parser.error("Missing or invalid training seed")
     os.environ["CUDA_VISIBLE_DEVICES"] = cards[0]
     device = torch.device("cuda:0")
-    module = importlib.import_module("src.nn.pop_fm.gamma.variant_" + name.split("_")[1])
+    module = importlib.import_module("src.nn.pop_fm.alpha.mlp.variant_" + name.split("_")[1])
     prepare = args.stage in ("all", "prepare")
     data = RefineData(cfg, verify=prepare)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()

@@ -15,7 +15,7 @@ import torch
 from src.cli.pop_fm.reconstruction.pop_diagnosis import revision
 from src.cli.pop_fm.reconstruction.tune_decoder import tune
 from src.data.benchmarks.poppert_norman import load
-from src.nn.pop_fm.gamma.decoder_adjustment import (
+from src.nn.pop_fm.alpha.mlp.decoder_adjustment import (
     FixedPopulation,
     from_joint,
     weights_id,
@@ -76,9 +76,9 @@ def input_id(cfg, arm, loss, seed):
     }
     code = code_id(
         "cli/pop_fm/reconstruction/tune_decoder.py",
-        "nn/pop_fm/gamma/decoder_adjustment.py",
-        "nn/pop_fm/gamma/variant_009.py",
-        "nn/pop_fm/gamma/variant_019.py",
+        "nn/pop_fm/alpha/mlp/decoder_adjustment.py",
+        "nn/pop_fm/alpha/mlp/variant_009.py",
+        "nn/pop_fm/alpha/mlp/variant_019.py",
         "data/sampling/training_batches.py",
     )
     return digest([settings, code, arm, marker, module_id]), src, cls, aux, marker

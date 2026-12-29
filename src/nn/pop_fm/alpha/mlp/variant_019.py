@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from src.nn.pop_fm.alpha.pop_autoencoder import build_population_encoder
-from src.nn.pop_fm.gamma.variant_009 import MLPDecoder, gaussian_mmd2
+from src.nn.pop_fm.alpha.mlp.variant_009 import MLPDecoder, gaussian_mmd2
 
 
 def scdfm_mmd2(generated, target, scales):
