@@ -181,7 +181,7 @@ def summarize(out=out, arms=arms):
     (out / "geometry.json").write_text(json.dumps(result, indent=2))
 
 
-def main(out=out, arms=arms, assets=assets):
+def main(out=out, arms=arms, assets=assets, worker=run):
     torch.set_num_threads(1)
     out.mkdir(parents=True, exist_ok=True)
     base = source / "reference"
@@ -210,7 +210,7 @@ def main(out=out, arms=arms, assets=assets):
             for i in jobs
             if "--resume" not in sys.argv or not (out / f"geo_{i}_{r}.npz").exists()
         ]
-        for pair in p.imap_unordered(partial(run, out=out), todo):
+        for pair in p.imap_unordered(partial(worker, out=out), todo):
             print("scored", pair, flush=True)
     summarize(out, arms)
 
