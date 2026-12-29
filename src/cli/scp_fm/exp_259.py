@@ -185,7 +185,7 @@ def run(task):
     print("variance", seed, panel, values.mean(0)[:, -1, 0].round(3), flush=True)
 
 
-def combine():
+def combine(out=out, arms=arms):
     ids = []
     bg = []
     values = []
