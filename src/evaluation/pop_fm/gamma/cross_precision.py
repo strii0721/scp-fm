@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from src.cli.pop_fm.epsilon.aligned_reconstruction import mean_contrast
+from src.cli.pop_fm.gamma.aligned_reconstruction import mean_contrast
 
 
 def summarize(table, draws):

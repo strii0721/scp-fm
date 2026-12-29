@@ -1,5 +1,5 @@
 _base_: ../base/aligned_reconstruction.yaml
 runtime:
   exp_name: exp_068
-report: src.evaluation.pop_fm.epsilon.cross_precision
+report: src.evaluation.pop_fm.gamma.cross_precision
 precision: [32, 64]

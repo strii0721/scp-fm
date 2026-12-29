@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.pop_fm.epsilon.aligned_reconstruction import (
+from src.cli.pop_fm.gamma.aligned_reconstruction import (
     make_model,
     mean_contrast,
     relative_diagnostics,

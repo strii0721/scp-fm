@@ -1,6 +1,6 @@
 # SCP-FM
 
-See [GAMMA.md](GAMMA.md) for continuous support recovery and field scaling in EXP_085–089.
+See [Pop-FM history](POP_FM.md) for the four current architectures, the changes made in each experiment and the original commits.
 
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
@@ -28,23 +28,23 @@ number have changed. The recorded model and score identities depend on it.
 
 ## Source layout
 
-The `dev` branch contains all five Pop-FM architectures. Import the
-architecture used by the checkpoint or experiment. Each keeps its original
-model inputs, training objective and checkpoint format.
+Use one branch per Pop-FM architecture. Experiments retain their shared
+`EXP_NNN` numbers, even when several develop the same model. The current
+reconstruction target is the population distribution of continuous log1p
+expression values. Historical count-output studies keep their recorded targets.
 
-| Package | Entry points | Purpose |
+| Model | Code under `src.nn.pop_fm` | Development |
 | --- | --- | --- |
-| `src.nn.pop_fm.alpha` | `PopAutoencoder`, `load_population` | Population encoder and conditional flow decoder |
-| `src.nn.pop_fm.beta` | `PopulationV2`, `load_population_v2` | Moment encoder and conditional rank decoder |
-| `src.nn.pop_fm.gamma` | `FrozenPopulationMLP`, `NormanPopulationMLP` | MLP decoder with a frozen or jointly trained encoder |
-| `src.nn.pop_fm.delta` | `PopFMDelta` | Grouped population distributions |
-| `src.nn.pop_fm.epsilon` | `PopFMBlocks`, `PopFMEpsilon` | Expression dictionaries and the earlier projection model |
+| alpha | `alpha.PopAutoencoder`, `alpha.NormanPopulationMLP` | Same cell feature encoder, flow or one-step decoder |
+| beta | `beta.PopulationV2`, `beta.GroupedModel`, `beta.compact` | Explicit statistics, grouped distributions and compressed measurements |
+| gamma | `gamma.PopFMBlocks`, `gamma.GeometricMoments` | Recover cell profiles by matrix decomposition, then resample |
+| delta | `delta.allocation`, `delta.residual` | Reconstruction control that stores additional per-cell information |
 
-For example, load the classes for multiple architectures in the same process.
+The old gamma decoder belongs to alpha. The old delta model belongs to beta.
+For EXP_085–089 see [continuous gamma and field scaling](GAMMA.md).
 
 ```python
-from src.nn.pop_fm import alpha, beta, gamma, delta, epsilon
-from src.nn.sc_fm.epsilon_flow import EpsilonVelocity
+from src.nn.pop_fm import alpha, beta, gamma, delta
 from src.nn.scp_fm import SCPFMModel
 ```
 
@@ -60,13 +60,13 @@ from src.nn.scp_fm import SCPFMModel
 
 Beta uses `configs/base/pop_v2.yaml`, the training features in
 `src.data.pop_fm.pop_v2` and `PopulationV2.paired_losses`. The original
-EXP_005–008 runners remain on `arch/pop-fm/beta`. The EXP_001–004 runner
+EXP_005–008 runners are pinned to [5b80596](https://github.com/strii0721/scp-fm/tree/5b805964c94e47b2df369448ea0b15940a9d81f0). The EXP_001–004 runner
 on `dev` is specific to alpha.
 
 For the SCP-FM CellFlow experiment, `dev` contains preparation and training.
 The experiment-specific prediction and scoring code is on `exp/scp-fm/079`.
 
-## Reusable epsilon checkpoint
+## Reusable gamma checkpoint
 
 A single checkpoint contains the ordered gene names, training projection and
 learned expression dictionary. Load it on CPU or with `device="cuda:0"`.
@@ -74,7 +74,7 @@ Use a dense, finite, nonnegative float32 array `x` in the training expression
 space. Preserve its gene order. Each row represents a cell in the same group.
 
 ```python
-from src.nn.pop_fm.epsilon import PopFMBlocks
+from src.nn.pop_fm.gamma import PopFMBlocks
 
 model = PopFMBlocks.load("outputs/exp_058/models/Replogle_22_RPE1.npz")
 code = model.encode(x, genes=gene_ids)
@@ -103,19 +103,19 @@ new.save("outputs/my_project/population.npz")
 ```
 
 To export an existing archive run
-`python -m src.cli.pop_fm.epsilon.export_blocks --line Replogle_22_RPE1 --dest outputs/exp_058/models/Replogle_22_RPE1.npz`.
+`python -m src.cli.pop_fm.gamma.export_blocks --line Replogle_22_RPE1 --dest outputs/exp_058/models/Replogle_22_RPE1.npz`.
 For a full-condition archive use `--condition outputs/exp_056` in place of
 `--line Replogle_22_RPE1`. The command checks that every parameter survives
 serialization and refuses to overwrite an existing file.
 
-## Independent sampling with the epsilon model
+## Independent sampling with gamma
 
 Use the fitted two-gene dictionaries with the original 128-cell populations.
 The inputs must be in the same log-normalized space and order as the selected
 cell line. This example draws a new batch from the reconstructed population.
 
 ```python
-from src.nn.pop_fm.epsilon import PopFMBlocks
+from src.nn.pop_fm.gamma import PopFMBlocks
 
 model = PopFMBlocks.from_outputs("outputs", "Replogle_22_RPE1", dictionary="exp_058")
 code = model.encode(x, genes=gene_ids)
@@ -146,7 +146,7 @@ missing input information. With more input rows than the key dimension,
 individual profiles cannot generally be separated. The public loader rejects
 inputs larger than the fitted capacity.
 
-## Earlier epsilon interval decoder
+## Earlier gamma projection decoder
 
 The spectral encoder averages projection products and per-gene interval features.
 Its decoder estimates cell projections from the moments, ranks values inside each
@@ -154,9 +154,9 @@ gene, then applies one projection correction. It never takes input rows or
 cell identifiers from outside the population code.
 
 ```python
-from src.nn.pop_fm.epsilon import PopFMEpsilon
+from src.nn.pop_fm.gamma import ProjectionModel
 
-model = PopFMEpsilon.from_outputs("outputs", "Replogle_22_RPE1", device="cpu")
+model = ProjectionModel.from_outputs("outputs", "Replogle_22_RPE1", device="cpu")
 code = model.encode(x, genes=gene_ids)
 y = model.decode(code, cells=len(x), seed=17)
 ```
@@ -177,7 +177,7 @@ full row rank. Near-duplicate keys may be numerically unstable. The reported
 scores apply to encoded measurements. They give no guarantee for endpoints
 predicted by a separate flow model.
 
-## Pop-FM delta
+## Grouped beta reconstruction
 
 The four-group reconstruction model takes a complete population in the original
 preprocessed expression space. Its representation has four rows. Each row holds
@@ -189,9 +189,9 @@ Use the checked-out architecture code and the saved outputs. The example takes
 an input matrix `x` and its ordered gene identifiers `gene_ids`.
 
 ```python
-from src.nn.pop_fm.delta import PopFMDelta
+from src.nn.pop_fm.beta import GroupedModel
 
-model = PopFMDelta("outputs/exp_044", device="cpu")
+model = GroupedModel("outputs/exp_044", device="cpu")
 code = model.encode(x, genes=gene_ids)
 y = model.decode(code, cells=len(x), sampling="stratified", seed=17)
 ```
@@ -227,8 +227,12 @@ table of final scores in the individual file and describe what the data support.
 
 ## Development
 
-Make shared changes on the active architecture branch. Start each experiment
-from its latest commit on a branch named `exp/pop-fm/NNN`. Merge supported changes
+Use `arch/pop-fm/{alpha,beta,gamma,delta}` for shared changes. For a new
+Pop-FM experiment, branch from the corresponding architecture as
+`exp/pop-fm/NNN`. Changes to width, loss, scaling, or sampling stay on the
+same architecture. Name the preceding experiment and the change in its
+record and commit. Keep the SC-FM and SCP-FM branch names separate.
+Merge supported changes
 back using `git merge --no-ff`. Use Conventional Commits and push to GitHub.
 Use a separate Git worktree for each running branch on the shared home volume.
 Pull its pinned code before running a task with the uv environment. Keep samples
@@ -609,9 +613,9 @@ The formal SC-FM pipeline has its own data preparation, model configuration
 and gene vocabulary under `configs/` and `resources/`. It requires independently
 trained weights on its own feature space.
 
-### Replay a historical evaluation with epsilon
+### Replay a historical evaluation with gamma
 
-Use the corresponding experiment branch and retain the historical Git objects and benchmark caches. The pinned scorer runs in a temporary checkout. It reads registered splits from the original output tree, checks their saved digests, and uses the original test and gene order. It neither reads nor trains any gamma model. If the protocol requires a validation index or test PCA file removed after scoring, it is rebuilt outside the historical tree and checked against its original checksum.
+Use the corresponding experiment branch and retain the historical Git objects and benchmark caches. The pinned scorer runs in a temporary checkout. It reads registered splits from the original output tree, checks their saved digests, and uses the original test and gene order. It uses the historical scores for the alpha MLP without retraining it. If the protocol requires a validation index or test PCA file removed after scoring, it is rebuilt outside the historical tree and checked against its original checksum.
 
 For example, from the EXP_069 branch with the shared outputs and data directories linked into the workspace, run:
 

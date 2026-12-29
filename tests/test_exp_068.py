@@ -1,6 +1,6 @@
 import numpy as np
 
-from src.evaluation.pop_fm.epsilon.cross_precision import summarize
+from src.evaluation.pop_fm.gamma.cross_precision import summarize
 from src.utils.config import load_config
 
 

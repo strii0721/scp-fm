@@ -41,19 +41,19 @@ def job_id(cfg, name):
                 "cli/pop_fm/distribution/fixed_population.py",
                 *(("data/pop_fm/reserved_conditions.py",) if "reserved" in cfg else ()),
                 *(
-                    ("evaluation/pop_fm/epsilon/block_retrieval.py",)
+                    ("evaluation/pop_fm/gamma/block_retrieval.py",)
                     if "permutations" in cfg.get("audit", {})
                     and "dictionary" in cfg["audit"]
                     else ()
                 ),
                 *(
                     (
-                        "evaluation/pop_fm/epsilon/block_accuracy.py",
+                        "evaluation/pop_fm/gamma/block_accuracy.py",
                         "evaluation/pop_fm/bootstrap/pop_bootstrap.py",
                         "evaluation/pop_fm/reconstruction/fixed_resampling.py",
                         "evaluation/pop_fm/bootstrap/pop_bootstrap_cpu.py",
                         "evaluation/pop_fm/bootstrap/pop_bootstrap_gpu.py",
-                        "evaluation/pop_fm/epsilon/block_reconstruction.py",
+                        "evaluation/pop_fm/gamma/block_reconstruction.py",
                     )
                     if "accuracy" in cfg
                     else ()
@@ -68,7 +68,7 @@ def job_id(cfg, name):
                     else ()
                 ),
                 *(
-                    ("nn/pop_fm/gamma/block_population.py", "evaluation/pop_fm/epsilon/block_reconstruction.py")
+                    ("nn/pop_fm/gamma/block_population.py", "evaluation/pop_fm/gamma/block_reconstruction.py")
                     if "dictionary" in cfg
                     else ()
                 ),
@@ -76,7 +76,7 @@ def job_id(cfg, name):
                     (
                         "nn/pop_fm/gamma/spectral_population.py",
                         "nn/pop_fm/gamma/fit_spectrum.py",
-                        "evaluation/pop_fm/epsilon/spectral_reconstruction.py",
+                        "evaluation/pop_fm/gamma/spectral_reconstruction.py",
                         "evaluation/pop_fm/refine_scores.py",
                     )
                     if "spectrum" in cfg

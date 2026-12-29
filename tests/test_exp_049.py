@@ -1,6 +1,6 @@
 import pytest
 
-from src.evaluation.pop_fm.epsilon.half_gene_budget import dimension
+from src.evaluation.pop_fm.gamma.half_gene_budget import dimension
 from src.nn.pop_fm.gamma.spectral_population import packed_size
 
 
