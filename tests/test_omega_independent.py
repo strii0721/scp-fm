@@ -46,3 +46,27 @@ def test_noise():
     table = quantile_table(np.array([[1, 2, 3], [1, 4, 5], [1, 6, 7]]))
     np.testing.assert_allclose(table.std(0), 1, atol=1e-6)
     np.testing.assert_allclose(table.mean(0), 0, atol=1e-6)
+
+
+def test_carry():
+    from src.nn.pop_fm.omega.independent import carry_detection
+
+    rng = np.random.default_rng(250)
+    q = rng.normal(size=(50, 64))
+    c = q @ q.T
+    u = carry_detection(c, np.eye(50), np.sqrt(c[1, 1]))
+    np.testing.assert_allclose(u, np.eye(50)[:, 1], atol=1e-10)
+    t = carry_detection(c, rng.normal(size=(50, 50)), 0.03)
+    np.testing.assert_allclose(t @ c @ t, 0.03**2)
+
+
+def test_minimum_norm():
+    from src.nn.pop_fm.omega.independent import guidance
+
+    rng = np.random.default_rng(251)
+    axes = np.linalg.qr(rng.normal(size=(128, 7)))[0]
+    q = np.ones(len(axes))
+    x, y = guidance(axes, q * 0, q * 0.5, q, q, q, q, q, ridge=0.0)
+    a = np.column_stack([q / np.sqrt(len(q)), axes]) / np.sqrt(2 * np.pi)
+    b = np.column_stack([q * 0, axes]) * 0.5
+    np.testing.assert_allclose(x @ a + y @ b, np.eye(8), atol=2e-7)
