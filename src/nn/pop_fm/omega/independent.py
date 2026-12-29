@@ -63,6 +63,33 @@ def draw_noise(n, g, seed):
     )
 
 
+def carry_detection(cov, op, sd):
+    """Move the linear conditional detection score along with the other axes."""
+    w = np.r_[0, 2:50]
+    v = np.eye(50)
+    beta = np.linalg.solve(cov[np.ix_(w, w)], cov[w, 1])
+    residual = v[:, 1] - v[:, w] @ beta
+    new = residual + op[:, w] @ beta
+    return new * (sd / np.sqrt((new @ cov @ new).clip(1e-16)))
+
+
+def guidance(axes, thr, p, pos, variation, sa, sb, sd, ridge=0.001):
+    """Average derivative of the hurdle observation under standard normal scores.
+
+    The first output is the square-root-scaled detection fraction. Columns
+    1..48 are projected log-expression. Integer rounding and changes of library
+    allocation are handled explicitly when each trial point is measured.
+    """
+    pdf = np.exp(-0.5 * thr**2) / np.sqrt(2 * np.pi)
+    slope = (pdf / sa) * ((p > 0) & (p < 1))
+    a = np.column_stack([slope / np.sqrt(len(axes)), (slope * pos)[:, None] * axes])
+    b = np.column_stack(
+        [np.zeros(len(axes)), (p * variation / (sb * sd))[:, None] * axes]
+    )
+    i = np.linalg.inv(a.T @ a + b.T @ b + ridge * np.eye(a.shape[1]))
+    return (i @ a.T).astype("f"), (i @ b.T).astype("f")
+
+
 @dataclass
 class Distribution:
     """Conditional parameters shared across iid row draws at a fixed endpoint."""
@@ -78,7 +105,7 @@ class Distribution:
     full: np.ndarray
 
     @classmethod
-    def of(cls, m, net, z, *, use_flow=True, align=True, nodes=384):
+    def of(cls, m, net, z, *, use_flow=True, align=True, nodes=384, carry=False):
         if (
             nodes < 128
             or nodes % 2
@@ -126,6 +153,8 @@ class Distribution:
                 * scale[None, :]
                 / scale[:, None]
             )
+        if carry:
+            op[:, 1] = carry_detection(cov, op, b[1])
         r = op @ net.factors.matrix
         score = r.T @ cov @ r
         if align:
@@ -144,7 +173,16 @@ class Distribution:
             x = self.net.factors.inverse(noise)
         return self.mean + (x - self.source_center) @ self.op
 
-    def counts(self, noise, table):
+    def counts(self, noise, table, *, steps=0, rate=0.55):
+        for counts, _ in self.path(noise, table, steps=steps, rate=rate):
+            pass
+        return counts
+
+    def path(self, noise, table, *, steps=0, rate=0.55):
+        if steps < 0 or not 0 < rate <= 1:
+            raise ValueError(
+                "Expected nonnegative iterations and a positive damping up to one"
+            )
         primary, eps, eta = noise
         n, g = eps.shape
         if (
@@ -164,17 +202,34 @@ class Distribution:
         threshold, center, sd = truncation(p, rho)
         pos = mu / p.clip(1e-10)
         variation = np.sqrt((m2 / p.clip(1e-10) - pos**2).clip(0))
-        hit = (h @ r.presence + eps * a) > (threshold * sa)
-        hit[:, p <= 0] = False
-        hit[:, p >= 1] = True
-        # Empty supports would be incompatible with a positive library.
-        hit[~hit.any(1), int(mu.argmax())] = True
-        rows, cols = np.nonzero(hit)
-        y = (h @ r.positive + eta * b)[rows, cols] / sb[cols]
-        prob = ndtr((y - center[cols]) / sd[cols])
-        index = np.minimum((prob * len(table)).astype(int), len(table) - 1)
-        value = pos[cols] + variation[cols] * table[index, cols]
-        rate = np.expm1(value.clip(0, 9.211)) * depth[rows] / 10000.0
-        raw = np.zeros((n, g), dtype=np.int32)
-        raw[rows, cols] = np.maximum(1, np.rint(rate)).astype(np.int32)
-        return conserve(raw, depth)
+        x = h @ r.presence + eps * a
+        v = h @ r.positive + eta * b
+        if steps:
+            axes = self.m.codec.basis.axes
+            da, db = guidance(axes, threshold, p, pos, variation, sa, sb, sd)
+            norm = np.sqrt(g)
+        for step in range(steps + 1):
+            hit = x > (threshold * sa)
+            hit[:, p <= 0] = False
+            hit[:, p >= 1] = True
+            # Empty supports would be incompatible with a positive library.
+            hit[~hit.any(1), int(mu.argmax())] = True
+            rows, cols = np.nonzero(hit)
+            y = v[rows, cols] / sb[cols]
+            prob = ndtr((y - center[cols]) / sd[cols])
+            index = np.minimum((prob * len(table)).astype(int), len(table) - 1)
+            value = pos[cols] + variation[cols] * table[index, cols]
+            expected = np.expm1(value.clip(0, 9.211)) * depth[rows] / 10000.0
+            raw = np.zeros((n, g), dtype=np.int32)
+            raw[rows, cols] = np.maximum(1, np.rint(expected)).astype(np.int32)
+            counts = conserve(raw, depth)
+
+            yield counts, s
+            if step < steps:
+                targets = np.log1p(counts * (10000.0 / depth[:, None]))
+                z = (targets - self.m.codec.basis.center) @ axes
+                det = (counts > 0).mean(1)
+                delta = np.column_stack([(s[:, 1] - det) * norm, s[:, 2:] - z])
+                f = (delta * (rate / (1.0 + step * 0.2))).astype("f")
+                x += (f @ da).clip(-0.8, 0.8)
+                v += (f @ db).clip(-0.8, 0.8)
