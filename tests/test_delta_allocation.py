@@ -19,3 +19,18 @@ def test_roundtrip():
         np.testing.assert_array_equal(template.transfer(z.z), a)
         b = rng.poisson(1.7, a.shape)
         np.testing.assert_allclose(stats(template.transfer(stats(b))), stats(b))
+
+
+def test_delta_preserves_distinct_allocations_with_identical_summaries():
+    from src.nn.pop_fm.delta import residual
+
+    a = np.array([[1, 1], [2, 2]], dtype="u2")
+    b = np.array([[1, 2], [2, 1]], dtype="u2")
+    np.testing.assert_array_equal(stats(a), stats(b))
+    assert encode(a).allocation != encode(b).allocation
+    fixed = np.r_[[1., 1., 1., 1., 1., 1., 9., 81.], np.zeros(1224)]
+    assert residual.encode(a, fixed) != residual.encode(b, fixed)
+    for cells in (a, b):
+        np.testing.assert_array_equal(recover(encode(cells)), canonical(cells))
+        extra = residual.encode(cells, fixed)
+        np.testing.assert_array_equal(residual.decode(extra, fixed), canonical(cells))
