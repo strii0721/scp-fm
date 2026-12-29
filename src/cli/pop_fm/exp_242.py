@@ -49,7 +49,20 @@ def run(panel):
             g = fit_graph(fit[:, 1:], m.codec.basis.log_depth, k, basis[u])
             y = g.approximate(held)
             if k == 48:
-                np.testing.assert_allclose(y, held, atol=1e-6)
+                # Rounded uncentred float32 moments can yield a tiny negative
+                # eigenvalue for draws from fewer than 49 distinct cells.
+                ell = np.linalg.eigvalsh(held)[..., 0]
+                discrepancy = abs(y - held).max(axis=(-2, -1))
+                print(
+                    "completion",
+                    panel,
+                    i,
+                    ell.min(),
+                    discrepancy.max(),
+                    int((ell <= 1e-7).sum()),
+                )
+                assert ell.min() > -1e-4 and np.linalg.eigvalsh(y).min() > -1e-9
+                assert np.all(discrepancy <= 1e-6 + 2 * np.maximum(-ell, 1e-8))
             values[fold == i, :, j] = loss(held, y)
         print(panel, i, flush=True)
     assert np.isfinite(values).all()
