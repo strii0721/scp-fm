@@ -19,6 +19,8 @@ class BlockVelocity(nn.Module):
     component lives in the fitted *training* response axes.
     """
 
+    time_width = 5
+
     def __init__(self, q, lengths, scale, hidden=96):
         super().__init__()
         width, rank = q.shape
@@ -34,10 +36,10 @@ class BlockVelocity(nn.Module):
             ),
         )
         self.gates = nn.Sequential(
-            nn.Linear(5, 48), nn.SiLU(), nn.Linear(48, len(lengths))
+            nn.Linear(self.time_width, 48), nn.SiLU(), nn.Linear(48, len(lengths))
         )
         self.mlp = nn.Sequential(
-            nn.Linear(2 * rank + len(lengths) + 5, hidden),
+            nn.Linear(2 * rank + len(lengths) + self.time_width, hidden),
             nn.SiLU(),
             nn.Linear(hidden, hidden),
             nn.SiLU(),
@@ -52,8 +54,7 @@ class BlockVelocity(nn.Module):
         s = np.sqrt(model.width * np.diag(model.field.c0))
         return cls(model.field.basis, [len(j) for j in model.chart.sections], s)
 
-    def forward(self, x, t, h, c):
-        """Instantaneous field. The h argument is reserved for secant models."""
+    def time_features(self, t, h):
         if h is not None:
             raise ValueError("BlockVelocity does not parameterize secants")
         t0 = 2 * t - 1
@@ -67,6 +68,10 @@ class BlockVelocity(nn.Module):
             ),
             dim=1,
         )
+        return u
+
+    def forward(self, x, t, h, c):
+        u = self.time_features(t, h)
         v = x @ self.q / self.s
         w = torch.stack(
             [p.square().mean(1).log1p() for p in x.split(self.lengths, dim=1)], dim=1
@@ -102,6 +107,25 @@ class BlockVelocity(nn.Module):
         obj = cls(s["q"].numpy(), a["lengths"], s["s"].numpy(), a["hidden"])
         obj.load_state_dict(s)
         return obj.eval(), a["scale"].numpy()
+
+
+class IntervalBlocks(BlockVelocity):
+    """Instantaneous and average velocities with identical parameters.
+
+    The times and interval widths are the only path metadata. No analytic
+    variance schedule or integration step appears in the forward operator.
+    """
+
+    time_width = 9
+
+    def time_features(self, t, h):
+        u = super().time_features(t, None)
+        if h is None:
+            h = torch.zeros_like(t)
+        return torch.cat([u, h, h.square(), t * h, torch.cos(math.pi * h) - 1], dim=1)
+
+    def integrate(self, x, c, mode="mid", steps=16):
+        return Structured.integrate(self, x, c, mode, steps)
 
 
 def instant(net, x, t, c):
