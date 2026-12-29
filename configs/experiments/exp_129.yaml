@@ -1,0 +1,14 @@
+{
+  "training_seeds": [17, 43, 89],
+  "models": ["cfm","sec","cal"],
+  "steps": 1000,
+  "warmup": 100,
+  "checkpoint_every": 100,
+  "batch_groups": 16,
+  "draws_per_group": 4,
+  "lr": 0.0007,
+  "weight_decay": 0.03,
+  "ema": 0.99,
+  "secant": 0.25,
+  "calibration": 0.5
+}
