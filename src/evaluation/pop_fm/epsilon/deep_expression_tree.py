@@ -6,7 +6,7 @@ import numpy as np
 
 from src.evaluation.pop_fm.epsilon.block_accuracy import evaluate_accuracy, report
 from src.evaluation.pop_fm.epsilon.block_reconstruction import fit_blocks
-from src.nn.pop_fm.epsilon.fit_spectrum import spectrum
+from src.nn.pop_fm.gamma.fit_spectrum import spectrum
 from src.utils.io import atomic_json_save
 
 __all__ = ["evaluate", "report"]

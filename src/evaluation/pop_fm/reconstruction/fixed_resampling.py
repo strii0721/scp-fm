@@ -18,7 +18,7 @@ from src.evaluation.pop_fm.epsilon.block_accuracy import (
     report_with_reference,
 )
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng, save_rows
-from src.nn.pop_fm.epsilon.restore_blocks import frozen_model
+from src.nn.pop_fm.gamma.restore_blocks import frozen_model
 
 
 def new_reference(cfg, ids, line):

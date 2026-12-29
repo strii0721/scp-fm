@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from src.evaluation.pop_fm.epsilon.block_reconstruction import draw, inspection
-from src.nn.pop_fm.epsilon.block_population import (
+from src.nn.pop_fm.gamma.block_population import (
     BlockPopulation,
     BlockTree,
     fit_dictionary,

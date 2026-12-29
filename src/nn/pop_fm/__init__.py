@@ -1,3 +1,3 @@
-"""Population models grouped by architecture. Import the required version explicitly."""
+"""Population encoders and decoders."""
 
-__all__ = ["alpha", "beta", "epsilon"]
+__all__ = ["alpha", "beta", "gamma"]

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import torch
 
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 
 
 def export(model, destination):

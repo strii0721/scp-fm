@@ -7,8 +7,8 @@ from typing import NamedTuple
 import numpy as np
 import torch
 
-from src.nn.pop_fm.epsilon.block_population import BlockPopulation, BlockTree
-from src.nn.pop_fm.epsilon.spectral_population import Moments
+from src.nn.pop_fm.gamma.block_population import BlockPopulation, BlockTree
+from src.nn.pop_fm.gamma.spectral_population import Moments
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 
@@ -35,7 +35,7 @@ def load_model(directory, pc, metadata, device):
 
 
 def frozen_model(cfg, data, device):
-    from src.nn.pop_fm.epsilon.fit_spectrum import spectrum
+    from src.nn.pop_fm.gamma.fit_spectrum import spectrum
 
     pc, meta = spectrum(cfg, data, device)
     g, ids, sig = load_model(
@@ -72,7 +72,7 @@ class PopFMBlocks:
 
     @classmethod
     def _from_parameters(cls, params, identity, device):
-        from src.nn.pop_fm.epsilon.block_io import build
+        from src.nn.pop_fm.gamma.block_io import build
 
         obj = cls.__new__(cls)
         obj.device = torch.device(device)
@@ -85,7 +85,7 @@ class PopFMBlocks:
     @classmethod
     def fit(cls, expression, *, genes, conditions, config, device="cpu"):
         """Fit a model on a single cell line. Only pass its training partition."""
-        from src.nn.pop_fm.epsilon.block_io import fit_parameters
+        from src.nn.pop_fm.gamma.block_io import fit_parameters
 
         params, identity = fit_parameters(expression, conditions, genes, config, device)
         return cls._from_parameters(params, identity, device)
@@ -93,14 +93,14 @@ class PopFMBlocks:
     @classmethod
     def load(cls, path, *, device="cpu"):
         """Open a self-contained model without experiment directories."""
-        from src.nn.pop_fm.epsilon.block_io import read_bundle
+        from src.nn.pop_fm.gamma.block_io import read_bundle
 
         params, identity = read_bundle(path)
         return cls._from_parameters(params, identity, device)
 
     def save(self, path):
         """Export a fitted dictionary and its training projection. Refuse to overwrite."""
-        from src.nn.pop_fm.epsilon.block_io import write_bundle
+        from src.nn.pop_fm.gamma.block_io import write_bundle
 
         return write_bundle(self, path)
 
@@ -122,7 +122,7 @@ class PopFMBlocks:
     @classmethod
     def from_condition(cls, folder, *, device="cpu"):
         """Load a calibrated full-condition model together with its gene order."""
-        from src.nn.pop_fm.epsilon.whole_blocks import load_parameters
+        from src.nn.pop_fm.gamma.whole_blocks import load_parameters
 
         root = Path(folder) / "shared"
         obj = cls.__new__(cls)

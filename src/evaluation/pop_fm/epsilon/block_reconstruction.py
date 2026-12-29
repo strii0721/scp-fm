@@ -5,7 +5,7 @@ import torch
 
 from src.evaluation.pop_fm.epsilon import spectral_reconstruction as protocol
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
-from src.nn.pop_fm.epsilon.block_population import (
+from src.nn.pop_fm.gamma.block_population import (
     BlockPopulation,
     BlockTree,
     fit_dictionary,

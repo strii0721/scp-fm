@@ -1,5 +1,7 @@
 # SCP-FM
 
+See [GAMMA.md](GAMMA.md) for continuous support recovery and field scaling in EXP_085–089.
+
 SCP-FM uses a population encoder and a conditional single-cell decoder (Pop-FM)
 and a separate perturbation model over population matrices (SC-FM).
 

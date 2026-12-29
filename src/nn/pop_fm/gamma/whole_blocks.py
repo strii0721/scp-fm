@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
-from src.nn.pop_fm.epsilon.block_population import (
+from src.nn.pop_fm.gamma.block_population import (
     BlockPopulation,
     BlockTree,
     fit_dictionary,
@@ -78,8 +78,8 @@ def checkpoint(cfg, arm, seed):
     return [
         checksum(training_file(cfg)),
         code_id(
-            "nn/pop_fm/epsilon/block_population.py",
-            "nn/pop_fm/epsilon/spectral_population.py",
+            "nn/pop_fm/gamma/block_population.py",
+            "nn/pop_fm/gamma/spectral_population.py",
             "nn/pop_fm/shared/sampling.py",
         ),
     ]

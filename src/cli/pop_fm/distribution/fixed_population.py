@@ -60,22 +60,22 @@ def job_id(cfg, name):
                 ),
                 *(
                     (
-                        "nn/pop_fm/epsilon/restore_blocks.py",
-                        "nn/pop_fm/epsilon/block_population.py",
+                        "nn/pop_fm/gamma/restore_blocks.py",
+                        "nn/pop_fm/gamma/block_population.py",
                         "evaluation/pop_fm/reports/repeated_scores.py",
                     )
                     if "dictionary" in cfg.get("audit", {})
                     else ()
                 ),
                 *(
-                    ("nn/pop_fm/epsilon/block_population.py", "evaluation/pop_fm/epsilon/block_reconstruction.py")
+                    ("nn/pop_fm/gamma/block_population.py", "evaluation/pop_fm/epsilon/block_reconstruction.py")
                     if "dictionary" in cfg
                     else ()
                 ),
                 *(
                     (
-                        "nn/pop_fm/epsilon/spectral_population.py",
-                        "nn/pop_fm/epsilon/fit_spectrum.py",
+                        "nn/pop_fm/gamma/spectral_population.py",
+                        "nn/pop_fm/gamma/fit_spectrum.py",
                         "evaluation/pop_fm/epsilon/spectral_reconstruction.py",
                         "evaluation/pop_fm/refine_scores.py",
                     )

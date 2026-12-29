@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.nn.pop_fm.epsilon.block_io import DICTIONARY, PROJECTION, fingerprint
-from src.nn.pop_fm.epsilon.block_population import fit_dictionary
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.block_io import DICTIONARY, PROJECTION, fingerprint
+from src.nn.pop_fm.gamma.block_population import fit_dictionary
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 from src.nn.pop_fm.shared.projection import training_components
 from src.review.epsilon.shared import guard, hash_array, read, rows, save, sha, tag
 

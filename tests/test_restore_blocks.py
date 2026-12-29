@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 import torch
 
-from src.nn.pop_fm.epsilon.block_population import fit_dictionary
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.block_population import fit_dictionary
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.io import atomic_json_save
 

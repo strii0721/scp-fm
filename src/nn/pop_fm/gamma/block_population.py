@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from src.nn.pop_fm.epsilon.spectral_population import MomentBasis
+from src.nn.pop_fm.gamma.spectral_population import MomentBasis
 
 
 def fit_dictionary(values, depth):

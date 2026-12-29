@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.nn.pop_fm.epsilon.popfm_epsilon import PopFMEpsilon
+from src.nn.pop_fm.gamma.projection import ProjectionModel
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 
@@ -37,7 +37,7 @@ def test_projection_inference(tmp_path):
             }
         )
     )
-    m = PopFMEpsilon(tmp_path, tmp_path, width=8)
+    m = ProjectionModel(tmp_path, tmp_path, width=8)
     x = r.random((8, 28), dtype="f4")
     x[:, 4] = 0
     z = m.encode(x, genes=genes)

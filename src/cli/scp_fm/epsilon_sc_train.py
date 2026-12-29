@@ -10,7 +10,7 @@ import torch
 
 from src.data.scp_fm.epsilon_batches import PopulationBatches
 from src.data.scp_fm.epsilon_cellflow import train_validation
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 from src.nn.sc_fm.epsilon_flow import EndpointMMD, EpsilonVelocity
 from src.nn.sc_fm.secant_flow import EMAVelocityModel, compute_sc_fm_losses
 from src.nn.scp_fm.epsilon_inference import control_state, validation_r2

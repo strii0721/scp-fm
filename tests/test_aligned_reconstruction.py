@@ -7,7 +7,7 @@ from src.cli.pop_fm.epsilon.aligned_reconstruction import (
     mean_contrast,
     relative_diagnostics,
 )
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 
 
 def test_matched_precision_and_order():

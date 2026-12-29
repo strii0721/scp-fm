@@ -6,8 +6,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from src.nn.pop_fm.epsilon.restore_blocks import BlockCode, PopFMBlocks
-from src.nn.pop_fm.epsilon.spectral_population import Moments
+from src.nn.pop_fm.gamma.restore_blocks import BlockCode, PopFMBlocks
+from src.nn.pop_fm.gamma.spectral_population import Moments
 from src.nn.sc_fm.secant_flow import SecantVelocityNet
 
 

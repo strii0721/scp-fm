@@ -21,7 +21,7 @@ _LEGACY_PATHS = {
     "src.nn.grouped_population": "src.nn.pop_fm.beta.grouped.grouped_population",
     "src.nn.population_sampler": "src.nn.pop_fm.beta.grouped.population_sampler",
     "src.nn.stratified_population": "src.nn.pop_fm.beta.grouped.stratified_population",
-    "src.nn.whole_blocks": "src.nn.pop_fm.epsilon.whole_blocks",
+    "src.nn.whole_blocks": "src.nn.pop_fm.gamma.whole_blocks",
 }
 
 

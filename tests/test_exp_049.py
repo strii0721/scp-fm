@@ -1,7 +1,7 @@
 import pytest
 
 from src.evaluation.pop_fm.epsilon.half_gene_budget import dimension
-from src.nn.pop_fm.epsilon.spectral_population import packed_size
+from src.nn.pop_fm.gamma.spectral_population import packed_size
 
 
 def test_half_size_subspace():

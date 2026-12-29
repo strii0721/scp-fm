@@ -6,7 +6,7 @@ from src.cli.scp_fm.epsilon_sc_train import train_velocity
 from src.cli.scp_fm.exp_079 import partition
 from src.data.scp_fm.epsilon_batches import PopulationBatches
 from src.data.scp_fm.epsilon_cellflow import Query, TrainingData, target_ids
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 from src.nn.sc_fm.epsilon_flow import (
     EndpointMMD,
     EpsilonVelocity,

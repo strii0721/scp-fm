@@ -29,7 +29,7 @@ def test_equal_line_weighting_and_completeness():
 
 import torch
 
-from src.nn.pop_fm.epsilon.spectral_population import SpectralPopulation, packed_size
+from src.nn.pop_fm.gamma.spectral_population import SpectralPopulation, packed_size
 from src.nn.pop_fm.shared.interval_code import Marginal
 
 

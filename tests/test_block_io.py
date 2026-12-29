@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 from src.utils.config import load_config
 
 
@@ -58,7 +58,7 @@ def test_export_and_sampling(tmp_path):
 
 
 def test_fit_recovers_training_projection_and_dictionary():
-    from src.nn.pop_fm.epsilon.block_population import fit_dictionary
+    from src.nn.pop_fm.gamma.block_population import fit_dictionary
     from src.nn.pop_fm.shared.projection import training_components
 
     x, names, labels, cfg = toy()

@@ -1,7 +1,7 @@
 _base_: population_holdout.yaml
 method:
-  module: src.nn.pop_fm.epsilon.whole_blocks
-  prepare_module: src.nn.pop_fm.epsilon.whole_blocks
+  module: src.nn.pop_fm.gamma.whole_blocks
+  prepare_module: src.nn.pop_fm.gamma.whole_blocks
   arms: [full_iid, full_fixed, limited_iid]
   original: 128
   depth: 12

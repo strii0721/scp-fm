@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.nn.pop_fm.epsilon.block_population import (
+from src.nn.pop_fm.gamma.block_population import (
     BlockPopulation,
     BlockTree,
     fit_dictionary,

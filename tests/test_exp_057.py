@@ -9,4 +9,4 @@ def test_population_dimensions():
     assert cfg["encoding"]["context_budget"] == (w + 1) * (w + 2) // 2
     assert cfg["study"]["targets"][-1] == 373
     assert cfg["method"]["arms"] == ["full_iid", "full_fixed", "limited_iid"]
-    assert evaluation_factory(cfg["method"]).__name__ == "src.nn.pop_fm.epsilon.whole_blocks"
+    assert evaluation_factory(cfg["method"]).__name__ == "src.nn.pop_fm.gamma.whole_blocks"

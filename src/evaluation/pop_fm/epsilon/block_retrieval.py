@@ -6,7 +6,7 @@ import torch
 from src.evaluation.pop_fm.pop_latent import nearest_weights
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import save_rows
 from src.evaluation.pop_fm.reports.latent_report import permutation_test
-from src.nn.pop_fm.epsilon.restore_blocks import frozen_model
+from src.nn.pop_fm.gamma.restore_blocks import frozen_model
 from src.utils.io import atomic_json_save
 
 

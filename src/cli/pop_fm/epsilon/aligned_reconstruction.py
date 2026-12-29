@@ -18,7 +18,7 @@ from src.evaluation.pop_fm.reconstruction.pop_diagnosis import (
     rng,
     save_rows,
 )
-from src.nn.pop_fm.epsilon.restore_blocks import PopFMBlocks
+from src.nn.pop_fm.gamma.restore_blocks import PopFMBlocks
 from src.preprocess.pop_fm.cache import exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.config import load_config, save_effective_config

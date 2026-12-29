@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from src.nn.pop_fm.epsilon.block_population import BlockPopulation
+from src.nn.pop_fm.gamma.block_population import BlockPopulation
 from src.utils.config import load_config
 
 

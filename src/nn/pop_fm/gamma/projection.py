@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.nn.pop_fm.epsilon.spectral_population import Moments, SpectralPopulation
+from src.nn.pop_fm.gamma.spectral_population import Moments, SpectralPopulation
 from src.nn.pop_fm.shared.interval_code import Marginal
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
@@ -33,7 +33,7 @@ def _checked(folder, info, name, key):
     return path, meta
 
 
-class PopFMEpsilon:
+class ProjectionModel:
     """Reconstruct a representative batch from learned population moments.
 
     The tested model uses 128 input cells and half the gene dimension.

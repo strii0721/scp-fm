@@ -13,7 +13,7 @@ from src.utils.io import read_json as read
 
 
 def cache_id(cfg, name):
-    return digest([fit_id(cfg, name), cfg["spectrum"], code_id("nn/pop_fm/epsilon/fit_spectrum.py")])
+    return digest([fit_id(cfg, name), cfg["spectrum"], code_id("nn/pop_fm/gamma/fit_spectrum.py")])
 
 
 def spectrum(cfg, data, device):

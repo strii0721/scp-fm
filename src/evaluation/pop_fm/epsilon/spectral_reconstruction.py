@@ -8,8 +8,8 @@ import torch
 from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import read_rows, rng, save_rows
 from src.evaluation.pop_fm.refine_scores import aggregate, score_batch
-from src.nn.pop_fm.epsilon.fit_spectrum import spectrum
-from src.nn.pop_fm.epsilon.spectral_population import SpectralPopulation
+from src.nn.pop_fm.gamma.fit_spectrum import spectrum
+from src.nn.pop_fm.gamma.spectral_population import SpectralPopulation
 from src.utils.io import atomic_json_save
 
 ARMS = ("corrected", "initial")

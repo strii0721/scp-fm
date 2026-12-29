@@ -6,7 +6,7 @@ from src.evaluation.pop_fm.epsilon.block_retrieval import (
     prefix_codes,
     summarize,
 )
-from src.nn.pop_fm.epsilon.block_population import (
+from src.nn.pop_fm.gamma.block_population import (
     BlockPopulation,
     BlockTree,
     fit_dictionary,
