@@ -139,11 +139,28 @@ class LocalCovariance(nn.Module):
             centers=stats.centers,
         ).items():
             self.register_buffer(key, tensor(val))
-        self.residual = c.residual
+        core = getattr(c, "core", c)
+        self.residual = core.residual
+        projection = getattr(core, "projection", None)
+        if projection is None:
+            if core.width - core.main != 256 or core.width != len(self.center):
+                raise ValueError(
+                    "Expected full or explicitly projected local statistics"
+                )
+            self.local = slice(-224, None)
+            self.projection = None
+        else:
+            self.local = slice(core.main + 32, core.width)
+            self.register_buffer("projection", tensor(projection.axes.T))
+            if projection.axes.shape != (224, core.width - core.main - 32):
+                raise ValueError("Incompatible local residual projection")
 
     def rows(self, z):
         x = z / self.scale + self.center
-        r = x[..., -224:].reshape(*z.shape[:-1], 16, 14)
+        r = x[..., self.local]
+        if self.projection is not None:
+            r = r @ self.projection
+        r = r.reshape(*z.shape[:-1], 16, 14)
         if not self.residual:
             return r
         u = (x[..., self.mean] - self.offset) / self.sd
