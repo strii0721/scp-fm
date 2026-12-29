@@ -79,7 +79,10 @@ class BlockVelocity(nn.Module):
         r, delta = self.mlp(torch.cat([v, c, w, u], dim=1)).split(
             [len(self.s), len(self.lengths)], dim=1
         )
-        return (self.gates(u) + delta)[:, self.blocks] * x + (r * self.s) @ self.q.T
+        return self.modulate(x, u, delta) + (r * self.s) @ self.q.T
+
+    def modulate(self, x, u, delta):
+        return (self.gates(u) + delta)[:, self.blocks] * x
 
     def integrate(self, x, c, mode="mid", steps=16):
         if mode != "mid" or steps < 1:
