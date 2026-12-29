@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from src.evaluation.pop_fm.epsilon.block_retrieval import (
+from src.evaluation.pop_fm.gamma.block_retrieval import (
     distances,
     prefix_codes,
     summarize,

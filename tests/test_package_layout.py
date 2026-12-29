@@ -45,7 +45,7 @@ def test_configured_components_and_archived_names():
         ("src.nn.whole_blocks", "src.nn.pop_fm.gamma.whole_blocks"),
         ("src.nn.population_sampler", "src.nn.pop_fm.beta.grouped.population_sampler"),
         ("src.data.interval_holdout", "src.data.pop_fm.interval_holdout"),
-        ("src.evaluation.block_retrieval", "src.evaluation.pop_fm.epsilon.block_retrieval"),
+        ("src.evaluation.block_retrieval", "src.evaluation.pop_fm.gamma.block_retrieval"),
     ):
         assert load_component(old) is import_module(current)
 
@@ -72,3 +72,25 @@ def test_flat_source_name_is_part_of_archived_training_hash(monkeypatch):
         assert calls == [f"{revision}:src/{p}" for p in (new, old)]
     finally:
         pop_checkpoint._recorded_code.cache_clear()
+
+
+def test_before_and_after_the_renumbering():
+    prefix = "src.nn.pop_fm."
+    for previous, current in (
+        ("gamma.variant_019", "alpha.mlp.variant_019"),
+        ("delta.population_sampler", "beta.grouped.population_sampler"),
+        ("delta.popfm_delta", "beta.grouped.model"),
+        ("epsilon.popfm_epsilon", "gamma.projection"),
+        ("epsilon.restore_blocks", "gamma.restore_blocks"),
+        ("eta", "gamma.multitag"),
+        ("theta.scaling", "gamma.geometry.scaling"),
+        ("kappa", "delta"),
+        ("omicron", "delta.residual"),
+        ("omega.independent", "beta.compact.independent"),
+    ):
+        assert load_component(prefix + previous) is import_module(prefix + current)
+    for name in ("alpha", "beta", "gamma", "delta", "gamma.geometry", "delta.residual"):
+        assert load_component(prefix + name) is import_module(prefix + name)
+    assert load_component("src.evaluation.pop_fm.epsilon.block_retrieval") is import_module(
+        "src.evaluation.pop_fm.gamma.block_retrieval"
+    )

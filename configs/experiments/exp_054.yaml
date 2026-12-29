@@ -2,7 +2,7 @@ _base_: ../base/spectral_population.yaml
 runtime:
   exp_name: exp_054
 audit:
-  module: src.evaluation.pop_fm.epsilon.block_retrieval
+  module: src.evaluation.pop_fm.gamma.block_retrieval
   dictionary: outputs/exp_052
   sizes: [16, 32, 64, 128]
   rounds: 100

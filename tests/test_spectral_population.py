@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
-from src.evaluation.pop_fm.epsilon.spectral_reconstruction import summarize
+from src.evaluation.pop_fm.gamma.spectral_reconstruction import summarize
 
 
 def test_equal_line_weighting_and_completeness():

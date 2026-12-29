@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from src.evaluation.pop_fm.epsilon.block_accuracy import evaluate_accuracy, report
-from src.evaluation.pop_fm.epsilon.block_reconstruction import fit_blocks
+from src.evaluation.pop_fm.gamma.block_accuracy import evaluate_accuracy, report
+from src.evaluation.pop_fm.gamma.block_reconstruction import fit_blocks
 from src.nn.pop_fm.gamma.fit_spectrum import spectrum
 from src.utils.io import atomic_json_save
 

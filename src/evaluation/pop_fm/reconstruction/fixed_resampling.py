@@ -13,7 +13,7 @@ from src.evaluation.pop_fm.bootstrap.pop_bootstrap import (
     reference_limits,
     score_line,
 )
-from src.evaluation.pop_fm.epsilon.block_accuracy import (
+from src.evaluation.pop_fm.gamma.block_accuracy import (
     evaluate_accuracy,
     report_with_reference,
 )

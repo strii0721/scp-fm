@@ -1,7 +1,7 @@
 """Apply the established retrieval test to eligible reserved targets only."""
 
 from src.data.pop_fm.reserved_conditions import report_config, samples
-from src.evaluation.pop_fm.epsilon import block_retrieval
+from src.evaluation.pop_fm.gamma import block_retrieval
 
 
 def evaluate(cfg, data, models, li, home, device):

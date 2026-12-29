@@ -1,6 +1,6 @@
 """Retain one learned projection per two expression dimensions."""
 
-from src.evaluation.pop_fm.epsilon.spectral_reconstruction import (
+from src.evaluation.pop_fm.gamma.spectral_reconstruction import (
     evaluate_spectral,
     report,
 )

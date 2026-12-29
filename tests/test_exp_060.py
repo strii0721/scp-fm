@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS
-from src.evaluation.pop_fm.epsilon.second_population import (
+from src.evaluation.pop_fm.gamma.second_population import (
     fresh_stream,
     other_input,
     report,

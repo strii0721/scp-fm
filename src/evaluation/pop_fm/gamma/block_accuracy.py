@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from src.evaluation.pop_fm.bootstrap.pop_bootstrap import METRICS, line_average
-from src.evaluation.pop_fm.epsilon.block_reconstruction import inspection
+from src.evaluation.pop_fm.gamma.block_reconstruction import inspection
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng, save_rows
 from src.evaluation.pop_fm.refine_scores import score_batch
 from src.evaluation.pop_fm.reports.repeated_scores import (
