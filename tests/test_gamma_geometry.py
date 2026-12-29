@@ -60,3 +60,17 @@ def test_summed_metric():
     np.testing.assert_allclose(
         np.linalg.norm(m.flat(a) - m.flat(b)) ** 2, expected, rtol=1e-5
     )
+
+
+def test_gamma_added_fields_do_not_change_the_recovered_samples():
+    from src.nn.pop_fm import gamma
+
+    cells = np.random.default_rng(6).uniform(0, 1, size=(9, 7)).astype("f")
+    base = gamma.MultiTagMoments(7)
+    extended = gamma.GeometricMoments(7)
+    support, fields = extended.encode(cells)
+    expected = base.sample(base.encode(cells), 12, np.random.default_rng(10))
+    changed = {key: np.zeros_like(value) for key, value in fields.items()}
+    assert any(np.any(value) for value in fields.values())
+    actual = extended.sample((support, changed), 12, np.random.default_rng(10))
+    np.testing.assert_array_equal(actual, expected)
