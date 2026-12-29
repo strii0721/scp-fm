@@ -116,7 +116,8 @@ def evaluate(b, op, x, t, arr, idx, sites, multi, cache):
         ]
     )
     return (
-        values.reshape(len(idx), 4, -1).mean(1),
+        # Keep the first population as input in each pair, as in 262.
+        values.reshape(len(idx), 4, -1)[:, ::2].mean(1),
         perturb(a[n:], x[n:], sites[:, None], 512),
         perturb(a[n:], x[n:], multi, 1024),
     )
