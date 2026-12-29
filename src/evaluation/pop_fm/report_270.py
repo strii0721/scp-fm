@@ -100,8 +100,8 @@ def read_diag(path, rec, key):
 
 
 def diagnostics(path, record, seed):
-    geo, stress, triple = [
-        read_diag(path, record, k) for k in ("geometry", "stress", "triple")
+    geo, stress, triple, finite = [
+        read_diag(path, record, k) for k in ("geometry", "stress", "triple", "finite")
     ]
     n = len(record["conditions"])
     out = {}
@@ -122,6 +122,11 @@ def diagnostics(path, record, seed):
         result["mse"] = np.mean([g["mse"] for g in a], axis=0).tolist()
         result["size"] = a[0]["size"]
         result["bias"] = [stress[k]["bias"] for k in items]
+        np.testing.assert_allclose(
+            result["bias"], [finite[k]["iid"] for k in items], atol=1e-12, rtol=1e-10
+        )
+        result["finite_bias"] = [finite[k]["finite"] for k in items]
+        result["duplication"] = [finite[k]["duplication"] for k in items]
         rows = functools.reduce(operator.iadd, [stress[k]["rows"] for k in items], [])
         assert len(rows) == n * len(items)
         result["stress"] = {k: quant([r[k] for r in rows]) for k in rows[0]}
@@ -162,7 +167,7 @@ def report(panel):
     w = rng.multinomial(n, np.ones(n) / n, size=10000) / n
     res = scores(path, rec, w)
     diag = diagnostics(path, rec, [27006, i])
-    files = ["summary", "geometry", "stress", "triple", "control"]
+    files = ["summary", "geometry", "stress", "triple", "control", "finite"]
     summary = {
         "panel": panel,
         "n": n,

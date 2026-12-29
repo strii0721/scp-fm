@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +29,34 @@ NAMES = (
 PANELS = {"rpe1": 89, "norman": 101}
 
 
+@lru_cache(maxsize=8)
+def same_training_source(revision):
+    """A fresh checkout of the experiment tip may contain only newer reporting code."""
+    if not re.fullmatch("[a-f0-9]{40}", revision):
+        return False
+    frozen = "fe5d0ec6f28ff06adbd3b985bd5f1b2a14cb9fea"
+    return (
+        revision == frozen
+        or subprocess.run(
+            [
+                "git",
+                "diff",
+                "--quiet",
+                frozen,
+                revision,
+                "--",
+                "src/cli/pop_fm/exp_269.py",
+                "src/nn/pop_fm/alpha/neural_population.py",
+                "src/data/pop_fm/observed.py",
+                "configs/experiments/exp_269.yaml",
+            ],
+            cwd=Path(__file__).resolve().parents[3],
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
 def verified(panel):
     """Require completed validation and all three locked seeds before scoring."""
     assert C["seeds"] == [17, 43, 89] and C["score_seed"] == 26900
@@ -48,7 +78,7 @@ def verified(panel):
             assert (
                 rec["seed"] == seed
                 and rec["sha256"] == digest(path)
-                and rec["source"]["revision"].startswith("fe5d0ec")
+                and same_training_source(rec["source"]["revision"])
                 and len(rec["history"]) == 20
                 and rec["best_epoch"] >= 1
             )

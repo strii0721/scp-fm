@@ -17,3 +17,12 @@ def test_gamma_uses_only_flat_message():
         y[0], support[np.random.default_rng(0).choice(128, 128, p=p)]
     )
     assert not np.array_equal(y[0], y[1])
+
+
+def test_accept_same_training_source():
+    from src.cli.pop_fm.exp_270 import same_training_source
+
+    assert same_training_source("fe5d0ec6f28ff06adbd3b985bd5f1b2a14cb9fea")
+    assert same_training_source("f9c6b793274bbe11e0aa52498053b34ded4de8c5")
+    assert not same_training_source("bc0ad5c0f3ee9f0e0eab9904b70443644a7548cf")
+    assert not same_training_source("fe5d0ec")
