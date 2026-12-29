@@ -12,7 +12,6 @@ from scipy.special import ndtr, ndtri
 from src.nn.pop_fm.iota import project
 from src.nn.pop_fm.mu import conserve
 from src.nn.pop_fm.omega import sqrt_pair
-from src.nn.pop_fm.omega.cell_flow import tensor
 from src.nn.pop_fm.omega.cell_scores import condition
 
 
@@ -109,7 +108,7 @@ class Distribution:
         if (
             nodes < 128
             or nodes % 2
-            or net.mode != "conditional"
+            or (use_flow and net.mode != "conditional")
             or z.shape != (m.width,)
         ):
             raise ValueError(
@@ -124,6 +123,8 @@ class Distribution:
         b = b0.astype(float)
         b[w] = np.sqrt(np.roll(np.diag(c), 1).clip(0))
         if use_flow:
+            from src.nn.pop_fm.omega.cell_flow import tensor
+
             u = np.random.default_rng(25000).standard_normal(
                 (1, nodes // 2, 50), dtype="f"
             )
@@ -145,7 +146,7 @@ class Distribution:
             cov = s.T @ s
         op = np.diag(b / np.sqrt(np.diag(cov).clip(1e-12)))
         if align:
-            scale = net.scale.numpy()[w].astype(float).clip(1e-7)
+            scale = np.asarray(net.scale)[w].astype(float).clip(1e-7)
             t = np.outer(scale, scale)
             target = np.roll(c, (1, 1), axis=(0, 1))
             op[np.ix_(w, w)] = (
@@ -165,6 +166,8 @@ class Distribution:
 
     def states(self, noise):
         if self.use_flow:
+            from src.nn.pop_fm.omega.cell_flow import tensor
+
             h, a, b = condition(self.m, self.z)
             x = self.net.sample(
                 tensor(noise[None]), tensor(h[None]), tensor(a[None]), tensor(b[None])
