@@ -174,7 +174,9 @@ class Distribution:
         return self.mean + (x - self.source_center) @ self.op
 
     def counts(self, noise, table, *, steps=0, rate=0.55):
-        return list(self.path(noise, table, steps=steps, rate=rate))[-1][0]
+        for counts, _ in self.path(noise, table, steps=steps, rate=rate):
+            pass
+        return counts
 
     def path(self, noise, table, *, steps=0, rate=0.55):
         if steps < 0 or not 0 < rate <= 1:
@@ -217,9 +219,9 @@ class Distribution:
             prob = ndtr((y - center[cols]) / sd[cols])
             index = np.minimum((prob * len(table)).astype(int), len(table) - 1)
             value = pos[cols] + variation[cols] * table[index, cols]
-            rate = np.expm1(value.clip(0, 9.211)) * depth[rows] / 10000.0
+            expected = np.expm1(value.clip(0, 9.211)) * depth[rows] / 10000.0
             raw = np.zeros((n, g), dtype=np.int32)
-            raw[rows, cols] = np.maximum(1, np.rint(rate)).astype(np.int32)
+            raw[rows, cols] = np.maximum(1, np.rint(expected)).astype(np.int32)
             counts = conserve(raw, depth)
 
             yield counts, s

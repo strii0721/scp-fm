@@ -70,3 +70,37 @@ def test_minimum_norm():
     a = np.column_stack([q / np.sqrt(len(q)), axes]) / np.sqrt(2 * np.pi)
     b = np.column_stack([q * 0, axes]) * 0.5
     np.testing.assert_allclose(x @ a + y @ b, np.eye(8), atol=2e-7)
+
+
+def test_iterate_integer_path():
+    from types import SimpleNamespace as ns
+
+    from src.nn.pop_fm.omega.cell_scores import FactorMap
+    from src.nn.pop_fm.omega.independent import Distribution
+
+    g = 128
+    rng = np.random.default_rng(19)
+    tab = quantile_table(np.tile(np.linspace(-1, 1, 16)[:, None], (1, g)))
+    basis = ns(center=np.ones(g), axes=np.linalg.qr(rng.normal(size=(g, 48)))[0])
+    net = ns(factors=FactorMap(np.zeros(50), np.eye(50)))
+    r = ns(presence=np.zeros((50, g)), positive=np.zeros((50, g)), table=tab)
+    m = ns(codec=ns(basis=basis), field=ns(codec=ns(readout=r)), genes=np.arange(g))
+    full = np.r_[np.ones(g), np.full(g, 0.5), np.full(g, 2.25), 8, 65]
+    d = Distribution(
+        m,
+        net,
+        None,
+        False,
+        np.r_[8, 0.5, np.zeros(48)],
+        np.zeros(50),
+        np.eye(50) * 0.01,
+        np.eye(50),
+        full,
+    )
+    noise = draw_noise(8, g, 71)
+    path = list(d.path(noise, tab, steps=2))
+    assert len(path) == 3
+    y = d.counts(noise, tab, steps=2)
+    np.testing.assert_array_equal(y, path[-1][0])
+    np.testing.assert_array_equal(y.sum(1), np.rint(np.exp(path[-1][1][:, 0])))
+    np.testing.assert_array_equal(y[:3], d.counts(draw_noise(3, g, 71), tab, steps=2))
