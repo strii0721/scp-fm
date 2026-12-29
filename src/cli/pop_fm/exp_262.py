@@ -9,8 +9,8 @@ import numpy as np
 from src.cli.scp_fm.exp_251 import bank
 from src.cli.scp_fm.exp_260 import budgets, load, screens
 from src.cli.scp_fm.exp_260 import out as base
-from src.nn.pop_fm.omega.coverage import Coverage
 from src.nn.pop_fm.omega.mixed import Mixed
+from src.nn.pop_fm.omega.wide_basis import Coverage
 
 out = base.parent / "exp_262"
 levels = (*budgets, 1280)
