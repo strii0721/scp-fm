@@ -11,7 +11,7 @@ from typing import Literal
 import numpy as np
 import torch
 
-from src.nn.pop_fm.delta.population_sampler import GroupSampler, full_experts
+from src.nn.pop_fm.beta.grouped.population_sampler import GroupSampler, full_experts
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
 
@@ -23,7 +23,7 @@ class PopulationCode:
     model_id: str
 
 
-class PopFMDelta:
+class GroupedModel:
     """Use the original nonnegative expression scale and exact training gene order."""
 
     def __init__(self, directory, *, basis_path=None, device="cpu"):

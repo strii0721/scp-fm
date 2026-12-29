@@ -6,7 +6,7 @@ from src.evaluation.pop_fm.reconstruction.interval_population import (
     sw_centered,
 )
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import Sample, moments
-from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.beta.grouped.fit_interval import pc_basis
 
 
 def test_basis_and_centered_distance():

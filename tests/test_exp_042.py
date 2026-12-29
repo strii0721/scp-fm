@@ -1,7 +1,7 @@
 import pytest
 
 from src.cli.pop_fm.distribution.interval_population import evaluation_factory
-from src.nn.pop_fm.delta import fixed_population, population_sampler
+from src.nn.pop_fm.beta.grouped import fixed_population, population_sampler
 from src.utils.config import load_config
 
 

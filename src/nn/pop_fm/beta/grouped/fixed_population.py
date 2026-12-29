@@ -1,6 +1,6 @@
 """Compare independent and stratified cell batches at fixed mixture weights."""
 
-from src.nn.pop_fm.delta.population_sampler import full_experts
+from src.nn.pop_fm.beta.grouped.population_sampler import full_experts
 
 
 def experts(cfg, basis, info, arm, device, root):

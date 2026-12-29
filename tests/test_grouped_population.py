@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.nn.pop_fm.delta.grouped_population import boundaries, select_paired
+from src.nn.pop_fm.beta.grouped.grouped_population import boundaries, select_paired
 
 
 def test_bounds_and_selection():

@@ -60,7 +60,7 @@ def signature(cfg, data):
             cfg["encoding"],
             data.plan,
             cfg["evaluation"]["components"],
-            code_id("nn/pop_fm/shared/interval_code.py", "nn/pop_fm/delta/fit_interval.py"),
+            code_id("nn/pop_fm/shared/interval_code.py", "nn/pop_fm/beta/grouped/fit_interval.py"),
         ]
     )
 

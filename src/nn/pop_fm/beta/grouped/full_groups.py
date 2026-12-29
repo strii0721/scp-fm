@@ -2,9 +2,9 @@
 
 import torch
 
-from src.nn.pop_fm.delta.gaussian_population import GaussianPopulation
-from src.nn.pop_fm.delta.grouped_population import GroupedPopulation
-from src.nn.pop_fm.delta.interval_moments import factor_normal, normal_cross_moment
+from src.nn.pop_fm.beta.grouped.gaussian_population import GaussianPopulation
+from src.nn.pop_fm.beta.grouped.grouped_population import GroupedPopulation
+from src.nn.pop_fm.beta.grouped.interval_moments import factor_normal, normal_cross_moment
 
 
 class Model(GroupedPopulation):

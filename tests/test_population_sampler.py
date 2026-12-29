@@ -1,9 +1,9 @@
 import numpy as np
 import torch
 
-from src.nn.pop_fm.delta.fit_interval import pc_basis
-from src.nn.pop_fm.delta.full_groups import Model
-from src.nn.pop_fm.delta.population_sampler import GroupSampler, full_experts
+from src.nn.pop_fm.beta.grouped.fit_interval import pc_basis
+from src.nn.pop_fm.beta.grouped.full_groups import Model
+from src.nn.pop_fm.beta.grouped.population_sampler import GroupSampler, full_experts
 from src.nn.pop_fm.shared.interval_code import fit_tables
 from src.nn.pop_fm.shared.sampling import systematic
 

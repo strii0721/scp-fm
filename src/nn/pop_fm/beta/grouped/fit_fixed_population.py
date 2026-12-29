@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from src.nn.pop_fm.delta.grouped_population import boundaries
-from src.nn.pop_fm.delta.population_sampler import GroupSampler, full_experts
+from src.nn.pop_fm.beta.grouped.grouped_population import boundaries
+from src.nn.pop_fm.beta.grouped.population_sampler import GroupSampler, full_experts
 from src.nn.pop_fm.shared.interval_code import fit_tables
 from src.nn.pop_fm.shared.projection import training_components
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
@@ -23,8 +23,8 @@ def fit_id(cfg, name):
             code_id(
                 "nn/pop_fm/shared/interval_code.py",
                 "nn/pop_fm/shared/projection.py",
-                "nn/pop_fm/delta/grouped_population.py",
-                "nn/pop_fm/delta/fit_fixed_population.py",
+                "nn/pop_fm/beta/grouped/grouped_population.py",
+                "nn/pop_fm/beta/grouped/fit_fixed_population.py",
                 "data/pop_fm/fixed_population.py",
             ),
         ]

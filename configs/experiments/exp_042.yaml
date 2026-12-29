@@ -2,7 +2,7 @@ _base_: ../base/interval_population.yaml
 runtime:
   exp_name: exp_042
 method:
-  module: src.nn.pop_fm.delta.fixed_population
+  module: src.nn.pop_fm.beta.grouped.fixed_population
   arms: [stratified, iid]
-  prepare_module: src.nn.pop_fm.delta.population_sampler
+  prepare_module: src.nn.pop_fm.beta.grouped.population_sampler
   groups: 4

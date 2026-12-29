@@ -4,8 +4,8 @@ import numpy as np
 import torch
 
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
-from src.nn.pop_fm.delta.gaussian_population import GaussianPopulation
-from src.nn.pop_fm.delta.interval_moments import factor_normal, normal_cross_moment
+from src.nn.pop_fm.beta.grouped.gaussian_population import GaussianPopulation
+from src.nn.pop_fm.beta.grouped.interval_moments import factor_normal, normal_cross_moment
 
 
 def stratify(scores, jitter):

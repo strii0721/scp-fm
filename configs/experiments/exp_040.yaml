@@ -2,7 +2,7 @@ _base_: ../base/interval_population.yaml
 runtime:
   exp_name: exp_040
 method:
-  module: src.nn.pop_fm.delta.full_groups
+  module: src.nn.pop_fm.beta.grouped.full_groups
   arms: [full_groups, adjusted]
-  prepare_module: src.nn.pop_fm.delta.grouped_population
+  prepare_module: src.nn.pop_fm.beta.grouped.grouped_population
   groups: [1, 2, 4, 8]

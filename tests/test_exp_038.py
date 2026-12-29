@@ -1,9 +1,9 @@
 import numpy as np
 import torch
 
-from src.nn.pop_fm.delta.fit_interval import pc_basis
-from src.nn.pop_fm.delta.gaussian_population import GaussianPopulation
-from src.nn.pop_fm.delta.stratified_population import create, stratify
+from src.nn.pop_fm.beta.grouped.fit_interval import pc_basis
+from src.nn.pop_fm.beta.grouped.gaussian_population import GaussianPopulation
+from src.nn.pop_fm.beta.grouped.stratified_population import create, stratify
 from src.nn.pop_fm.shared.interval_code import fit_tables
 
 

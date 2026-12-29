@@ -2,5 +2,5 @@ _base_: ../base/interval_population.yaml
 runtime:
   exp_name: exp_036
 method:
-  module: src.nn.pop_fm.delta.gaussian_population
+  module: src.nn.pop_fm.beta.grouped.gaussian_population
   arms: [adaptive, static, independent]

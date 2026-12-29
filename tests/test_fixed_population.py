@@ -1,6 +1,6 @@
 import numpy as np
 
-from src.nn.pop_fm.delta.fit_interval import pc_basis
+from src.nn.pop_fm.beta.grouped.fit_interval import pc_basis
 from src.nn.pop_fm.shared.projection import training_components
 
 

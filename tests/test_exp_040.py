@@ -1,8 +1,8 @@
 import numpy as np
 import torch
 
-from src.nn.pop_fm.delta.fit_interval import pc_basis
-from src.nn.pop_fm.delta.full_groups import Model
+from src.nn.pop_fm.beta.grouped.fit_interval import pc_basis
+from src.nn.pop_fm.beta.grouped.full_groups import Model
 from src.nn.pop_fm.shared.interval_code import fit_tables
 
 

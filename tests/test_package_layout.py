@@ -12,7 +12,7 @@ from src.utils.modules import load_component
 
 
 def test_all_architectures_are_available_together():
-    from src.nn.pop_fm import alpha, beta, delta, epsilon
+    from src.nn.pop_fm import alpha, beta, epsilon
     from src.nn.scp_fm import SCPFMModel
 
     for package, model in (
@@ -20,7 +20,7 @@ def test_all_architectures_are_available_together():
         (beta, beta.PopulationV2),
         (alpha, alpha.FrozenPopulationMLP),
         (alpha, alpha.NormanPopulationMLP),
-        (delta, delta.PopFMDelta),
+        (beta, beta.GroupedModel),
         (epsilon, epsilon.PopFMEpsilon),
         (epsilon, epsilon.PopFMBlocks),
     ):
@@ -39,7 +39,7 @@ def test_configured_components_and_archived_names():
         assert load_component(name) is import_module(name)
     for old, current in (
         ("src.nn.whole_blocks", "src.nn.pop_fm.epsilon.whole_blocks"),
-        ("src.nn.population_sampler", "src.nn.pop_fm.delta.population_sampler"),
+        ("src.nn.population_sampler", "src.nn.pop_fm.beta.grouped.population_sampler"),
         ("src.data.interval_holdout", "src.data.pop_fm.interval_holdout"),
         ("src.evaluation.block_retrieval", "src.evaluation.pop_fm.epsilon.block_retrieval"),
     ):

@@ -15,7 +15,7 @@ import torch
 from src.cli.pop_fm.reconstruction.pop_diagnosis import revision
 from src.data.benchmarks.poppert_norman import load
 from src.evaluation.pop_fm.reconstruction.interval_population import evaluate, report
-from src.nn.pop_fm.delta.fit_interval import arrays, ensure
+from src.nn.pop_fm.beta.grouped.fit_interval import arrays, ensure
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.config import load_config, save_effective_config

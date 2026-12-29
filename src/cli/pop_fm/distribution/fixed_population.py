@@ -11,7 +11,7 @@ import torch
 
 from src.cli.pop_fm.reconstruction.pop_diagnosis import revision
 from src.data.pop_fm.fixed_population import line_data, original
-from src.nn.pop_fm.delta.fit_fixed_population import fit_id, fitted
+from src.nn.pop_fm.beta.grouped.fit_fixed_population import fit_id, fitted
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 from src.utils.config import load_config, save_effective_config
@@ -32,12 +32,12 @@ def job_id(cfg, name):
             fit_id(cfg, name),
             checksum(Path(worker.__file__)),
             code_id(
-                "nn/pop_fm/delta/population_sampler.py",
+                "nn/pop_fm/beta/grouped/population_sampler.py",
                 "nn/pop_fm/shared/sampling.py",
-                "nn/pop_fm/delta/gaussian_population.py",
-                "nn/pop_fm/delta/adjusted_population.py",
-                "nn/pop_fm/delta/interval_moments.py",
-                "nn/pop_fm/delta/stratified_population.py",
+                "nn/pop_fm/beta/grouped/gaussian_population.py",
+                "nn/pop_fm/beta/grouped/adjusted_population.py",
+                "nn/pop_fm/beta/grouped/interval_moments.py",
+                "nn/pop_fm/beta/grouped/stratified_population.py",
                 "cli/pop_fm/distribution/fixed_population.py",
                 *(("data/pop_fm/reserved_conditions.py",) if "reserved" in cfg else ()),
                 *(

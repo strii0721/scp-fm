@@ -8,9 +8,9 @@ import numpy as np
 import torch
 
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
-from src.nn.pop_fm.delta.adjusted_population import AdjustedPopulation
-from src.nn.pop_fm.delta.grouped_population import boundaries
-from src.nn.pop_fm.delta.stratified_population import stratify
+from src.nn.pop_fm.beta.grouped.adjusted_population import AdjustedPopulation
+from src.nn.pop_fm.beta.grouped.grouped_population import boundaries
+from src.nn.pop_fm.beta.grouped.stratified_population import stratify
 from src.nn.pop_fm.shared.sampling import systematic
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
@@ -112,14 +112,14 @@ def fingerprint(cfg, marker):
             cfg,
             checksum(Path(module.__file__)),
             code_id(
-                "nn/pop_fm/delta/population_sampler.py",
+                "nn/pop_fm/beta/grouped/population_sampler.py",
                 "nn/pop_fm/shared/sampling.py",
-                "nn/pop_fm/delta/grouped_population.py",
-                "nn/pop_fm/delta/interval_moments.py",
+                "nn/pop_fm/beta/grouped/grouped_population.py",
+                "nn/pop_fm/beta/grouped/interval_moments.py",
                 "nn/pop_fm/shared/interval_code.py",
-                "nn/pop_fm/delta/adjusted_population.py",
-                "nn/pop_fm/delta/gaussian_population.py",
-                "nn/pop_fm/delta/stratified_population.py",
+                "nn/pop_fm/beta/grouped/adjusted_population.py",
+                "nn/pop_fm/beta/grouped/gaussian_population.py",
+                "nn/pop_fm/beta/grouped/stratified_population.py",
             ),
         ]
     )

@@ -10,7 +10,7 @@ from src.evaluation.pop_fm.reconstruction.interval_population import (
     sw_centered,
 )
 from src.evaluation.pop_fm.reconstruction.pop_diagnosis import rng
-from src.nn.pop_fm.delta.adjusted_population import AdjustedPopulation
+from src.nn.pop_fm.beta.grouped.adjusted_population import AdjustedPopulation
 from src.nn.pop_fm.shared.interval_code import _dictionary
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
@@ -102,10 +102,10 @@ def prepare(cfg, data, basis, marker, device):
             cfg,
             checksum(Path(mod.__file__)),
             code_id(
-                "nn/pop_fm/delta/grouped_population.py",
-                "nn/pop_fm/delta/adjusted_population.py",
-                "nn/pop_fm/delta/gaussian_population.py",
-                "nn/pop_fm/delta/interval_moments.py",
+                "nn/pop_fm/beta/grouped/grouped_population.py",
+                "nn/pop_fm/beta/grouped/adjusted_population.py",
+                "nn/pop_fm/beta/grouped/gaussian_population.py",
+                "nn/pop_fm/beta/grouped/interval_moments.py",
             ),
         ]
     )

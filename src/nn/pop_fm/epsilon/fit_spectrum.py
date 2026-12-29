@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.nn.pop_fm.delta.fit_fixed_population import fit_id
+from src.nn.pop_fm.beta.grouped.fit_fixed_population import fit_id
 from src.nn.pop_fm.shared.projection import training_components
 from src.preprocess.pop_fm.cache import code_id, digest, exclusive
 from src.preprocess.pop_fm.pop_fm_preprocess import checksum
