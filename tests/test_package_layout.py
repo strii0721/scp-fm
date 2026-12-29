@@ -12,7 +12,7 @@ from src.utils.modules import load_component
 
 
 def test_all_architectures_are_available_together():
-    from src.nn.pop_fm import alpha, beta, gamma
+    from src.nn.pop_fm import alpha, beta, gamma, delta
     from src.nn.scp_fm import SCPFMModel
 
     for package, model in (
@@ -23,6 +23,10 @@ def test_all_architectures_are_available_together():
         (beta, beta.GroupedModel),
         (gamma, gamma.ProjectionModel),
         (gamma, gamma.PopFMBlocks),
+        (gamma, gamma.ContinuousMoments),
+        (gamma, gamma.MultiTagMoments),
+        (gamma, gamma.GeometricMoments),
+        (delta, delta.Allocation),
     ):
         assert model.__module__.startswith(package.__name__ + ".")
     assert SCPFMModel.__module__ == "src.nn.scp_fm.model"

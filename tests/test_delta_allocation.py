@@ -1,0 +1,21 @@
+import numpy as np
+
+from src.nn.pop_fm.delta import Allocation, canonical, encode, recover, stats
+
+
+def test_roundtrip():
+    rng = np.random.default_rng(33)
+    for n in [1, 2, 11, 64, 127, 128]:
+        a = rng.poisson(1, (n, 70)).astype("uint16")
+        a[:, 0] = 0
+        a[:, 1] = 65535
+        a[:, -1] = rng.integers(0, 65536, n)
+        if n > 2:
+            a[0] = a[1, ::-1]
+        z = encode(a)
+        assert z.allocation == encode(a[::-1]).allocation
+        np.testing.assert_array_equal(recover(z), canonical(a))
+        template = Allocation(a)
+        np.testing.assert_array_equal(template.transfer(z.z), a)
+        b = rng.poisson(1.7, a.shape)
+        np.testing.assert_allclose(stats(template.transfer(stats(b))), stats(b))
