@@ -67,3 +67,17 @@ def test_reuses_frozen_encoder_and_supervises_with_x(tmp_path):
         build(cfg, 43, "cpu", None)
     with pytest.raises(ValueError, match="noise"):
         model.generate(x, None, [1])
+
+
+def test_alpha_checkpoint_transfers_between_decoders():
+    """The EXP_002 and EXP_019 encoder parameter layouts are identical."""
+    from src.nn.pop_fm import alpha
+
+    cfg = dict(num_centers=2, latent_dim=8, enc_hidden_dim=8,
+               dec_model_dim=8, dec_heads=2, dec_layers=1)
+    flow = alpha.PopAutoencoder(5, cfg).eval()
+    direct = alpha.NormanPopulationMLP(5, cfg, dict(width=8, hidden=8, blocks=1)).eval()
+    direct.encoder.load_state_dict(flow.encoder.state_dict(), strict=True)
+    x = torch.arange(40, dtype=torch.float32).reshape(2, 4, 5) / 10
+    with torch.no_grad():
+        torch.testing.assert_close(direct.encoder(x), flow.encode(x), rtol=0, atol=0)
