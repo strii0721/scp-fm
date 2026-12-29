@@ -1,0 +1,22 @@
+datasets:
+  rpe1:
+    train: scBIG/RPE1/RPE1_train_filtered-002.h5ad
+    val: scBIG/RPE1/RPE1_val_filtered.h5ad
+    test: scBIG/RPE1/RPE1_test_filtered.h5ad
+    genes: 3754
+  norman:
+    file: biolord/norman2019_biolord.h5ad
+    split: split
+    genes: 5045
+seeds: [17, 43, 89]
+widths: [32, 128, 512]
+random_width: 128
+epochs: 20
+batch: 512
+hidden: 1024
+lr: 0.0006
+cells: 128
+landmarks: 128
+score_seed: 26900
+draws: 4
+bootstrap: 1000
