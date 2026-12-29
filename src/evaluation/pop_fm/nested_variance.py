@@ -24,7 +24,7 @@ def components(real, pred):
         return np.sum(np.square(a))
 
     w = (norm(p - q) + norm(r - s)) / 4
-    b = np.sum((p - r) * (q - s)) / 2
+    b = np.sum((p - r) * (q - s) + (p - s) * (q - r)) / 4
     v = (norm(p - r) + norm(p - s) + norm(q - r) + norm(q - s)) / 8
     if not np.isclose(w + b, v, rtol=1e-10, atol=1e-12):
         raise ArithmeticError("Inconsistent variance decomposition")

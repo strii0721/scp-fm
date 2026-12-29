@@ -22,3 +22,13 @@ def test_simulation():
     y = 2 * x[:, None, :] + rng.normal(size=(2, 2, x.shape[-1])) * 3 + 5
     a = components(x, y) / x.shape[-1]
     np.testing.assert_allclose(a, [9, 4, 13, 1, 25, 35, 39], rtol=0.025)
+
+
+def test_relabel_draws():
+    rng = np.random.default_rng(26303)
+    x = rng.normal(size=(2, 6, 5))
+    y = rng.normal(size=(2, 2, 6, 5))
+    a = components(x, y)
+    y[1] = y[1, ::-1].copy()
+    np.testing.assert_allclose(a, components(x, y))
+    np.testing.assert_allclose(a, components(x[::-1], y[::-1]))
