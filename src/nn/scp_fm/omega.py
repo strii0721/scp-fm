@@ -24,9 +24,17 @@ class GraphCoordinates(LocalCoordinates):
     def build(cls, u, stats):
         m = u.model
         b = m.codec
-        if m.cross.k != 8 or not isinstance(u.hist, LocalProjection):
+        if (
+            m.cross.k < 8
+            or not isinstance(u.hist, LocalProjection)
+            or not np.allclose(
+                m.cross.rotation[:, :8],
+                np.roll(np.eye(m.cross.p), -1, axis=0)[:, :8],
+                atol=1e-8,
+            )
+        ):
             raise ValueError(
-                "Expected eight primary variables and projected local statistics"
+                "Expected depth and PC1 to PC7 first, plus projected local statistics"
             )
         return cls(m.cross, b.n_mean, b.depth_index, u.width, True, stats, True, u.hist)
 
