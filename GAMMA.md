@@ -1,4 +1,4 @@
-# Pop-FM gamma: continuous support recovery
+# Pop-FM gamma and continuous support recovery
 
 Branch `arch/pop-fm/gamma`. EXP_085 extended the expression dictionary to continuous moments. EXP_086 used multiple tags. EXP_087 added distance features without changing the EXP_086 decoder. EXP_088 retested it and EXP_089 rescaled the fields. The validated scope is a population of 128 cells and 6,836 genes in EXP_002 order, normalized to 10,000 before log1p and restriction to shared genes. The model requires NumPy. No learned checkpoint is needed for the codec. The field scaler below is fitted on training data only.
 
@@ -33,7 +33,7 @@ def decode(u, n=128, seed=17):
 
 The coordinates used by EXP_087 are z = model.flat(packed). The scaled representation u = z / s supports a fixed linear change of variables. For retrieval, scaler.distance(u, v) computes the norm of s times the difference. A standard Euclidean distance on u gave 31.33% recall, compared with 83.15% after restoring the metric. Field scaling changes the weighting of a squared velocity loss. No velocity field has been trained here.
 
-A packed sample uses 3,139,080 bytes. An unpacked float32 endpoint uses 5,750,432 bytes including geometric fields. The decoded support is capped at 128 atoms. Inputs with more distinct atoms, badly conditioned moment matrices, and arbitrary predicted endpoints are outside the validated recovery regime. Sample size on output can be changed independently. The support decoder uses the eta fields only. No label, source cell index, or input expression matrix is passed to it.
+A packed sample uses 3,139,080 bytes. An unpacked float32 endpoint uses 5,750,432 bytes including geometric fields. The decoded support is capped at 128 atoms. Inputs with more distinct atoms, badly conditioned moment matrices, and arbitrary predicted endpoints are outside the validated recovery regime. Sample size on output can be changed independently. The support decoder uses only the multi-tag fields from EXP_086. No label, source cell index, or input expression matrix is passed to it.
 
 ## Reproduction
 
