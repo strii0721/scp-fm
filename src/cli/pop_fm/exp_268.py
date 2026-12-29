@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
+import operator
 import os
 import subprocess
 import tempfile
@@ -225,16 +227,16 @@ def run(scratch):
             np.testing.assert_array_equal(
                 allocation.recover(delta), allocation.canonical(ca)
             )
-            row = dict(
-                target=target,
-                line=line,
-                model=ident,
-                extra=len(delta.allocation),
-                invariance={
+            row = {
+                "target": target,
+                "line": line,
+                "model": ident,
+                "extra": len(delta.allocation),
+                "invariance": {
                     k: [float(relative(za[k], q[k]).max()) for q in (order, twice)]
                     for k in KEYS
                 },
-            )
+            }
             chosen = pairs(6836, CFG["width"], [CFG["seed"], i, j])
             for degree in [2, 3]:
                 alt = []
@@ -277,7 +279,8 @@ def bootstrap_weights(targets, lines, seed, draws):
 
 
 def summarize():
-    rows = sum(
+    rows = functools.reduce(
+        operator.iadd,
         [
             json.loads((OUT / (n + ".json")).read_text())
             for n in [
@@ -297,13 +300,13 @@ def summarize():
         m = w @ np.asarray(x)
         return [m[0], *np.quantile(m[1:], [0.025, 0.975, 0.005])]
 
-    result = dict(
-        n=len(rows),
-        targets=len(set(names)),
-        delta_extra=int(np.median([r["extra"] for r in rows])),
-        chance=np.mean(1 / np.unique(lines, return_counts=True)[1]),
-        methods={},
-    )
+    result = {
+        "n": len(rows),
+        "targets": len(set(names)),
+        "delta_extra": int(np.median([r["extra"] for r in rows])),
+        "chance": np.mean(1 / np.unique(lines, return_counts=True)[1]),
+        "methods": {},
+    }
     for k in (*KEYS, "positive"):
         info = {}
         if k != "positive":
@@ -313,12 +316,12 @@ def summarize():
             ).tolist()
         for j in ("2", "3"):
             obs = np.array([r[j][k] for r in rows])
-            info[j] = dict(
-                hit=interval(obs[:, :, 0].mean(1)),
-                seed_hits=(w[0] @ obs[:, :, 0]).tolist(),
-                ratio=float(np.median(obs[:, :, 3])),
-                distance=float(np.median(obs[:, :, 1])),
-            )
+            info[j] = {
+                "hit": interval(obs[:, :, 0].mean(1)),
+                "seed_hits": (w[0] @ obs[:, :, 0]).tolist(),
+                "ratio": float(np.median(obs[:, :, 3])),
+                "distance": float(np.median(obs[:, :, 1])),
+            }
         result["methods"][k] = info
         print(k, *[np.round(info[j]["hit"], 5) for j in ("2", "3")])
     (OUT / "summary.json").write_text(json.dumps(result, indent=2, allow_nan=False))
