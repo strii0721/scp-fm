@@ -34,3 +34,14 @@ def test_ties_null_direction_and_source_weights():
     w = bootstrap_weights(np.tile(labels, 2), np.repeat([0, 1], len(labels)), 5, 40)
     np.testing.assert_array_equal(w[:, :20], w[:, 20:])
     np.testing.assert_allclose(w.sum(1), 1.0)
+
+
+def test_paired_readout():
+    from src.cli.pop_fm.exp_268 import paired_match
+
+    a = np.array([[[1.0, 0]], [[-1.0, 0]]])
+    b = a + np.array([100.0, 0])
+    assert score(a, b)[0, 0] == 0.5
+    assert paired_match(a, b)[0] == 1
+    assert paired_match(a, b[::-1])[0] == 0
+    assert paired_match(a, a * 1e-10 + 1)[0] == 0.5

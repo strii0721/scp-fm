@@ -168,6 +168,19 @@ def test_pair(a, b):
     )
 
 
+def paired_match(a, b):
+    """Cancel the background using two queries, only for the post hoc analysis."""
+    z = np.stack([a, b]).astype(float)
+    delta = z[:, 0] - z[:, 1]
+    length = np.linalg.norm(delta, axis=-1)
+    scale = np.linalg.norm(z, axis=-1).mean(axis=1)
+    good = (length > 1e-7 * scale).all(axis=0)
+    cosine = np.sum(delta[0] * delta[1], axis=-1) / np.maximum(
+        1e-100, length.prod(axis=0)
+    )
+    return 0.5 + 0.5 * np.sign(cosine) * good * (np.abs(cosine) > 1e-6)
+
+
 def retrieval(real, key):
     # Keep both halves of each target, compare only within cell line.
     scores = []
@@ -184,7 +197,7 @@ def retrieval(real, key):
     return np.stack(scores).T.reshape(n, -1)
 
 
-def run(scratch):
+def run(scratch, *, paired=False):
     from src.preprocess.pop_fm.pop_fm_preprocess import checksum
 
     build, load = legacy(scratch)
@@ -249,6 +262,14 @@ def run(scratch):
                     alt.append({k: np.stack([plus[k], minus[k]]) for k in plus})
                 v = {k: test_pair(alt[0][k], alt[1][k]).tolist() for k in alt[0]}
                 assert v["mean"][0][0] == v["delta_z"][0][0] == 0.5
+                if paired:
+                    u = {k: paired_match(alt[0][k], alt[1][k]).tolist() for k in alt[0]}
+                    assert (
+                        u["positive"] == [1.0]
+                        and u["mean"] == [0.5]
+                        and u["delta_z"] == [0.5]
+                    )
+                    row["paired_" + str(degree)] = u
                 row[str(degree)] = v
             result.append(row)
             if j % 5 == 0:
@@ -316,6 +337,10 @@ def summarize():
             ).tolist()
         for j in ("2", "3"):
             obs = np.array([r[j][k] for r in rows])
+            if "paired_" + j in rows[0]:
+                info["paired_" + j] = interval(
+                    [np.mean(r["paired_" + j][k]) for r in rows]
+                )
             info[j] = {
                 "hit": interval(obs[:, :, 0].mean(1)),
                 "seed_hits": (w[0] @ obs[:, :, 0]).tolist(),
@@ -330,9 +355,12 @@ def summarize():
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--summarize", action="store_true")
+    p.add_argument("--paired", action="store_true")
     args = p.parse_args()
+    if args.paired:
+        OUT = OUT / "paired"
     OUT.mkdir(exist_ok=True, parents=True)
     if not args.summarize:
         with tempfile.TemporaryDirectory() as d:
-            run(d)
+            run(d, paired=args.paired)
     summarize()
