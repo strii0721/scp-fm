@@ -137,11 +137,15 @@ def create_pools(source, root, out):
     for r, rep in enumerate(REPS):
         assert m["Batch_info_names"][r].decode() == rep
         idx = m["Batch_info"] == r
-        matches = sum(i.endswith(f"_{r + 1}".encode()) for i in ids[idx])
+        # AnnData duplicate-name suffixes remain intact for alignment and sampling.
+        matches = sum(
+            i.removesuffix(b"-1").endswith(f"_{r + 1}".encode()) for i in ids[idx]
+        )
         depths = depth[idx[rows]]
         repinfo[rep] = dict(
             n=int(idx.sum()),
             suffix_matches=matches,
+            with_dedup_suffix=sum(i.endswith(b"-1") for i in ids[idx]),
             train_n=len(depths),
             train_depth_median=float(np.median(depths)),
         )
